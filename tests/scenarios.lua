@@ -15422,14 +15422,33 @@ test("not sure: the mark is the addon's own picture, and the game's waiting mark
     end
     Clean(w)
 
-    -- A copy of the addon without that picture.
-    local options = { saved = Seasoned(), missingTextures = { [texture] = true } }
-    w, ns, boar = Party(options, REND, SUNDER)
+    -- A copy of the addon without that picture, or a game that was running
+    -- when the picture arrived: on a client that says whether a picture
+    -- exists, and on one that says nothing.
+    for _, quiet in ipairs({ false, true }) do
+        local what = quiet and "on a client that does not say whether a picture exists" or "on a client that says so"
+        local options = { saved = Seasoned(), missingTextures = { [texture] = true }, quietTextures = quiet or nil }
+        w, ns, boar = Party(options, REND, SUNDER)
+        w:said(boar, "DODGE")
+        w:cast(REND)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "unknown:" .. ns.Icons.UNSURE.fallback, "the game's own mark for waiting, " .. what)
+        check(ns.Icons.UNSURE.fallback:find("ReadyCheck-Waiting", 1, true), ns.Icons.UNSURE.fallback)
+        Clean(w)
+    end
+
+    -- With the picture there, a client that says nothing shows the picture.
+    w, ns, boar = Party({ saved = Seasoned(), quietTextures = true }, REND, SUNDER)
     w:said(boar, "DODGE")
     w:cast(REND)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unknown:" .. ns.Icons.UNSURE.fallback, "the game's own mark for waiting")
-    check(ns.Icons.UNSURE.fallback:find("ReadyCheck-Waiting", 1, true), ns.Icons.UNSURE.fallback)
+    eq(w:icon("ActionButton1"), "unsure", "the addon's own picture")
+    -- The stand-in is for the question mark alone: another result whose
+    -- picture is missing does not turn into what looks like "not sure".
+    local green = ns.Icons.Texture("none")
+    Clean(w)
+    w, ns, boar = Party({ saved = Seasoned(), missingTextures = { [green] = true } }, REND, SUNDER)
+    eq(w:icon("ActionButton1"), "unknown:", "no picture, and not the game's mark for waiting")
     Clean(w)
 end)
 

@@ -373,8 +373,13 @@ local function SetState(entry, state)
     end
     entry.state, entry.art = state, art
     if art then
-        if entry.texture:SetTexture(art) == false and state == Icons.UNSURE.key then
-            -- A copy of the addon without that file: the game's own mark.
+        local answer = entry.texture:SetTexture(art)
+        if state == Icons.UNSURE.key
+            and (answer == false or (answer == nil and entry.texture:GetTexture() == nil)) then
+            -- A copy of the addon without that file, or a game that was
+            -- running when the file arrived: the game's own mark. A client
+            -- that does not say whether a picture exists is asked what the
+            -- texture shows afterwards.
             entry.texture:SetTexture(Icons.UNSURE.fallback)
         end
         entry.overlay:Show()
