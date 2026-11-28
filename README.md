@@ -25,7 +25,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.9 is an early draft. It loads and draws its icons in the real
+Version 0.5.10 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -226,6 +226,14 @@ The **Icons** tab is about which icon stands for which result:
   a file ID such as `136243`, or a path such as
   `Interface\Icons\Spell_Nature_Slow`, and press Enter. Empty the box and press
   Enter to go back.
+- **Not sure.** The last line of the tab shows the grey question mark, says
+  what it means, and says that it cannot be changed: the addon always uses
+  this mark, so that it is never taken for one of your three icons
+  (see [When the game says two things at once](#when-the-game-says-two-things-at-once)).
+  A click on the line does nothing, and its tooltip gives an example. If the
+  line shows the game's yellow question mark and says that its picture is
+  missing, close the game and start it again: the game only finds a new
+  picture when it starts.
 
 The **Skills** tab lists every skill on your action bars, those with an icon
 first, each with its own picture and a few words on how it is treated. Click

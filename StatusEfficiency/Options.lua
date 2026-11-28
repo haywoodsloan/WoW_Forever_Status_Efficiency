@@ -88,6 +88,7 @@ local PREVIEW_SLOT, PREVIEW_PITCH = 64, 200 -- the room a pretend button gets, a
 local SET_WIDTH = 76 -- a set of three icons
 local RESULT_HEIGHT, RESULT_ICON = 44, 28 -- one of the three results, and the icon it uses
 local EDITOR_BOX = 240 -- the box for a texture of your own
+local UNSURE_TOP, UNSURE_NAME = -428, 80 -- the mark for not being able to tell: its line, and the room for its name
 local LIST_ICON, PANE_ICON = 26, 36 -- a skill's picture in the list, and at the head of the pane
 local LASTS_BOX, STACKS_BOX = 60, 40
 local RESET_WIDTH, DEFAULTS_WIDTH = 170, 96
@@ -1746,6 +1747,66 @@ local function BuildResult(view, page, index, state, top)
     view.names[key], view.details[key], view.clashes[key] = name, detail, clash
 end
 
+--- The mark a button shows when the addon cannot tell which of the three
+--- results holds. It is no result and has no icon to choose, so it stands apart
+--- from the three, at the foot of the tab, and takes no click: it shows the
+--- mark, says what it means, and says that it cannot be changed. A copy of the
+--- addon without the mark's own picture shows the game's, as the buttons do,
+--- and says what brings the right one back.
+local function BuildUnsure(view, page, top)
+    local unsure = Icons.UNSURE
+    local width = L.right - L.left
+
+    local row = CreateFrame("Frame", nil, page)
+    row:SetSize(width, RESULT_HEIGHT)
+    row:SetPoint("TOPLEFT", page, "TOPLEFT", L.left, top)
+    row:EnableMouse(true)
+
+    local box = CreateFrame("Frame", nil, row)
+    box:SetSize(RESULT_ICON, RESULT_ICON)
+    box:SetPoint("LEFT", row, "LEFT", 10, 0)
+    local back = box:CreateTexture(nil, "BACKGROUND")
+    back:SetAllPoints(box)
+    back:SetColorTexture(0.1, 0.1, 0.12, 1)
+    local icon = box:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -2)
+    icon:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -2, 2)
+    local answer = icon:SetTexture(unsure.texture)
+    local missing = answer == false or (answer == nil and icon:GetTexture() == nil)
+    if missing then
+        icon:SetTexture(unsure.fallback)
+    end
+
+    local textLeft = 10 + RESULT_ICON + 10
+    local name = Text(row, "GameFontNormal", unsure.title)
+    name:SetPoint("TOPLEFT", row, "TOPLEFT", textLeft, -3)
+    Fit(name, UNSURE_NAME)
+    -- Beside the name: why a click here does nothing.
+    local fixed = Note(row, width - textLeft - UNSURE_NAME - 12 - 8)
+    fixed:SetPoint("TOPLEFT", row, "TOPLEFT", textLeft + UNSURE_NAME + 12, -5)
+    local detail = Text(row, "GameFontHighlightSmall", unsure.detail)
+    detail:SetPoint("TOPLEFT", row, "TOPLEFT", textLeft, -19)
+    detail:SetWidth(width - textLeft - 8)
+    FitLines(detail, width - textLeft - 8, 2)
+
+    if missing then
+        fixed.Tell("Its picture is missing. Close the game and start it again.", WARN)
+        Tip(row, unsure.title, "The addon's own picture for this mark, a grey question mark, was not found. The "
+            .. "game's yellow question mark is shown in its place, here and on your action buttons. The game only "
+            .. "finds a new picture when it starts, so close the game and start it again. If that does not help, "
+            .. "install the addon again.")
+    else
+        fixed.Tell("The addon always uses this mark. You cannot change it.")
+        Tip(row, unsure.title, "This happens, for example, when the game says that an enemy dodged your cast and "
+            .. "that enemy's effects change in the same moment. The addon cannot know then whether your effect is "
+            .. "there, so it shows this mark in place of a guess, until it can tell again.")
+        row.tipLines = { "This mark cannot be changed, so that it is never taken for one of your three icons." }
+    end
+
+    row.icon, row.name, row.detail, row.fixed, row.missing = icon, name, detail, fixed, missing
+    view.unsure = row
+end
+
 local function BuildIcons(view, page)
     view.sets, view.current, view.clashes, view.names, view.details = {}, {}, {}, {}, {}
     view.results, view.tiles = {}, {}
@@ -1869,6 +1930,9 @@ local function BuildIcons(view, page)
     Tip(custom, "Your own picture", "Use any picture from the game's files. You type its file ID or its path.")
     tiles.custom = custom
     view.editor, view.input = editor, editor.box
+
+    -- Under all of that, clear of the three lines the box's sentence can take.
+    BuildUnsure(view, page, UNSURE_TOP)
 
     --- Picks the result whose icons are on offer.
     function view.Pick(key)
