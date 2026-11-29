@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.29"
+ns.VERSION = "0.5.30"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1180,100 +1180,6 @@ function ns.BuildKey()
         return "unknown"
     end
     return tostring(Plain(version)) .. "." .. tostring(Plain(build))
-end
-
---------------------------------------------------------------------------------
--- What the game's own nameplate keeps of the effects on an enemy
---
--- The game's nameplates draw a small icon over an enemy for each effect of
--- yours on it, and keep the list they draw from where an addon can look at it
--- (NamePlateAurasMixin in the game's own interface code:
--- UnitFrame.AurasFrame.debuffList, read with :Size() and :Iterate()). Nothing
--- says whether an addon finds anything but secret values there in a fight.
--- So for now it is only looked at and written down for the saved report (see
--- ns.NoteGlance in Core.lua), and nothing the addon shows goes by it.
---
--- Looking changes nothing there. A secret value is never looked into or
--- compared, only counted as one. Whatever raises an error is taken to be not
--- for addons, and is written down as that.
---------------------------------------------------------------------------------
-
-local GLANCE_FIELDS = { "name", "spellId", "isFromPlayerOrPlayerPet", "expirationTime", "duration", "applications" }
-local GLANCE_MOST = 40 -- entries looked at, at the most
-
-ns.GLANCE_FIELDS = GLANCE_FIELDS
-
---- One entry of the list: what its key is ("plain" or "secret"), the fields
---- an addon may read, and the names of those it finds secret. `closed` when
---- the entry as a whole is kept from addons.
-local function GlanceEntry(key, aura)
-    local entry = { key = IsSecret(key) and "secret" or "plain", plain = {}, secret = {} }
-    if IsSecret(aura) or type(aura) ~= "table" or Flag(issecrettable, aura) or Flag(canaccesstable, aura) == false then
-        entry.closed = true
-        return entry
-    end
-    for i = 1, #GLANCE_FIELDS do
-        local field = GLANCE_FIELDS[i]
-        local ok, value = pcall(Index, aura, field)
-        if not ok then
-            entry.closed = true
-            return entry
-        elseif IsSecret(value) then
-            entry.secret[field] = true
-        elseif value ~= nil then
-            entry.plain[field] = value
-        end
-    end
-    return entry
-end
-
-local function GlanceAt(plate, seen)
-    if type(plate.IsForbidden) == "function" and plate:IsForbidden() then
-        return
-    end
-    local frame = plate.UnitFrame
-    local auras = type(frame) == "table" and frame.AurasFrame
-    local list = type(auras) == "table" and auras.debuffList
-    if type(list) ~= "table" or type(list.Iterate) ~= "function" then
-        return
-    end
-    seen.list = true
-    if type(list.Size) == "function" then
-        local size = list:Size()
-        if IsSecret(size) then
-            seen.size = "secret"
-        elseif type(size) == "number" then
-            seen.size = size
-        end
-    end
-    local entries = seen.entries
-    list:Iterate(function(key, aura)
-        entries[#entries + 1] = GlanceEntry(key, aura)
-        return #entries >= GLANCE_MOST
-    end)
-end
-
---- Looks at the list the game's own nameplate for a unit keeps of the harmful
---- effects on it. Returns nil when the unit has no nameplate, and otherwise
----   { list, size, entries, failed }
----   list     false when the nameplate keeps no such list: not the game's own
----            nameplate, or one that is built another way
----   size     how many effects the list says it holds, "secret" when that is
----            kept back, nil when it cannot be asked
----   entries  what each one shows (see GlanceEntry)
----   failed   the error looking raised, if it did
-function ns.Glance(unit)
-    local plate = PlateFor(unit)
-    if not plate then
-        return nil
-    end
-    local seen = { list = false, entries = {} }
-    local ok, err = pcall(GlanceAt, plate, seen)
-    if not ok then
-        err = PlainString(err)
-        seen.failed = err and err:sub(1, 160) or "an error with no text"
-    end
-    return seen
 end
 
 --- The date and time as text, for the saved report.

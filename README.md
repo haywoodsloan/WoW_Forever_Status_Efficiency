@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.29 is an early draft. It loads and draws its icons in the real
+Version 0.5.30 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.29."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.30."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -1023,6 +1023,13 @@ allows one and not the other is still used as far as it goes. `/se debug` shows
 which of these the client allowed the last time the addon looked, for each of
 the two, out of combat and in it.
 
+The small icons the game's own nameplate draws over an enemy are not one of
+these. The game keeps the list it draws them from closed to addons: from
+0.5.25 to 0.5.29 the addon looked at it after each cast in a fight, only to
+write down what it was shown, and on build 71139 the game refused every one
+of 69 looks. So that look was taken out again in 0.5.30, and the icons go by
+the five ways above.
+
 ### Checking it against your client
 
 What a client allows in combat differs from one version to the next. The addon
@@ -1088,20 +1095,7 @@ pick and a party member's target stood in as a further enemy, were one already
 counted, or could not be told from one (`handles`), how often the addon turned
 nameplates on (`switched`) and was refused (`refused`), whether the game calls
 the setting protected (`secure`), and a line for each change of the setting
-and for anything out of the ordinary (`notes`). And, since 0.5.25, what an
-addon is shown of the list the game's own nameplate keeps of the harmful
-effects on an enemy (`plates`). It is looked at once after each cast of a
-skill with an icon that was judged in a fight, when the enemy is your target.
-Kept are how often that enemy had no nameplate (`none`) or a nameplate without
-such a list (`bare`, as when another addon draws the nameplates), how often
-looking raised an error (`failed`, with the first error), whether the list's
-size, what its entries are filed under and each of their fields came as plain
-values or as secret ones (`sizes`, `keys`, `entries`, `fields`), and the last
-20 looks in words (`lines`): how the cast was judged, what the addon has in
-its books for that skill, and what the nameplate listed. Nothing is decided
-by this, nothing is changed on the nameplate, and a secret value is only
-counted, never looked into: it is there to find out whether the game shows an
-addon enough for the icons to go by it one day. And, since 0.5.26, what was
+and for anything out of the ordinary (`notes`). And, since 0.5.26, what was
 seen of effects that take each other's place (`places`): how often one effect
 was read taking another's place (`swaps`), how many pairs came to count for
 each other by that (`counted`), how often two such effects were read on one

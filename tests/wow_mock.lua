@@ -819,85 +819,9 @@ function Mock.new(options)
 
     local plateFrames = {}
 
-    --- The frame the game shows for a nameplate. With `options.plateList` it
-    --- is built like the game's own, as far as the addon looks at it: it
-    --- keeps a list of the harmful effects on its unit under
-    --- UnitFrame.AurasFrame.debuffList, read with :Size() and :Iterate().
-    ---   "plain"   every entry can be read, in a fight as well
-    ---   "secret"  in a fight each field of an entry is a secret value, and
-    ---             so are what it is filed under and the answer to :Size()
-    ---   "locked"  in a fight an entry is a table an addon may not look into
-    ---   "error"   asking the list anything raises an error, numbered so
-    ---             that one can be told from the next
-    ---   "forbidden"  the frame itself says it is forbidden to addons, and
-    ---             raises an error when anything else is asked of it
-    --- Without the option the frame has no such list, like a nameplate that
-    --- another addon draws.
+    --- The frame the game shows for a nameplate.
     local function PlateFrame(token)
-        local frame = { unitToken = token }
-        local mode = options.plateList
-        if not mode then
-            return frame
-        end
-        if mode == "forbidden" then
-            frame.IsForbidden = function()
-                return true
-            end
-            return setmetatable(frame, {
-                __index = function()
-                    error("attempt to index a forbidden frame", 2)
-                end,
-            })
-        end
-        local function Refuse()
-            world.plateListErrors = (world.plateListErrors or 0) + 1
-            error("this list is not for addons (" .. world.plateListErrors .. ")")
-        end
-        local function Harmful()
-            local mob = world.tokens[token]
-            local found = {}
-            for _, aura in ipairs(mob and mob.auras or {}) do
-                if aura.harmful then
-                    found[#found + 1] = aura
-                end
-            end
-            return found
-        end
-        local list = {}
-        function list:Size()
-            if mode == "error" then
-                Refuse()
-            end
-            local size = #Harmful()
-            return mode == "secret" and AurasHidden() and Secret(size) or size
-        end
-        function list:Iterate(callback)
-            if mode == "error" then
-                Refuse()
-            end
-            world.plateListReads = (world.plateListReads or 0) + 1
-            for _, aura in ipairs(Harmful()) do
-                local data = Public(aura)
-                if AurasHidden() then
-                    if mode == "secret" then
-                        for field, value in pairs(data) do
-                            data[field] = Secret(value)
-                        end
-                    elseif mode == "locked" then
-                        data = Locked()
-                    end
-                end
-                local key = aura.auraInstanceID
-                if mode == "secret" and AurasHidden() then
-                    key = Secret(key)
-                end
-                if callback(key, data) then
-                    return
-                end
-            end
-        end
-        frame.UnitFrame = { AurasFrame = { debuffList = list } }
-        return frame
+        return { unitToken = token }
     end
 
     env.C_NamePlate = {
