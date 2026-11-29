@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.21 is an early draft. It loads and draws its icons in the real
+Version 0.5.22 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.21."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.22."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -147,6 +147,13 @@ show on every skill, and `/se usable` says so.
 A buff spell the game does not label as one gets its icon the first time the
 addon sees its buff on you out of combat. `/se buff <skill>` does the same by
 hand.
+
+An icon goes back to the green check when its effect has run out. To be told a
+little sooner, so that you can renew the effect before it lapses, type
+`/se early 1`, `/se early 2` or `/se early 3` (since 0.5.22): an effect then
+counts as gone that many seconds before it runs out. `/se early off` puts that
+back, and off is how the addon starts. See
+[An effect that is about to run out](#an-effect-that-is-about-to-run-out).
 
 ### Settings
 
@@ -318,6 +325,7 @@ line saying so (since 0.5.17; it used to print the whole list of commands).
 | `/se on`, `/se off` | Turns the icons on or off. |
 | `/se when <always\|combat\|group>` | When the icons appear: always, only while you are in combat, or while you or someone in your group close by is in combat (the default). `party` and `raid` work for `group`. |
 | `/se usable <on\|off>` | `on` (the default) shows an icon only on a skill you can use right now. `off` shows it on every skill. |
+| `/se early <1\|2\|3\|off>` | Counts an effect as gone that many seconds before it runs out, so that the icon tells you in time to renew it. `off` (the default) counts it until it has run out. Without a word it says which is set (see [An effect that is about to run out](#an-effect-that-is-about-to-run-out)). |
 | `/se nameplates <on\|tell\|off>` | What the addon does when enemy nameplates are off: `on` (the default) turns them back on and says so in chat, `tell` only says so, `off` does nothing. Without a word it says which of the three is set and whether nameplates are on right now. |
 | `/se list` | Lists the skills on your action bars and says of each what its icon checks and why it has one, or why it has none. |
 | `/se track <skill>` | Puts the skill on Always, so it has an icon. The answer says what the icon will check. |
@@ -394,6 +402,39 @@ all the same, and a spell whose effect you gave a length of your own (the
 **Lasts** box, `/se duration`) is never left out for this. The effect itself
 is still followed, as it was before: when it ends, the addon knows that change
 on the enemy for what it is and does not take it for another skill landing.
+
+### An effect that is about to run out
+
+As the addon starts, an effect counts for as long as it is there: the red X
+stays until the effect has run out, and the green check comes back after that.
+A skill you want to keep up all through a fight is then always renewed a
+moment late.
+
+`/se early 2` (since 0.5.22) makes an effect count as gone 2 seconds before it
+runs out, and `/se early 1` and `/se early 3` do the same for 1 and 3 seconds.
+The icon then says what it would say once the effect is gone, that much
+sooner: the green check for a debuff on your target or a buff on you, and the
+yellow half circle or the green check for a skill that hits every enemy,
+depending on how many of them are about to lose it. An effect that stacks
+shows the green check again when its full stack is about to run out. Cast in
+that time and the effect starts over, and so does the red X. `/se early off`
+puts it back, and `/se early` alone says which is set.
+
+It only does this where the addon knows when the effect ends:
+
+- Out of a fight that is the end the game gives for the effect, to the moment.
+- In a fight the game keeps that from addons, so the addon counts from your
+  cast, with the length it has read for the effect out of a fight, or else
+  the length in the tooltip. The check is as early as that count is right.
+- An effect with no end, and one that is still seen on the unit after its time
+  was up, are left alone: of those it is only known that they are there. They
+  count until they are gone.
+- Another player's copy of an effect goes by the time the addon gives it (see
+  [Other players' effects](#other-players-effects)).
+
+It is never for more than the second half of the time an effect lasts. With 3
+seconds set, a stun of 4 seconds counts as gone 2 seconds before its end, not
+3: otherwise a short effect would count as gone for most of its time.
 
 ### Effects that stack
 
@@ -1077,6 +1118,12 @@ window gave the page, and which skills the game had no picture for.
   under [Which spells get an icon](#which-spells-get-an-icon)). A buff (a shout
   for the whole party, an aura, a stance) is recognised once its buff has been
   seen on you out of combat, or straight away with `/se buff <skill>`.
+- **In a fight, `/se early` goes by the addon's own count of an effect's
+  time.** The game does not tell an addon when an effect on an enemy ends
+  during a fight, so the addon counts from your cast, and the green check
+  comes as early as that count says. Whether the game gives an effect that is
+  renewed before its end more time than a fresh one has not been seen on this
+  client. If it does, the check comes that much sooner than the real end.
 - **Durations come from the tooltip.** When a tooltip gives no duration the
   addon assumes 12 seconds until it has seen the real effect. Fix one with
   `/se duration <skill> <seconds>`.

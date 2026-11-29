@@ -74,6 +74,15 @@ local OLD_SIZE_MAX = 128 -- how far sizes went before 0.3.0
 local AUTO_SHARE = 0.36
 local STANDARD_BUTTON = 45 -- an action button's width, for when one cannot be measured
 ns.SIZE_MIN, ns.SIZE_MAX = SIZE_MIN, SIZE_MAX
+-- The most seconds before an effect runs out that it can be made to count as
+-- gone already (the setting `early`).
+ns.EARLY_MAX = 3
+
+--- Whether that setting can be given this value: a whole number of seconds
+--- from 0, which waits until the effect has run out, to ns.EARLY_MAX.
+function ns.EarlyFits(seconds)
+    return type(seconds) == "number" and seconds >= 0 and seconds <= ns.EARLY_MAX and seconds % 1 == 0
+end
 
 -- When the icons appear at all: "always" (whenever there is something to judge),
 -- "combat" (only while you are in combat yourself) or "group" (while you are in
@@ -98,6 +107,10 @@ local function Defaults()
         enabled = true,
         appear = APPEAR_DEFAULT,
         usableOnly = true, -- an icon only on a skill that can be used right now
+        -- How many seconds before an effect runs out it counts as gone
+        -- already, so that the icon tells you in time to renew it: a whole
+        -- number up to ns.EARLY_MAX. 0 waits until it has run out.
+        early = 0,
         -- When enemy nameplates are off: "on" turns them back on and says
         -- so in chat, "tell" only says so, "off" does nothing.
         nameplates = "on",
@@ -144,6 +157,9 @@ local function LoadSettings()
     end
     if saved.interval < 0.05 or saved.interval > 2 then
         saved.interval = 0.2
+    end
+    if not ns.EarlyFits(saved.early) then
+        saved.early = 0
     end
     if not ns.NAMEPLATE_CHOICES[saved.nameplates] then
         saved.nameplates = "on"
@@ -1861,6 +1877,11 @@ end
 --- where the cast is the likelier to have left nothing, what is taken to be
 --- on the unit in its place decides (see "Two answers at once" in
 --- Tracker.lua).
+---
+--- With the setting `early` at a number of seconds, an effect that runs out
+--- within that time does not count either: the icon then tells of its end
+--- that much sooner, in time for it to be renewed (see Tracker:Ending for
+--- the effects this leaves alone).
 local function Carries(unit, key, name, now, calm, kind, most, anyone)
     local carries = "none"
     if HasEffect(unit, key, name, now, calm, kind, anyone)
@@ -1869,7 +1890,12 @@ local function Carries(unit, key, name, now, calm, kind, most, anyone)
     end
     local count = Tracker:Otherwise(key, name, now)
     if count ~= nil then
-        return (count > 0 and not (most and count < most)) and "all" or "none"
+        carries = (count > 0 and not (most and count < most)) and "all" or "none"
+    end
+    if carries == "all" and ns.db.early > 0 and Tracker:Ending(key, name, now, ns.db.early) then
+        -- About to run out, and you asked to be told a little early: a cast
+        -- now renews it in time, so it counts as gone already.
+        return "none"
     end
     return carries
 end
@@ -3315,6 +3341,18 @@ end
 function ns.SetUsableOnly(on)
     ns.db.usableOnly = on and true or false
     ns.MarkDirty()
+end
+
+--- Sets how many seconds before an effect runs out it counts as gone already
+--- (see Carries): 0 for not before it has. Says whether that was a value the
+--- setting can have.
+function ns.SetEarly(seconds)
+    if not ns.EarlyFits(seconds) then
+        return false
+    end
+    ns.db.early = seconds
+    ns.MarkDirty()
+    return true
 end
 
 function ns.ResetSettings()

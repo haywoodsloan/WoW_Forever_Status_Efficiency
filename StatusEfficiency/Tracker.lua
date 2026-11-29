@@ -2287,6 +2287,37 @@ function Tracker:Otherwise(key, name, now)
     return 0
 end
 
+--- Is this spell's effect on this unit about to run out: there now, and gone
+--- within `within` seconds? For the setting that has an icon tell of an
+--- effect's end a little early, so that it can be renewed in time (see
+--- Carries in Core.lua).
+---
+--- Only where it is known when the effect ends: where its timer is still the
+--- one it was given when it got there, by a cast or by what was read off the
+--- unit. Both ways of keeping an effect past what is known of its end move
+--- `expires` alone: the stand-in for an effect with no end, and the hold on
+--- one that is still seen after its time. Of those it is only known that they
+--- are there, so they are never about to run out.
+---
+--- And never for more than the second half of the time an effect lasts, or a
+--- short one would be about to run out from the start.
+---
+--- Where the best guess of a cast is that it left nothing (see Otherwise),
+--- what it came on top of is what is there: that runs out when it would have.
+function Tracker:Ending(key, name, now, within)
+    local rec = Live(key, name, now)
+    if not rec then
+        return false
+    end
+    local left
+    if rec.doubt == "missed" then
+        left = rec.sureTill and rec.sureTill - now
+    elseif rec.expires <= rec.applied + rec.duration + SLACK then
+        left = rec.expires - now
+    end
+    return left ~= nil and left <= min(within, rec.duration / 2)
+end
+
 --- Is this unit taken to be immune to this spell right now, on the game's
 --- own word (see "Immune units")?
 function Tracker:IsImmune(key, name, now)

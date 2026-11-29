@@ -163,6 +163,8 @@ local HELP = {
     "  /se on | off - turns the icons on or off",
     "  /se when <always | combat | group> - sets when the icons appear",
     "  /se usable <on | off> - shows an icon only on a skill you can use right now, or on every skill",
+    "  /se early <1 | 2 | 3 | off> - counts an effect as gone that many seconds before it runs out, so that the",
+    "    icon tells you in time to renew it, or counts it until it has run out",
     "  /se nameplates <on | tell | off> - when enemy nameplates are off, turns them back on and says so, only",
     "    says so, or does nothing. The addon reads the enemies around you from them",
     "  /se list - lists the skills on your action bars and what the addon does with each",
@@ -280,6 +282,46 @@ function commands.usable(rest)
     end)
     Print("The icons now appear " .. UsableWords(only) .. ".")
     UsableNote()
+end
+
+local EARLY_WORDS = { off = 0, no = 0, none = 0, never = 0 }
+
+--- The ways to have an effect count as gone before it runs out, as part of
+--- a sentence: "/se early 1, /se early 2 or /se early 3".
+local function EarlyChoices()
+    local words = {}
+    for seconds = 1, ns.EARLY_MAX do
+        words[seconds] = "/se early " .. seconds
+    end
+    return table.concat(words, ", ", 1, #words - 1) .. " or " .. words[#words]
+end
+
+--- /se early: how long before an effect runs out it counts as gone already.
+--- The settings window says it in the same words.
+function commands.early(rest)
+    local word = Trim(rest):lower()
+    local seconds = EARLY_WORDS[word] or tonumber(word) or tonumber(word:match("^(%d+)%s*s[econds]*$"))
+    if not ns.EarlyFits(seconds) then
+        if ns.db.early > 0 then
+            Print("An effect counts as gone " .. Count(ns.db.early, "second", "seconds") .. " before it runs out, so "
+                .. "that the icon tells you in time to renew it. To change that, type " .. EarlyChoices() .. ", or "
+                .. "type /se early off to have it count until it has run out.")
+        else
+            Print("An effect counts until it has run out. To have the icon tell you sooner, so that you can renew "
+                .. "the effect in time, type " .. EarlyChoices() .. ", for that many seconds before it runs out.")
+        end
+        return
+    end
+    ns.Options.Change(function()
+        ns.SetEarly(seconds)
+    end)
+    if seconds > 0 then
+        Print("An effect now counts as gone " .. Count(seconds, "second", "seconds") .. " before it runs out, so that "
+            .. "the icon tells you in time to renew it. Type /se early off to undo that.")
+    else
+        Print("An effect now counts until it has run out. Type /se early 2 to have the icon tell you 2 seconds "
+            .. "sooner.")
+    end
 end
 
 --- What the addon does when enemy nameplates are off, in the words the

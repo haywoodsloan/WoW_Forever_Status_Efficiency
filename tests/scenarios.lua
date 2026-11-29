@@ -4205,6 +4205,7 @@ test("every command answers in whole sentences", function()
     local commands = {
         "", "help", "off", "on", "when", "when sometimes", "when combat", "when always",
         "usable", "usable maybe", "usable off", "usable on",
+        "early", "early soon", "early 2", "early", "early off",
         "nameplates", "nameplates sideways", "nameplates off", "nameplates", "nameplates tell", "nameplates",
         "nameplates on",
         "track", "track nonsense", "track s", "track rend", "track battle", "track shield", "track thunder",
@@ -16301,6 +16302,313 @@ test("charges: the numbers an earlier version took for stacks are dropped when i
     w, ns = Retaliating({ maxStacks = "none" }, Saved(3))
     eq(ns.db.learned["Creeping Rot"].stacks, 3)
     eq(Most(ns, ROT), 3)
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Told early: an effect that is about to run out
+--------------------------------------------------------------------------------
+
+--- What a session finds saved with the icons set to show an effect as gone
+--- `seconds` before it runs out: on top of `saved`, or of reports that are
+--- known to arrive.
+local function Early(seconds, saved)
+    saved = saved or Proven()
+    saved.early = seconds
+    return saved
+end
+
+test("early: unless it is asked for, the red X stays until the effect has run out", function()
+    local w, ns = Simple()
+    eq(ns.db.early, 0, "a new install waits for the end")
+    w:cast(REND)
+    w:advance(20.5)
+    eq(w:icon("ActionButton1"), "cross", "half a second before Rend runs out")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "and once it has")
+    Clean(w)
+end)
+
+test("early: set to a number of seconds, the green check shows that long before the effect runs out", function()
+    for seconds = 1, 3 do
+        local w, ns = Simple({ saved = Early(seconds) })
+        eq(ns.db.early, seconds)
+        w:cast(REND)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", "Rend is on the boar")
+        w:advance(20 - seconds)
+        eq(w:icon("ActionButton1"), "cross", "half a second more than " .. seconds .. " before it runs out")
+        w:advance(0.8)
+        eq(w:icon("ActionButton1"), "check", "less than " .. seconds .. " before it runs out: time to renew it")
+        w:advance(seconds)
+        eq(w:icon("ActionButton1"), "check", "and it stays as the effect runs out")
+        Clean(w)
+    end
+end)
+
+test("early: a cast in that time starts the effect over, and the red X is back until the next end is near", function()
+    local w = Simple({ saved = Early(2) })
+    w:cast(REND)
+    w:advance(19.5)
+    eq(w:icon("ActionButton1"), "check", "a second and a half before the end")
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "renewed in time")
+    w:advance(18)
+    eq(w:icon("ActionButton1"), "cross", "two and a half seconds before the new end")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("early: out of a fight the end is the one the game gives for the effect", function()
+    local w = World()
+    w:addButton("ActionButton1", 1, MARK)
+    w:load(Early(3))
+    local boar = w:addMob("Boar")
+    w:target(boar)
+    w:advance(0.3)
+    w:cast(MARK, { quiet = true })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "after the mark")
+    -- Put on again by hand, with a minute less to run than a cast gives it.
+    w:applyAura(boar, "Hunter's Mark", 60, true)
+    w:advance(56.5)
+    eq(w:icon("ActionButton1"), "cross", "three and a half seconds before the end that was read")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "two and a half before it")
+    Clean(w)
+end)
+
+test("early: a buff on you is told of early as well", function()
+    local w = Bar({ saved = Early(2) }, BLOCK)
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(BLOCK)
+    w:advance(7.5)
+    eq(w:icon("ActionButton1"), "cross", "two and a half seconds before Shield Block runs out")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "a second and a half before")
+    Clean(w)
+end)
+
+test("early: an effect that stacks shows the green check again when the full stack is about to run out", function()
+    local w = Sundering({ saved = Early(3) })
+    for _ = 1, 5 do
+        w:cast(SUNDER)
+        w:advance(1.5)
+    end
+    eq(w:icon("ActionButton1"), "cross", "five of five")
+    w:advance(25)
+    eq(w:icon("ActionButton1"), "cross", "three and a half seconds before they run out")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "two and a half before: another cast keeps all five")
+    Clean(w)
+end)
+
+test("early: a skill that hits every enemy counts an enemy whose effect is about to run out as one without it", function()
+    local w, _, mobs = Pack({ saved = Early(2, Seasoned()) })
+    w:cast(CLAP, { hits = mobs })
+    w:advance(10)
+    eq(w:icon("ActionButton1"), "cross", "all three slowed")
+    -- The second one only reaches the third kobold.
+    w:cast(CLAP, { hits = { mobs[3] }, word = false })
+    w:advance(18.5)
+    eq(w:icon("ActionButton1"), "partial", "the first two have a second and a half left, the third has more than eleven")
+    w:advance(2)
+    eq(w:icon("ActionButton1"), "partial", "run out on two of them")
+    w:advance(8)
+    eq(w:icon("ActionButton1"), "check", "and a second and a half before it runs out on the third")
+    Clean(w)
+end)
+
+test("early: never for more than the second half of the time an effect lasts", function()
+    local w, ns = Brief({ saved = Early(3) })
+    eq(w:icon("ActionButton3"), "check", "a stun of three seconds has its icon")
+    w:cast(INTERCEPT)
+    w:advance(1.2)
+    eq(w:icon("ActionButton3"), "cross", "1.8 seconds before it runs out: the setting says three, and half its time is 1.5")
+    w:advance(0.6)
+    eq(w:icon("ActionButton3"), "check", "1.2 seconds before")
+    Clean(w)
+
+    -- A stun of one second, given its icon by hand.
+    w, ns = Brief({ saved = Early(3) })
+    w:slash("track charge")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(STUN)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "0.7 seconds before it runs out")
+    w:advance(0.4)
+    eq(w:icon("ActionButton1"), "check", "0.3 seconds before")
+    check(ns.db.early == 3)
+    Clean(w)
+end)
+
+test("early: an effect with no end is never about to run out", function()
+    local w = Bar({ saved = Early(3) }, HAWK)
+    w:cast(HAWK)
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(3600)
+    eq(w:icon("ActionButton1"), "cross", "an hour on")
+    Clean(w)
+end)
+
+test("early: an effect that outlasts its timer and is still seen is not about to run out", function()
+    -- Where the effects of a unit can be counted, so that it is seen to stay.
+    local w = Simple({ combatAuras = "ids", saved = Early(2) })
+    w.spells[REND].effect.duration = 40 -- talents made it longer than the tooltip says
+    w:cast(REND)
+    w:advance(18.5)
+    eq(w:icon("ActionButton1"), "cross", "two and a half seconds before the 21 the tooltip gives it")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "a second and a half before: as far as is known, it is about to run out")
+    w:advance(3)
+    eq(w:icon("ActionButton1"), "cross", "still there after its time: when it ends is not known any more")
+    w:advance(15)
+    eq(w:icon("ActionButton1"), "cross", "and it is not about to run out for as long as it is seen")
+    w:advance(3)
+    eq(w:icon("ActionButton1"), "check", "gone after its 40 seconds")
+    Clean(w)
+end)
+
+test("early: where a cast in doubt is taken to have left nothing, what it came on top of is told of early", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Early(2, Framed()) }, REND, SUNDER)
+        w:cast(REND)
+        w:advance(10)
+        Doubtful(w, boar, guess)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", "renewed or not, Rend is on the boar for another 11 seconds")
+        Guessed(ns, "Rend", guess)
+        w:advance(8.4)
+        eq(w:icon("ActionButton1"), "cross", "2.3 seconds before the first one's time is up")
+        w:advance(0.8)
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check",
+            "a second and a half before: taken to have " .. guess)
+        if guess == "landed" then
+            w:advance(9.2)
+            eq(w:icon("ActionButton1"), "cross", "2.3 seconds before the second one's time is up")
+            w:advance(0.8)
+            eq(w:icon("ActionButton1"), "check", "and a second and a half before")
+        end
+        Clean(w)
+    end
+end)
+
+test("early: another player's copy of an effect a unit carries once is told of early as well", function()
+    local w, _, _, warrior = Party({ saved = Early(3, Seasoned()) }, SUNDER, DEMO)
+    w:cast(SUNDER, { miss = true }) -- into the fight
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "check", "no Demoralizing Shout on the boar")
+    w:partyCast(warrior, DEMO) -- theirs is given 30 seconds, two thirds of what yours lasts
+    w:advance(26.5)
+    eq(w:icon("ActionButton2"), "cross", "three and a half seconds before that time is up")
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "check", "two and a half before it")
+    Clean(w)
+end)
+
+test("early: only a whole number of seconds up to three is kept, and /se reset puts the setting back", function()
+    for _, kept in ipairs({ 0, 1, 2, 3 }) do
+        local _, ns = Simple({ saved = Early(kept) })
+        eq(ns.db.early, kept)
+    end
+    for _, bad in ipairs({ 4, -1, 1.5, "2", true, 1 / 0, -(1 / 0), 0 / 0 }) do
+        local w, ns = Simple({ saved = Early(bad) })
+        eq(ns.db.early, 0, "saved as " .. tostring(bad))
+        Clean(w)
+    end
+    local w, ns = Simple({ saved = Early(2) })
+    eq(ns.SetEarly(3), true)
+    eq(ns.db.early, 3)
+    for _, bad in ipairs({ 4, -1, 2.5, "2", 0 / 0 }) do
+        eq(ns.SetEarly(bad), false, tostring(bad) .. " is refused")
+        eq(ns.db.early, 3, "and nothing is changed")
+    end
+    eq(ns.SetEarly(nil), false)
+    eq(ns.EARLY_MAX, 3)
+    w:slash("reset")
+    eq(ns.db.early, 0, "/se reset")
+    Clean(w)
+end)
+
+test("early: the setting takes hold at once, in the middle of an effect", function()
+    local w, ns = Simple()
+    w:cast(REND)
+    w:advance(19.5)
+    eq(w:icon("ActionButton1"), "cross", "a second and a half before Rend runs out, with nothing asked for")
+    ns.SetEarly(2)
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "check", "asked for two seconds")
+    ns.SetEarly(1)
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "cross", "and for one")
+    Clean(w)
+end)
+
+test("early: /se early says how things stand, sets it, and says how to undo it", function()
+    local w, ns = Talkative()
+    local ways = "/se early 1, /se early 2 or /se early 3"
+    local off = "An effect counts until it has run out. To have the icon tell you sooner, so that you can renew the "
+        .. "effect in time, type " .. ways .. ", for that many seconds before it runs out."
+    local function Now(time)
+        return "An effect now counts as gone " .. time .. " before it runs out, so that the icon tells you in time to "
+            .. "renew it. Type /se early off to undo that."
+    end
+    local function Stands(time)
+        return "An effect counts as gone " .. time .. " before it runs out, so that the icon tells you in time to "
+            .. "renew it. To change that, type " .. ways .. ", or type /se early off to have it count until it has "
+            .. "run out."
+    end
+    local undone = "An effect now counts until it has run out. Type /se early 2 to have the icon tell you 2 seconds "
+        .. "sooner."
+    Replies(w, "early", off)
+    Replies(w, "early soon", off)
+    Replies(w, "early 4", off)
+    Replies(w, "early 1.5", off)
+    Replies(w, "early -1", off)
+    eq(ns.db.early, 0, "nothing is changed by a word that is no number of seconds the setting can have")
+    Replies(w, "early 2", Now("2 seconds"))
+    eq(ns.db.early, 2)
+    Replies(w, "early", Stands("2 seconds"))
+    Replies(w, "early 7", Stands("2 seconds"))
+    eq(ns.db.early, 2)
+    Replies(w, "early 1", Now("1 second"))
+    eq(ns.db.early, 1)
+    Replies(w, "early", Stands("1 second"))
+    Replies(w, "EARLY 3 Seconds", Now("3 seconds"))
+    eq(ns.db.early, 3)
+    Replies(w, "early 2s", Now("2 seconds"))
+    eq(ns.db.early, 2)
+    Replies(w, "early off", undone)
+    eq(ns.db.early, 0)
+    Replies(w, "early 1 sec", Now("1 second"))
+    Replies(w, "early 0", undone)
+    eq(ns.db.early, 0)
+    Clean(w)
+end)
+
+test("early: /se early changes the icons in the same moment", function()
+    local w = Simple()
+    w:cast(REND)
+    w:advance(19.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:slash("early 2")
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "check")
+    w:slash("early off")
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("early: /se help names /se early", function()
+    local w = Talkative()
+    local text = Answer(w, "help")
+    check(text:find("\n  /se early <1 | 2 | 3 | off> - counts an effect as gone that many seconds before it runs out, "
+        .. "so that the\n    icon tells you in time to renew it, or counts it until it has run out\n", 1, true), text)
     Clean(w)
 end)
 
