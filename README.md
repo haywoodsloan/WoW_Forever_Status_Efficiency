@@ -13,14 +13,16 @@ status effect: the debuff it leaves on enemies, or the buff it leaves on you.
 An enemy that is immune to a debuff is left out: it never will have it, and is
 no reason to cast. So is one that stands further off than the spell reaches.
 
-A fourth mark, a **grey question mark**, means that the addon cannot tell which
-of these holds, usually because the game's signs about your last cast
-contradict each other
+Where the addon cannot tell which of these holds, usually because the game's
+signs about your last cast contradict each other, the button shows **no icon
+at all** until it can
 (see [When the game says two things at once](#when-the-game-says-two-things-at-once)).
-It shows neither a check nor an X on a guess.
+It shows neither a check nor an X on a guess, and there is no extra mark to
+learn.
 
-No icon means there is nothing to say: the spell applies no status effect, or
-it is a debuff and there is no enemy to judge and no fight going on. Out of the
+Apart from that, no icon means there is nothing to say: the spell applies no
+status effect, or it is a debuff and there is no enemy to judge and no fight
+going on. Out of the
 box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
@@ -508,8 +510,8 @@ cast. The word is not taken for your cast's answer, and nothing is learned
 from it, when anything else in that moment could be the answer instead:
 
 - the enemy's effects changed in that moment, as they do when a cast lands.
-  Whether the cast landed is then not known either, and the button shows the
-  grey question mark (see
+  Whether the cast landed is then not known either, and the button shows no
+  icon (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once));
 - the game also said "Miss", "Dodge", "Parry", "Resist" or the like of that
   enemy in that moment: one of the two words was for another attack;
@@ -559,7 +561,7 @@ as that is safe:
   attack, or your cast missed and the change was something else. The two look
   exactly alike, and in a group both happen: in a record of about 80 casts
   made in a dungeon, two came with a change and a "Miss" or a "Dodge" in the
-  same moment. The button shows the grey question mark (see
+  same moment. The button shows no icon (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once)).
 - "Block" and "Absorb" are not among these words: such a blow did reach the
   enemy and can leave its effect there.
@@ -578,9 +580,11 @@ fight, all of this is as it was before 0.5.8.
 ### When the game says two things at once
 
 Since 0.5.9 the addon does not guess where the game's signs about a cast
-contradict each other. The button then shows a **grey question mark** in
-place of the check or the X. Up to 0.5.8 such a cast was taken to have landed,
-which put a red X on casts that had in fact been dodged.
+contradict each other. The button then shows **no icon at all**, neither the
+check nor the X, until the addon knows again. Up to 0.5.8 such a cast was
+taken to have landed, which put a red X on casts that had in fact been dodged.
+(0.5.9 to 0.5.11 showed a grey question mark there. It is gone since 0.5.12:
+one more mark to read made things harder, not easier.)
 
 It happens in these cases:
 
@@ -594,13 +598,12 @@ It happens in these cases:
 - **An effect is only known from the game's Cooldown Manager, and that has
   stopped answering** (it went off the screen, or you changed target).
 
-The question mark is only shown where the doubt changes the answer:
+The icon only goes away where the doubt changes the answer:
 
 - A doubtful cast on top of an effect that was still running leaves the red X
-  for as long as the old one lasts either way, and the question mark after
-  that.
+  for as long as the old one lasts either way, and no icon after that.
 - For an effect that stacks, three stacks or four both mean the green check.
-  The question mark comes when it is four or five of five.
+  The icon goes when it is four or five of five.
 - For a skill that hits every enemy, one enemy in doubt does not matter while
   another is known to lack the effect and another to carry it: that is the
   yellow half circle whatever the one in doubt carries.
@@ -612,8 +615,11 @@ being read once the fight is over, and the end of the time the effect could
 have lasted. A cast in doubt is counted neither for nor against its skill, and
 the record writes it down as "unsure".
 
-The mark is the addon's own and cannot be changed in the settings, so that it
-is never mistaken for one of the three results.
+How long a button stays without its icon: with the game's Cooldown Manager on
+screen and the skill among its items, a moment, for your target. Without it,
+until one of the things above ends the doubt, at the latest when the effect
+would have run out. `/se debug` says how many buttons are without an icon for
+this reason right now.
 
 ### The game's own Cooldown Manager
 
@@ -652,7 +658,7 @@ What it cannot do:
 - It does not say how many stacks there are, nor when an effect ends.
 
 If the two ever disagree about a cast that was plainly seen to land, the
-addon shows the question mark the first time, and stops believing that item's
+addon shows no icon the first time, and stops believing that item's
 "none" the second time running, until the item shows the effect again.
 
 The addon only reads what the items say of themselves. It never looks into
@@ -922,7 +928,7 @@ window gave the page, and which skills the game had no picture for.
   your cast, so a miss the game does not name can still show a red X now and
   then, more often in a group than alone. Where the game does name it
   ("Miss", "Dodge" and the like) the addon does not guess: the word does not
-  say whose attack missed, so the button shows the grey question mark (see
+  say whose attack missed, so the button shows no icon (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once)).
   For your target the game's own Cooldown Manager settles it, when it is on
   screen with the skill among its items (see
@@ -947,8 +953,8 @@ window gave the page, and which skills the game had no picture for.
     pass for a cast.
   - A change in the very frame a cast is announced goes to the cast, because
     that is when the game reports a landing. So a cast that misses in the exact
-    frame another of your effects ends shows a red X, or the grey question
-    mark where the game named the miss. And an effect renewed in
+    frame another of your effects ends shows a red X, or no icon where the
+    game named the miss. And an effect renewed in
     its last tenth of a second, where the report comes a frame apart from the
     cast, shows a green check until the next cast.
 - **"Close by", for a fight that someone in your group is in, means close
@@ -1030,7 +1036,7 @@ window gave the page, and which skills the game had no picture for.
     arrives and not when it is cast;
   - an "Immune" that came together with a miss (see
     [Immune enemies](#immune-enemies)). One that came together with a change
-    on the enemy shows the grey question mark.
+    on the enemy leaves the button without an icon.
 
   `/se immune <skill>` adds such a creature by hand.
 - **A shield can still be taken for a lasting immunity** when nothing else is

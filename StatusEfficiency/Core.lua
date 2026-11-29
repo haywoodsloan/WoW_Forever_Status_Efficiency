@@ -358,10 +358,13 @@ local function CreateOverlay(entry)
     Layout(entry)
 end
 
---- Shows the icon for a state on a button, or nothing: for no state, and for a
---- state whose result has been given no icon.
+--- Shows the icon for a state on a button, or nothing: for no state, for a
+--- state whose result has been given no icon, and for "unsure", where the
+--- addon cannot tell which of the results holds. A button never shows a
+--- check or an X on a guess, and there is no mark for not knowing: the
+--- button is left bare until it is known again.
 local function SetState(entry, state)
-    local art = state and Icons.Texture(state) or nil
+    local art = state and state ~= "unsure" and Icons.Texture(state) or nil
     if entry.state == state and entry.art == art then
         return
     end
@@ -373,15 +376,7 @@ local function SetState(entry, state)
     end
     entry.state, entry.art = state, art
     if art then
-        local answer = entry.texture:SetTexture(art)
-        if state == Icons.UNSURE.key
-            and (answer == false or (answer == nil and entry.texture:GetTexture() == nil)) then
-            -- A copy of the addon without that file, or a game that was
-            -- running when the file arrived: the game's own mark. A client
-            -- that does not say whether a picture exists is asked what the
-            -- texture shows afterwards.
-            entry.texture:SetTexture(Icons.UNSURE.fallback)
-        end
+        entry.texture:SetTexture(art)
         entry.overlay:Show()
     elseif entry.overlay then
         entry.overlay:Hide()

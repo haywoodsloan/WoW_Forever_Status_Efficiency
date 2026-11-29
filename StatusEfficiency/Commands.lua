@@ -156,7 +156,7 @@ local HELP = {
     "    of them do, and the red X that all of them do.",
     "  For a buff, the green check means that you do not have it, and the red X that you do.",
     "  For an effect that stacks, the green check stays until all of its stacks are there.",
-    "  A grey question mark means that the addon cannot tell whether the effect is there, usually because the",
+    "  A button shows no icon while the addon cannot tell whether the effect is there, usually because the",
     "    game's signs about your last cast contradict each other.",
     "  An icon never tells you to use a skill on an enemy that is immune to it. /se immune lists those enemies.",
     "  /se options - opens the settings window, where all of this can be set with clicks",
@@ -993,18 +993,20 @@ function commands.debug()
     print("  Your group: " .. (GROUP_WORDS[group] or "nothing known")
         .. (group == "fighting" and GROUP_FIGHT[ns.db.appear] or "") .. ".")
 
-    local buttons, withSpell, showing = #ns.buttons, 0, 0
+    local buttons, withSpell, showing, bare = #ns.buttons, 0, 0, 0
     for i = 1, buttons do
         local entry = ns.buttons[i]
         if entry.info then
             withSpell = withSpell + 1
         end
-        if entry.state then
+        if entry.state == "unsure" then
+            bare = bare + 1 -- nothing is drawn where the addon cannot tell
+        elseif entry.state then
             showing = showing + 1
         end
     end
-    print(format("  Action buttons found: %d, holding a spell: %d, showing an icon: %d. Enabled: %s.",
-        buttons, withSpell, showing, YesNo(ns.db.enabled)))
+    print(format("  Action buttons found: %d, holding a spell: %d, showing an icon: %d, left without one because "
+        .. "the addon cannot tell: %d. Enabled: %s.", buttons, withSpell, showing, bare, YesNo(ns.db.enabled)))
 
     local blind, why, setting = ns.SightProbe()
     print(format("  Enemy nameplates: the game's setting reads %s. When they are off: %s (%s). Enemies seen by them: %s.",

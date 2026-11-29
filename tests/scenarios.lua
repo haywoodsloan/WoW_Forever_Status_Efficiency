@@ -15223,11 +15223,12 @@ test("/se tracker says what the game's own Cooldown Manager can tell the addon, 
     Clean(w)
 end)
 
-test("/se help explains the grey question mark and names /se tracker", function()
+test("/se help says that a button shows no icon while the addon cannot tell, and names /se tracker", function()
     local w = Talkative()
     local text = Answer(w, "help")
-    check(text:find("A grey question mark means that the addon cannot tell whether the effect is there, usually "
+    check(text:find("A button shows no icon while the addon cannot tell whether the effect is there, usually "
         .. "because the\n    game's signs about your last cast contradict each other.", 1, true), text)
+    check(not text:lower():find("question mark", 1, true), "no mark for not knowing is spoken of: " .. text)
     check(text:find("/se tracker - says what the game's own Cooldown Manager can tell the addon about your skills", 1,
         true), text)
     Clean(w)
@@ -15405,50 +15406,51 @@ test("not sure: with no enemy targeted, one in doubt decides only when nobody is
     Clean(w)
 end)
 
-test("not sure: the mark is the addon's own picture, and the game's waiting mark where that is missing", function()
+test("not sure: a button shows no icon at all while the addon cannot tell, and its icon again once it can", function()
     local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
+    eq(w:icon("ActionButton1"), "check")
+    eq(w:overlay("ActionButton1"):IsVisible(), true)
+    w:said(boar, "DODGE")
+    w:cast(REND)
+    w:advance(0.5)
+    -- Neither a check nor an X, which would be a guess, and no mark for not
+    -- knowing either: the button is bare.
+    eq(w:icon("ActionButton1"), "unsure")
+    eq(w:overlay("ActionButton1"):IsVisible(), false, "nothing is drawn on the button")
+    eq(w:icon("ActionButton2"), "check", "the other skill keeps its icon")
+    -- Nothing is drawn after a change to how the icons look either.
+    ns.Relayout()
+    w:advance(0.1)
+    eq(w:overlay("ActionButton1"):IsVisible(), false, "still nothing after the icons were laid out again")
+    for _, state in ipairs(ns.Icons.STATES) do
+        check(state.key ~= "unsure", "it is not one of the three results a player picks an icon for")
+    end
+    -- /se debug says how many buttons are bare for that reason.
+    w:slash("debug")
+    local text = w:drain()
+    check(text:find("showing an icon: 1, left without one because the addon cannot tell: 1.", 1, true), text)
+    -- Once the Rend's time is over there is none either way: the check again.
+    w:advance(22)
+    eq(w:icon("ActionButton1"), "check")
+    eq(w:overlay("ActionButton1"):IsVisible(), true)
+    w:slash("debug")
+    text = w:drain()
+    check(text:find("showing an icon: 2, left without one because the addon cannot tell: 0.", 1, true), text)
+    Clean(w)
+
+    -- The same with the picker's icons changed: whatever was picked for the
+    -- three results, none of them is shown on a guess.
+    w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
+    w:slash("icon green ring")
+    w:slash("icon red stop")
+    w:drain()
+    eq(ns.db.icons.none, "ring")
+    eq(ns.db.icons.all, "stop")
     w:said(boar, "DODGE")
     w:cast(REND)
     w:advance(0.5)
     eq(w:icon("ActionButton1"), "unsure")
-    local texture = ns.Icons.Texture("unsure")
-    check(texture:find("StatusEfficiency\\Media\\Unsure", 1, true), tostring(texture))
-    eq(ns.Icons.UNSURE.key, "unsure")
-    eq(ns.Icons.UNSURE.title, "Not sure")
-    eq(ns.Icons.UNSURE.detail, "The addon cannot tell whether the effect is there, usually because the game's signs "
-        .. "about your last cast contradict each other.")
-    for _, state in ipairs(ns.Icons.STATES) do
-        check(state.key ~= "unsure", "it is not one of the three results a player picks an icon for")
-    end
-    Clean(w)
-
-    -- A copy of the addon without that picture, or a game that was running
-    -- when the picture arrived: on a client that says whether a picture
-    -- exists, and on one that says nothing.
-    for _, quiet in ipairs({ false, true }) do
-        local what = quiet and "on a client that does not say whether a picture exists" or "on a client that says so"
-        local options = { saved = Seasoned(), missingTextures = { [texture] = true }, quietTextures = quiet or nil }
-        w, ns, boar = Party(options, REND, SUNDER)
-        w:said(boar, "DODGE")
-        w:cast(REND)
-        w:advance(0.5)
-        eq(w:icon("ActionButton1"), "unknown:" .. ns.Icons.UNSURE.fallback, "the game's own mark for waiting, " .. what)
-        check(ns.Icons.UNSURE.fallback:find("ReadyCheck-Waiting", 1, true), ns.Icons.UNSURE.fallback)
-        Clean(w)
-    end
-
-    -- With the picture there, a client that says nothing shows the picture.
-    w, ns, boar = Party({ saved = Seasoned(), quietTextures = true }, REND, SUNDER)
-    w:said(boar, "DODGE")
-    w:cast(REND)
-    w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "the addon's own picture")
-    -- The stand-in is for the question mark alone: another result whose
-    -- picture is missing does not turn into what looks like "not sure".
-    local green = ns.Icons.Texture("none")
-    Clean(w)
-    w, ns, boar = Party({ saved = Seasoned(), missingTextures = { [green] = true } }, REND, SUNDER)
-    eq(w:icon("ActionButton1"), "unknown:", "no picture, and not the game's mark for waiting")
+    eq(w:overlay("ActionButton1"):IsVisible(), false)
     Clean(w)
 end)
 
