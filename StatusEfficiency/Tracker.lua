@@ -60,6 +60,11 @@
 --     it was announced in, has not been answered yet: a change on the unit
 --     a little later that could be its effect arriving is the cast landing
 --     late (see "Landing late").
+--   * Some effects will not go on a unit together. One that is known to
+--     take the place of a spell's own effect, or to keep it off, counts as
+--     that effect while it is on the unit: a cast does no more there. What
+--     else is on a unit is read off it where that is allowed, and kept until
+--     it would have run out (see "Everything on a unit").
 --
 -- The books do not care whether a unit is an enemy carrying your debuffs or
 -- you carrying your buffs: Core.lua decides which unit a spell is judged on.
@@ -209,6 +214,14 @@ local OLD = {
     "had",
 }
 local lastCast = {} -- unit key -> your last cast that could leave a debuff there
+-- Every effect that was read on a unit, whoever put it there (see "Everything
+-- on a unit"): about[unit key][effect name] = { duration, expires, theirs,
+-- heard }. `theirs` is true for one that is not yours, and `heard` for one
+-- that was not read: someone in your group was heard casting it as the
+-- unit's effects changed.
+local about = {}
+local readAt = {} -- unit key -> when its effects were last read
+local spelled = {} -- effect name -> true once the game has been seen to spell it that way
 
 --------------------------------------------------------------------------------
 -- Records
@@ -260,6 +273,39 @@ local function LiveCount(key, except, now)
         end
     end
     return count
+end
+
+--- True while an effect that was read on a unit, or heard of, has not run
+--- out. One with no end time never does.
+local function StillThere(entry, now)
+    local expires = entry.expires
+    return not expires or expires <= 0 or now < expires
+end
+
+--- One of your spells was seen to land on a unit. Of the effects that will
+--- not go on a unit together, the one that landed last is the one that is
+--- there: had it been kept off, it would not have been seen to land. So
+--- what is kept of an effect that counts as this spell's own is dropped from
+--- the unit, and is not counted on after the effect that took its place has
+--- run out. Where the two are there side by side after all, the next reading
+--- of the unit puts it back.
+local function Displace(key, name)
+    local alike = ns.Spells:Alike(name)
+    if not alike then
+        return
+    end
+    local listed = about[key]
+    for i = 1, #alike do
+        local other = alike[i]
+        if listed then
+            listed[other] = nil
+        end
+        local set = records[key]
+        local rec = set and set[other]
+        if rec and not rec.pending then
+            Drop(key, other)
+        end
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -928,6 +974,9 @@ local function Witness(cast, key, unit, when, fresh)
             end
         end
         Torn(cast, key, unit) -- the game may have said already that an attack left nothing there
+        if not unit.torn then
+            Displace(key, name)
+        end
     end
     if not unit.torn then
         -- How soon it showed is something the spell is known by from here
@@ -1226,6 +1275,29 @@ local function Welcome(guest, key, when, fresh)
     holders[key] = guest
 
     local name = guest.name
+    if guest.alike then
+        -- Not a spell of yours, but an effect that counts as one of yours:
+        -- it is kept with what was read on the unit, for as long as it lasts.
+        local listed = about[key]
+        if not listed then
+            listed = {}
+            about[key] = listed
+        end
+        listed[name] = { duration = guest.duration, expires = when + guest.duration, theirs = true, heard = true }
+        -- It landed last, so it is the one that is there (see Displace):
+        -- your own effect that it counts as has made way for it.
+        local set = records[key]
+        for i = 1, #guest.alike do
+            local rec = set and set[guest.alike[i]]
+            if rec and not rec.pending then
+                Drop(key, guest.alike[i])
+                set = records[key]
+            end
+        end
+        ns.NoteOthers("landed")
+        ns.Log("%s: someone in your group cast it as the unit's effects changed, so it is on the unit", name)
+        return
+    end
     local rec = Live(key, name, when)
     local before = rec and (rec.stacks or 1) or 0
     if not rec then
@@ -1255,6 +1327,7 @@ local function Welcome(guest, key, when, fresh)
         rec.stacks = nil
     end
     Taken(key, name, when)
+    Displace(key, name)
     ns.NoteOthers("landed")
     ns.Log("%s: someone in your group cast it as the unit's effects changed, so theirs landed", name)
 end
@@ -1341,7 +1414,10 @@ end
 --- does so in this very frame. Returns whether there is such a unit to wait
 --- for.
 --- snapshot = { kind, units = { [unit key] = { watched, trusted } } }, as for
---- Tracker:Sent; spell = { name, duration, most }.
+--- Tracker:Sent; spell = { name, duration, most, alike }. With `alike`
+--- it is no spell of yours at all, but one whose effect counts as the effect
+--- of the spells of yours that `alike` lists by name (see "Everything on a
+--- unit").
 function Tracker:Joined(snapshot, spell, now)
     local guest = {
         name = spell.name,
@@ -1349,6 +1425,7 @@ function Tracker:Joined(snapshot, spell, now)
         tracked = true, -- a change it was credited with is not up for the taking
         duration = spell.duration,
         most = spell.most,
+        alike = spell.alike or nil,
         time = now,
         units = {},
     }
@@ -2252,6 +2329,22 @@ function Tracker:Update(now, seen, engaged, direct)
                 taken[key] = nil
             end
         end
+        for key, listed in pairs(about) do
+            local read = readAt[key]
+            if read and now - read > STALE then
+                about[key], readAt[key] = nil, nil
+            elseif not read then
+                -- Only heard of: kept while something of it is still there.
+                for name, entry in pairs(listed) do
+                    if not StillThere(entry, now) then
+                        listed[name] = nil
+                    end
+                end
+                if next(listed) == nil then
+                    about[key] = nil
+                end
+            end
+        end
     end
 end
 
@@ -2366,6 +2459,148 @@ function Tracker:Sync(key, found, bars, now, kind, everyone)
             records[key] = nil
         end
     end
+end
+
+--------------------------------------------------------------------------------
+-- Everything on a unit
+--
+-- Where the effects on a unit can be read, all of them are kept by name with
+-- when each one ends, whoever put it there. That is for the effects that
+-- count as one of your skills' own (see "Effects that take each other's
+-- place" in Spells.lua):
+--
+--   * One of them that was read on a unit is known to be there through a
+--     fight as well, where nothing can be read: until it would have run out.
+--     So is one that someone in your group was heard casting as the unit's
+--     effects changed (see Welcome).
+--   * Two readings of a unit, one right after the other, show what came and
+--     what went in between. An effect that is gone well before its time at
+--     the very reading that finds a new one there has made way for it: the
+--     one took the other's place. Only where exactly one effect came and
+--     exactly one went, so that it is plain which made way for which, and
+--     only where one of the two was another player's.
+--   * Two effects that are read on a unit together do go together, whatever
+--     was seen before.
+--------------------------------------------------------------------------------
+
+local READ_GAP = 1 -- two readings of a unit no further apart than this follow one another, or one look at the enemies after the other
+local EARLY_END = 1.5 -- an effect that had more than this long left when it went did not just run out
+
+--- All the effects of one kind on a unit were read: `everyone` maps each
+--- one's name to { duration, expires, theirs }, and is kept as it is. `bars`
+--- is the set of your spells' names, and `whole` is false when an effect
+--- would not give its name, so that what came and went is not known in full.
+function Tracker:Listed(key, everyone, bars, now, whole)
+    local before, last = about[key], readAt[key]
+    if next(everyone) == nil then
+        about[key], readAt[key] = nil, nil -- nothing there: nothing to keep, and nothing could have taken a place
+        return
+    end
+    about[key], readAt[key] = everyone, now
+    for name in pairs(everyone) do
+        if not spelled[name] then
+            spelled[name] = true
+            ns.Spells:Spelled(name)
+        end
+    end
+    if not whole then
+        return
+    end
+    for name in pairs(everyone) do
+        local shown = ns.Spells:Partners(name)
+        if shown then
+            for other in pairs(shown) do
+                if name < other and everyone[other] then -- once for the two, and named in order
+                    ns.NotePlace("together", name, other, key, now, ns.Spells:SawTogether(name, other))
+                end
+            end
+        end
+    end
+    if not before or not last or now - last > max(READ_GAP, (ns.db.interval or 0) + 0.1) then
+        return
+    end
+    local came, went
+    local arrived, left = 0, 0
+    for name in pairs(everyone) do
+        if not before[name] then
+            arrived = arrived + 1
+            came = name
+        end
+    end
+    for name, was in pairs(before) do
+        if not everyone[name] and not was.heard then
+            local expires = was.expires
+            if not expires or expires <= 0 or expires - now > EARLY_END then
+                left = left + 1
+                went = name
+            end
+        end
+    end
+    if arrived ~= 1 or left ~= 1 or not (bars[came] or bars[went]) then
+        return
+    end
+    if not (everyone[came].theirs or before[went].theirs) then
+        return -- two effects of your own: see "Effects that take each other's place"
+    end
+    local news = ns.Spells:SawSwap(came, went)
+    if news ~= false then
+        ns.NotePlace("swap", came, went, key, now, news)
+    end
+end
+
+--- Is an effect on this unit that counts as this spell's own, as far as is
+--- known: one you named for the spell, or one the game has shown to take
+--- its place? With `within` above 0, one that runs out within that many
+--- seconds does not count, as for the spell's own effect (see Ending).
+function Tracker:StandsIn(key, name, now, within)
+    local alike = ns.Spells:Alike(name)
+    if not alike then
+        return false
+    end
+    local set, listed = records[key], about[key]
+    for i = 1, #alike do
+        local other = alike[i]
+        local rec = set and set[other]
+        local entry = listed and listed[other]
+        if rec and IsLive(rec, now) and (rec.doubt ~= "missed" or (rec.sureTill ~= nil and now < rec.sureTill)) then
+            if not (within > 0 and self:Ending(key, other, now, within)) then
+                return true
+            end
+        elseif entry and StillThere(entry, now) then
+            local length, expires = entry.duration, entry.expires
+            local ending = within > 0 and expires and expires > 0 and length and length > 0
+                and expires - now <= min(within, length / 2)
+            if not ending then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- What the books hold on a unit besides one spell's effect, by name and in
+--- order: for the saved report.
+function Tracker:Besides(key, name, now)
+    local names, has = {}, {}
+    local set = records[key]
+    if set then
+        for other, rec in pairs(set) do
+            if other ~= name and IsLive(rec, now) then
+                has[other] = true
+                names[#names + 1] = other
+            end
+        end
+    end
+    local listed = about[key]
+    if listed then
+        for other, entry in pairs(listed) do
+            if other ~= name and not has[other] and StillThere(entry, now) then
+                names[#names + 1] = other
+            end
+        end
+    end
+    sort(names)
+    return names
 end
 
 --------------------------------------------------------------------------------
@@ -2542,6 +2777,7 @@ function Tracker:ForgetUnit(key)
     immune[key], taken[key], touched[key] = nil, nil, nil
     unheeded[key], refusedAt[key], lastCast[key], spoken[key] = nil, nil, nil, nil
     turned[key], turnedWord[key], missedAt[key] = nil, nil, nil
+    about[key], readAt[key] = nil, nil
     for i = 1, #pending do
         pending[i].units[key] = nil
     end
@@ -2582,7 +2818,7 @@ function Tracker:Reset()
         endings[unit] = nil
     end
     for _, tbl in pairs({ immune, taken, touched, unheeded, refusedAt, turned, turnedWord, missedAt, lastCast,
-        spoken }) do
+        spoken, about, readAt }) do
         for key in pairs(tbl) do
             tbl[key] = nil
         end

@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.25 is an early draft. It loads and draws its icons in the real
+Version 0.5.26 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.25."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.26."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -369,6 +369,9 @@ line saying so (since 0.5.17; it used to print the whole list of commands).
 | `/se stacks <skill> <number>` | Sets the most stacks the skill's effect can have: the green check stays until all of them are there. `1` is an effect that does not stack, and `auto` goes back to what the game and the tooltip say. |
 | `/se anyone <skill>` | The icon treats another player's effect of this skill like your own. |
 | `/se mine <skill>` | The icon only looks for your own effect. Another player's is ignored. |
+| `/se same <skill> = <effect>` | Counts another effect like the skill's own, because the two will not go on an enemy together (see [Effects that take each other's place](#effects-that-take-each-others-place)). The effect's name is typed as the game shows it; capital letters do not matter. |
+| `/se same` | Lists the effects that count as a skill's own, and says of each whether you named it or the addon learned it from the game. |
+| `/se same forget <skill>` | Clears those effects for a skill. `/se same forget <skill> = <effect>` clears one of them. One the addon had learned stays off after that, until you name it. |
 | `/se immune` | Lists the enemies that are immune to a skill. `/se immune <skill>` adds the kind of enemy you have targeted to that list yourself. |
 | `/se immune forget [skill]` | Clears the list, for one skill or for all of them. |
 | `/se corner <where>` | Moves the icon: `tl`, `top`, `tr`, `left`, `center`, `right`, `bl`, `bottom`, `br`. |
@@ -551,6 +554,57 @@ spell can leave a shorter effect. So their cast is given:
   little before their effect does, and does not stay on after it;
 - the whole time for an effect that stacks, which is one effect that every
   caster renews.
+
+### Effects that take each other's place
+
+Some effects will not go on a unit together. The one that comes takes the
+place of the one that was there, or is kept off by it. Using your skill on an
+enemy that already has such an effect does no more than using it on one that
+has the skill's own. So since 0.5.26 such an effect counts as the skill's own
+for as long as it is on the unit, whoever put it there: the same red X, the
+same yellow half circle for a skill that hits every enemy, and for an effect
+that stacks it counts as all of the stacks.
+
+The game gives an addon no list of the effects that do this, and WoW Forever
+has its own class design, so the addon has none built in. It knows of two
+such effects in two ways:
+
+- **You name them.** `/se same Demoralizing Shout = Demoralizing Roar` says
+  that an enemy with Demoralizing Roar is as good as one with Demoralizing
+  Shout. That holds until you take it back with `/se same forget`. It works
+  one way: to have each skill's icon count the other's effect, name both.
+  The other effect can be another player's or that of another skill of your
+  own.
+- **The addon learns them.** Where the effects on a unit can be read, which
+  is outside a fight, two looks at a unit one right after the other show what
+  came and what went in between. An effect that is gone well before its time
+  at the very look that finds a new one there has made way for it. Seen once,
+  that is kept. Seen twice, the two count for each other from then on. Only
+  where exactly one effect came and exactly one went, where one of the two is
+  the effect of a skill on your bars, and where one of the two was another
+  player's. Two effects of your own that push each other out are as often a
+  choice between two things (two stances) as the same thing twice, so those
+  are yours to name. And two effects that are ever read on one unit side by
+  side do go together: they stop counting for each other, for good.
+
+`/se same` and `/se list` show what counts for each skill and who said so.
+
+Whether the other effect is on a unit is known the way everything else is.
+Outside a fight it is read off the unit. That reading is counted on through
+the fight, until the effect would have run out. In a fight, someone in your
+party or raid casting a skill whose effect counts for one of yours is followed
+like a cast of your own skill would be (see [Other players'
+effects](#other-players-effects)): a unit it could land on has to report a
+change in that very moment, and then the effect is taken to be there for as
+long as their skill's tooltip says it lasts, on the enemies their skill goes
+to. And another skill of your own that you named is followed by its casts,
+like any skill with an icon.
+
+Of the effects that will not go together, the one that was seen to land last
+is the one that is there. When your skill is seen to land on an enemy, what
+was kept of the other effect on that enemy is dropped, so the red X does not
+stay on after your own effect has run out. When the fight is over the enemy is
+read again, and what is read is what counts.
 
 ### Immune enemies
 
@@ -998,7 +1052,17 @@ values or as secret ones (`sizes`, `keys`, `entries`, `fields`), and the last
 its books for that skill, and what the nameplate listed. Nothing is decided
 by this, nothing is changed on the nameplate, and a secret value is only
 counted, never looked into: it is there to find out whether the game shows an
-addon enough for the icons to go by it one day. `/se debug`
+addon enough for the icons to go by it one day. And, since 0.5.26, what was
+seen of effects that take each other's place (`places`): how often one effect
+was read taking another's place (`swaps`), how many pairs came to count for
+each other by that (`counted`), how often two such effects were read on one
+unit together after all (`together`), and the last of these in words
+(`lines`). The same lines say when, in a fight, a cast of yours landed on an
+enemy that did not have its effect in the very moment another effect went
+from that enemy, with what the addon had in its books for that enemy
+(`fights`). Nothing is decided by those: in a fight the game does not say
+which effect went. They are kept to find out whether such moments could
+teach the addon more. `/se debug`
 prints the summary. The full
 record is saved with the addon's settings at the next `/reload` or logout,
 under `report` in `WTF\Account\<account>\SavedVariables\StatusEfficiency.lua`,
@@ -1016,6 +1080,18 @@ it had to replace, which labels were a tight fit, how much room the Options
 window gave the page, and which skills the game had no picture for.
 
 ## Known limitations
+
+- **In a fight, an effect that counts as your skill's own is only known of
+  where it was read before the fight or its cast could be followed.** The
+  game hides the effects on an enemy while you fight. An effect another
+  player puts on an enemy during the fight is known of when that player is in
+  your party or raid and the game names the skill they cast. An effect from
+  someone outside your group, or one the game does not name, shows as the
+  green check until the fight is over. An effect that was read before the
+  fight and is renewed during it counts as gone when its first run would have
+  ended. And the addon only learns by itself which effects take each other's
+  place outside a fight, where it can read them: in a fight, name them with
+  `/se same`.
 
 - **In combat the addon is told that a unit's effects changed, not which
   effect or whose.** The game hides what is in that report from addons. The

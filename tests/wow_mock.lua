@@ -3128,6 +3128,9 @@ function Mock.new(options)
                     if not effect.buff and Immune(mob, name) then
                         self:said(mob, "IMMUNE") -- the game does not say whose cast that was
                     else
+                        if effect.replaces then
+                            self:removeAura(mob, effect.replaces) -- the two will not go on a unit together
+                        end
                         self:applyAura(mob, name, lasts, false, nil, effect.buff, how)
                     end
                 end

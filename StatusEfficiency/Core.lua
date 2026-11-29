@@ -122,7 +122,9 @@ local function Defaults()
         log = false,
         icons = {}, -- the icon chosen for each result; empty means the default
         custom = {}, -- your own texture for a result set to "custom"
-        spells = {}, -- your choices by spell name: { track, kind, aoe, duration, stacks, shared }
+        -- Your choices by spell name: { track, kind, aoe, duration, stacks, shared,
+        -- same }, where `same` lists the effects you named as good as its own.
+        spells = {},
         -- What play has shown, by spell name: { exact, casts, hits, dropped, buff,
         -- buffCasts, buffHits, buffDropped, duration, lag, timed, prompt, tardy,
         -- instant, due, late, told, stacks }
@@ -130,6 +132,9 @@ local function Defaults()
         -- The kinds of creature the game has called immune to a skill, by
         -- spell name and kind: { seen, name, told, passes } (see Spells.lua)
         immune = {},
+        -- Effects seen to take each other's place on a unit, by the two
+        -- names in order: { swaps, apart } (see Spells.lua)
+        alike = {},
     }
 end
 
@@ -968,6 +973,12 @@ local function OnAuraChange(token, shape, came, went, fresh)
                 kinds[how] = (kinds[how] or 0) + 1
             end
         end
+        if (came and went and fresh == nil) or (fresh == true and departures[token] == now)
+            or (came == false and changes[token] == now and arrivals[token] == true) then
+            -- An effect came new and one went, in one report or in two of
+            -- one moment: kept for the saved report (see ns.NoteSwapped).
+            ns.MarkSwap(token, now)
+        end
     else
         count.calm = count.calm + 1
     end
@@ -1251,6 +1262,11 @@ function ns.Note(cast, tally, delay, unheard, said)
         if not ok then
             err = ns.PlainString(err)
             ns.refusals["a look at the nameplate"] = err and err:sub(1, 160) or "an error with no text"
+        end
+        ok, err = pcall(ns.NoteSwapped, cast)
+        if not ok then
+            err = ns.PlainString(err)
+            ns.refusals["a note of an effect making way"] = err and err:sub(1, 160) or "an error with no text"
         end
     end
 end
@@ -1770,6 +1786,113 @@ function ns.MarkImmune(name)
     return shown or ("creature " .. kind)
 end
 
+--------------------------------------------------------------------------------
+-- Effects that take each other's place: what was seen of them
+--
+-- Kept in the saved report under `places`, so that it can be read afterwards
+-- what the game shows of effects that will not go on a unit together (see
+-- "Effects that take each other's place" in Spells.lua): each time one was
+-- read taking another's place, each time two such effects were read side by
+-- side after all, and the last few of either in words.
+--
+-- In a fight nothing on a unit can be read. What the game does show there
+-- is written down as well, and nothing is made of it: a cast of yours that
+-- landed on a unit which did not carry its effect, in a report that took an
+-- effect away at the same time, with what the books held on that unit.
+--------------------------------------------------------------------------------
+
+do
+    local SWAP_KEPT = 5 -- seconds a report of an effect coming as one went is remembered for
+
+    local swapAt = {} -- unit key -> when such a report last came from it, with details hidden
+
+    local function Places()
+        local journal = Journal()
+        local places = journal.places
+        if type(places) ~= "table" then
+            places = {
+                swaps = 0, -- times one effect was read taking another's place
+                counted = 0, -- pairs that came to be counted for each other by that
+                together = 0, -- times two such effects were read on one unit together
+                fights = 0, -- landings in a fight as another effect went, on a unit that did not carry the effect
+                lines = {}, -- the last few of all of these, in words
+            }
+            journal.places = places
+        end
+        return places
+    end
+
+    --- The unit behind a key of the tracker's, in words for a line of text.
+    local function On(key)
+        local unit = key:gsub("%+buffs$", "")
+        if unit ~= key then
+            return key == KeyOf("player", "buff") and "you" or "a friend"
+        end
+        return Named(key)
+    end
+
+    --- One effect was read taking another's place on a unit (`what` is
+    --- "swap": `a` came as `b` went), or two that had been seen to do so
+    --- were read on one unit together ("together"). `news` is what
+    --- Spells:SawSwap or Spells:SawTogether made of it.
+    function ns.NotePlace(what, a, b, key, now, news)
+        local places = Places()
+        local text
+        if what == "swap" then
+            places.swaps = places.swaps + 1
+            if news == "counted" then
+                places.counted = places.counted + 1
+            end
+            text = format("%s came on %s as %s went before its time: %s", a, On(key), b,
+                (news == "counted" and "the two are counted for each other from now on")
+                or (news == "seen" and "seen once so far") or "nothing new")
+        else
+            places.together = places.together + 1
+            text = format("%s and %s were read on %s together: %s", a, b, On(key),
+                news and "they are no longer counted for each other" or "they will not be counted for each other")
+        end
+        Keep(places.lines, Stamp(now) .. " " .. text)
+        stateDirty = true
+    end
+
+    --- A report with details hidden showed an effect coming new on the unit
+    --- behind a token as another one went.
+    function ns.MarkSwap(token, now)
+        local key = ns.Exists(token) and ns.UnitKey(token)
+        if key then
+            swapAt[key] = now
+        end
+    end
+
+    --- A cast of a skill with an icon was judged in a fight. Where it was
+    --- seen to land in the frame it was announced in, on a unit that did
+    --- not carry its effect, as another effect went from that unit, that is
+    --- written down with what the books held there. (Not where the game
+    --- also said that the attack left nothing: what the change was is a
+    --- guess then.) Nothing is decided by it: whether the effect that went
+    --- made way for the cast, the game does not say in a fight.
+    function ns.NoteSwapped(cast)
+        local now = ns.Now()
+        for key, unit in pairs(cast.units) do
+            local owner = key:gsub("%+buffs$", "")
+            if swapAt[owner] == cast.time and unit.signal == cast.time and not unit.had
+                and unit.miss == nil and unit.refused == nil then
+                local places = Places()
+                places.fights = places.fights + 1
+                local held = Tracker:Besides(key, cast.name, now)
+                Keep(places.lines, format("%s %s landed on %s as another effect went in the same moment, and was not "
+                    .. "there before: the books held %s there", Stamp(cast.time), cast.name, On(key),
+                    #held > 0 and table.concat(held, ", ") or "nothing else"))
+            end
+        end
+        for key, when in pairs(swapAt) do
+            if now - when > SWAP_KEPT then
+                swapAt[key] = nil
+            end
+        end
+    end
+end
+
 -- The same unit tokens that are listened to for changes: your target, your
 -- soft target and the nameplates.
 local saying = {}
@@ -1906,16 +2029,22 @@ local function Look(unit, now, calm, kind, note)
             listed = true
             direct[key] = complete or nil
             -- Other players' effects as well, for the spells whose effect a
-            -- unit carries only once: theirs is then as good as yours.
-            local everyone = ns.ReadAuras(unit, kind, true)
+            -- unit carries only once: theirs is then as good as yours. And
+            -- everything there is kept by name, for the effects that count
+            -- as one of your skills' own (see "Everything on a unit" in
+            -- Tracker.lua).
+            local everyone, whole, ended = ns.ReadAuras(unit, kind, true)
             if everyone then
                 for name, aura in pairs(everyone) do
-                    if not found[name] and AnyonesCounts(name, kind) then
+                    if not found[name] then
                         aura.theirs = true
-                        found[name] = aura
-                        NoteCopy(name, aura)
+                        if AnyonesCounts(name, kind) then
+                            found[name] = aura
+                            NoteCopy(name, aura)
+                        end
                     end
                 end
+                Tracker:Listed(key, everyone, barNames, now, whole == true and ended == true)
             end
             Tracker:Sync(key, found, barNames, now, kind, everyone ~= nil)
         end
@@ -2006,6 +2135,9 @@ end
 --- within that time does not count either: the icon then tells of its end
 --- that much sooner, in time for it to be renewed (see Tracker:Ending for
 --- the effects this leaves alone).
+---
+--- An effect that will not go on a unit together with the spell's own
+--- counts as the spell's own for as long as it is there (Tracker:StandsIn).
 local function Carries(unit, key, name, now, calm, kind, most, anyone)
     local carries = "none"
     if HasEffect(unit, key, name, now, calm, kind, anyone)
@@ -2019,7 +2151,14 @@ local function Carries(unit, key, name, now, calm, kind, most, anyone)
     if carries == "all" and ns.db.early > 0 and Tracker:Ending(key, name, now, ns.db.early) then
         -- About to run out, and you asked to be told a little early: a cast
         -- now renews it in time, so it counts as gone already.
-        return "none"
+        carries = "none"
+    end
+    if carries == "none" and Tracker:StandsIn(key, name, now, ns.db.early) then
+        -- Something is on the unit that will not go together with this
+        -- effect: one that a cast would only take the place of, or that
+        -- would keep it off. That is as good as the effect itself, in full
+        -- (see "Effects that take each other's place" in Spells.lua).
+        carries = "all"
     end
     return carries
 end
@@ -3337,7 +3476,14 @@ local function OnGroupCast(token, spellID)
     local name = spellID and CastName(spellID)
     local info = name and barInfo[name]
     if not info then
-        return -- a spell that could not be read, or one that is not on your bars
+        -- A spell that could not be read, or one that is not on your bars.
+        -- One whose effect counts as the effect of a skill that is on them
+        -- is followed all the same.
+        if name and ns.FollowAlike(token, spellID, name, now) then
+            others.followed = others.followed + 1
+            stateDirty = true
+        end
+        return
     end
     local _, area, duration, _, kind, tracked = Spells:Tracking(info)
     if not tracked or not Spells:Shared(info) then
@@ -3361,6 +3507,75 @@ local function OnGroupCast(token, spellID)
     if Tracker:Joined(snapshot, { name = info.name, duration = duration, most = most }, now) then
         others.followed = others.followed + 1
         stateDirty = true
+    end
+end
+
+do
+    local standsFor = {} -- effect name -> the skills on your bars it counts as the effect of
+    local listedAt, scannedAt -- what that was listed from
+
+    --- The skills on your bars that an effect of this name counts for (see
+    --- "Effects that take each other's place" in Spells.lua), or nil.
+    local function StandsFor(name)
+        local stamp = Spells:AlikeStamp()
+        if listedAt ~= stamp or scannedAt ~= lastScan then
+            listedAt, scannedAt = stamp, lastScan
+            ns.Wipe(standsFor)
+            for own, info in pairs(barInfo) do
+                local alike = Spells:Alike(own)
+                if alike then
+                    for i = 1, #alike do
+                        local list = standsFor[alike[i]]
+                        if not list then
+                            list = {}
+                            standsFor[alike[i]] = list
+                        end
+                        list[#list + 1] = info
+                    end
+                end
+            end
+        end
+        return standsFor[name]
+    end
+
+    --- Someone in your group finished a cast of a spell that is not on your
+    --- bars. If its effect counts as the effect of a skill that is, the cast
+    --- is followed like one of that skill itself: where a unit's effects
+    --- change in this very frame, the effect is taken to be on it, for as
+    --- long as their spell's description says it lasts. Returns whether
+    --- there is a unit to wait for.
+    function ns.FollowAlike(token, spellID, name, now)
+        local list = StandsFor(name)
+        if not list then
+            return false
+        end
+        local owners = {} -- the skills of yours it counts as the effect of
+        for i = 1, #list do
+            owners[i] = list[i].name
+        end
+        local theirs = Spells:Get(spellID, now)
+        for i = 1, #list do
+            local info = list[i]
+            local _, area, duration, _, kind, tracked = Spells:Tracking(info)
+            -- (A buff of theirs that only ever goes on its caster is not on you.)
+            if tracked and not (kind == "buff" and theirs and theirs.selfOnly == true) then
+                local lasts = theirs and theirs.tooltipDuration
+                if not lasts then
+                    -- Nothing is known of how long theirs lasts: no longer
+                    -- than another player's copy of your own skill would.
+                    lasts = Spells:CopyTime(info.name, duration, token, false)
+                end
+                if theirs and theirs.described then
+                    -- Whether theirs goes to one enemy or to all of them is
+                    -- read off their spell where it can be.
+                    local _, wide = Spells:Tracking(theirs)
+                    area = wide and true or (theirs.tooltipReach ~= nil)
+                end
+                local snapshot = GuestSnapshot(token, name, area, kind, now)
+                return Tracker:Joined(snapshot, { name = name, duration = lasts, alike = owners }, now)
+            end
+        end
+        return false
     end
 end
 
@@ -3493,6 +3708,7 @@ function ns.ResetSettings()
     Tracker:Reset()
     Spells:Reset()
     Spells:ForgetImmune()
+    Spells:ForgetAlike()
     ns.Relayout()
     ns.MarkBarsDirty()
 end

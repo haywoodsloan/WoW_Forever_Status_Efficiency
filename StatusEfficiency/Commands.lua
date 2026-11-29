@@ -176,6 +176,8 @@ local HELP = {
     "  /se duration <skill> <seconds | auto> - sets how long a skill's effect lasts",
     "  /se stacks <skill> <number | auto> - sets the most stacks a skill's effect can have",
     "  /se anyone <skill> | mine <skill> - counts another player's effect like your own, or ignores it",
+    "  /se same <skill> = <effect> - counts another effect like the skill's own, where the two will not go on an",
+    "    enemy together. /se same lists these effects, and /se same forget <skill> clears them for a skill",
     "  /se immune - lists the enemies that are immune to a skill",
     "  /se immune <skill> - adds the kind of enemy you have targeted to that list",
     "  /se immune forget [skill] - clears the list, for one skill or for all of them",
@@ -445,6 +447,7 @@ function commands.auto(rest)
     WithSpell(rest, function(name)
         ns.db.spells[name] = nil
         ns.db.learned[name] = nil
+        Spells:ForgetAlike(name) -- and which other effects were seen to take its effect's place
         Print(name .. " is back on Auto, so the addon decides everything about it by itself again. Your own "
             .. "choices for it are cleared, and so is what the addon had learned about it.")
     end)
@@ -547,6 +550,180 @@ function commands.mine(rest)
         Choice(name).shared = false
         Tracker:ForgetTheirs(name)
         Print("The icon for " .. name .. " now only looks for your own " .. name .. ". Another player's is ignored.")
+    end)
+end
+
+--------------------------------------------------------------------------------
+-- /se same: effects that count as a skill's own, because the two will not go
+-- on an enemy together (see "Effects that take each other's place" in
+-- Spells.lua)
+--------------------------------------------------------------------------------
+
+--- Names in a row, as a sentence has them: "A", "A and B", "A, B and C".
+local function Row(names)
+    local count = #names
+    if count <= 1 then
+        return names[1] or ""
+    end
+    return table.concat(names, ", ", 1, count - 1) .. " and " .. names[count]
+end
+
+--- The effects that count as a skill's own, each with who said so.
+local function SameNames(name)
+    local same = Spells:SameAs(name)
+    local names = {}
+    for i = 1, #same do
+        names[i] = same[i].name .. (same[i].told and " (named by you)" or " (shown by the game)")
+    end
+    return names, same
+end
+
+-- What to type, where a part was missing.
+local SAME_HOW = "Type the skill, an equals sign, and the name of the effect that counts as the skill's own. For "
+    .. "example: /se same Demoralizing Shout = Demoralizing Roar. Type /se same by itself to list what counts for "
+    .. "each skill."
+
+--- The name of an effect as it was typed after the equals sign, or taken out
+--- of a link. Nil when nothing is left of it.
+local function EffectName(text)
+    text = Trim(text or "")
+    text = text:match("|h%[(.-)%]|h") or text
+    text = Trim((text:gsub("|", "")))
+    return text ~= "" and text or nil
+end
+
+--- /se same: what counts as the effect of which skill.
+local function ListSame()
+    local names, has = {}, {}
+    local list = ns.BarSpells()
+    for i = 1, #list do
+        if not has[list[i].name] then
+            has[list[i].name] = true
+            names[#names + 1] = list[i].name
+        end
+    end
+    for name, choice in pairs(ns.db.spells) do
+        if type(name) == "string" and type(choice) == "table" and choice.same and not has[name] then
+            has[name] = true
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    local lines = {}
+    for i = 1, #names do
+        local same = SameNames(names[i])
+        if #same > 0 then
+            lines[#lines + 1] = "  " .. names[i] .. ": " .. table.concat(same, ", ")
+        end
+    end
+    if #lines == 0 then
+        Print("No other effect counts as the effect of one of your skills yet. Some effects will not go on an enemy "
+            .. "together: the new one only takes the place of the old one, or is kept off by it. Where an enemy "
+            .. "already has such an effect, your skill's icon shows what it would show for the skill's own effect. "
+            .. "The addon learns two such effects by itself once it has seen one take the other's place twice "
+            .. "outside a fight, with one of the two another player's. If you know of two, type /se same <skill> = "
+            .. "<effect>, with the effect's name as the game shows it. For example: /se same Demoralizing Shout = "
+            .. "Demoralizing Roar.")
+        return
+    end
+    Print("These effects count as the effect of one of your skills. Where an enemy, or you, already have one of "
+        .. "them, the skill's icon shows what it would show for the skill's own effect:")
+    for i = 1, #lines do
+        print(lines[i])
+    end
+    print("  Type /se same <skill> = <effect> to name another one, or /se same forget <skill> to clear them for a "
+        .. "skill. In a fight the game hides the effects on enemies, so the addon goes by what it read on them "
+        .. "before the fight and by the casts of your group that it can follow.")
+end
+
+--- /se same forget <skill> [= <effect>]
+local function ForgetSame(rest)
+    local spell, effect = rest:match("^(.-)%s*=%s*(.*)$")
+    if not spell then
+        spell = rest
+    elseif Trim(spell) ~= "" then
+        effect = EffectName(effect)
+        if not effect then
+            Print("Type the effect's name after the equals sign, or leave the equals sign out to clear every "
+                .. "effect that counts as the skill's own. For example: /se same forget Demoralizing Shout.")
+            return
+        end
+    end
+    if Trim(spell) == "" then
+        Print("Type the skill's name after it. /se same forget <skill> clears every effect that counts as that "
+            .. "skill's own, and /se same forget <skill> = <effect> clears one of them.")
+        return
+    end
+    WithSpell(spell, function(name)
+        local gone, learned = {}, false
+        local same = Spells:SameAs(name)
+        for i = 1, #same do
+            if not effect or same[i].name:lower() == effect:lower() then
+                gone[#gone + 1] = same[i].name
+                learned = learned or same[i].seen == true
+            end
+        end
+        Spells:NotSame(name, effect)
+        if #gone == 0 then
+            Print(effect and ("No effect called \"" .. effect .. "\" counted as the effect of " .. name .. ".")
+                or ("No other effect counted as the effect of " .. name .. "."))
+            return
+        end
+        Print("The icon for " .. name .. " no longer treats " .. Row(gone) .. " like the skill's own effect."
+            .. (learned and (" What the addon had learned of this by itself stays off, whatever the game shows "
+                .. "next. To bring an effect back, name it with /se same " .. name .. " = <effect>.") or ""))
+    end)
+end
+
+function commands.same(rest)
+    rest = Trim(rest)
+    if rest == "" then
+        ListSame()
+        return
+    end
+    local word, more = rest:match("^(%S+)%s*(.*)$")
+    if word:lower() == "forget" then
+        ForgetSame(more)
+        return
+    end
+    local spell, effect = rest:match("^(.-)%s*=%s*(.*)$")
+    effect = spell and EffectName(effect)
+    if not effect or Trim(spell) == "" then
+        Print(SAME_HOW)
+        return
+    end
+    WithSpell(spell, function(name)
+        local news, why, kept = Spells:NameSame(name, effect)
+        effect = kept or effect -- spelled as the game spells it, where that is known
+        if why == "self" then
+            Print("That is the name of the skill itself. The icon for " .. name .. " looks for its own effect "
+                .. "anyway.")
+            return
+        elseif why == "full" then
+            Print("You have named as many effects for " .. name .. " as the addon keeps for one skill. Take one "
+                .. "back first with /se same forget " .. name .. " = <effect>.")
+            return
+        elseif news == false then
+            Print("That effect already counts as the effect of " .. name .. ", because you named it before.")
+            return
+        end
+        local tracked, _, _, _, kind = Treatment(name)
+        local said
+        if kind == "buff" then
+            said = "From now on, whoever has " .. effect .. " counts as having the buff of " .. name .. "."
+        elseif kind == "debuff" then
+            said = "From now on, an enemy that has " .. effect .. " counts as having the debuff of " .. name
+                .. ", whoever put it there."
+        else
+            said = "From now on, " .. effect .. " counts as the effect of " .. name .. ", whoever it comes from."
+        end
+        if not OnBars(name) then
+            said = said .. " " .. name .. " is not on your action bars right now, so this only matters once it is."
+        elseif not tracked then
+            said = said .. " " .. name .. " has no icon right now, so this only matters once it has one."
+        end
+        Print(said .. " The name has to be the one the game shows on the effect, though capital letters do not "
+            .. "matter. To take this back, type /se same forget " .. name .. " = " .. effect .. ".")
     end)
 end
 
@@ -876,6 +1053,11 @@ function commands.list()
             -- Nobody else can put on you what a skill only ever puts on its caster.
             if Spells:Shared(info) and not (kind == "buff" and info.selfOnly == true) then
                 line = line .. " The icon treats another player's " .. name .. " like your own."
+            end
+            -- Effects that will not go on a unit together with this one (/se same).
+            local same = SameNames(name)
+            if #same > 0 then
+                line = line .. " The icon treats " .. Row(same) .. " like the skill's own effect."
             end
             print(line)
         elseif source == "ignored" then

@@ -4214,6 +4214,9 @@ test("every command answers in whole sentences", function()
         "single shield", "duration", "duration rend lots", "duration rend 1", "duration rend 18", "duration rend auto",
         "stacks", "stacks sunder lots", "stacks sunder 3", "stacks sunder 1", "stacks sunder auto",
         "anyone rend", "mine rend",
+        "same", "same rend", "same rend = rend", "same rend = garrote", "same rend = garrote", "same battle = horn",
+        "same heroic = garrote", "same mortal strike = garrote", "same", "same forget", "same forget rend =",
+        "same forget rend = garrote", "same forget rend", "same forget battle",
         "immune", "immune rend", "immune", "immune forget rend", "immune forget rend", "immune sunder",
         "immune forget", "immune forget",
         "size", "size 24", "size auto", "corner", "corner tr", "corner center",
@@ -18157,6 +18160,1172 @@ test("glance: the icons do not go by what the nameplate lists", function()
     check(Last(plates.lines):find(", Rend 1%d%.%ds left %(yours%), Sunder Armor "), Last(plates.lines))
     eq(w:icon("ActionButton1"), "check", "written down, and nothing more")
     eq(Booked(ns, "Rend"), nil)
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Effects that take each other's place (0.5.26)
+--------------------------------------------------------------------------------
+
+-- Skills nobody has on a bar in these scenarios unless it says so: a bleed
+-- that takes the place of Rend, a roar that takes the place of Demoralizing
+-- Shout, and two curses of which an enemy carries one.
+local GARROTE, BELLOW, FRAILTY, SLOTH, HOWL, HORN = 9101, 9102, 9103, 9104, 9105, 9106
+
+--- Adds them to a world's spellbook.
+local function Rivals(w)
+    w:addSpell(GARROTE, {
+        name = "Garrote", harmful = true,
+        description = "Garrotes the target, causing 300 damage over 18 sec.",
+        effect = { duration = 18, replaces = "Rend" },
+    })
+    w:addSpell(BELLOW, {
+        name = "Bellow", harmful = false, helpful = false,
+        description = "Reduces the melee attack power of all enemies within 10 yards by 80 for 30 sec.",
+        effect = { area = true, duration = 30, replaces = "Demoralizing Shout" },
+    })
+    w:addSpell(FRAILTY, {
+        name = "Curse of Frailty", harmful = true,
+        description = "Curses the target, reducing its strength by 20 for 2 min.",
+        effect = { duration = 120, replaces = "Curse of Sloth" },
+    })
+    w:addSpell(SLOTH, {
+        name = "Curse of Sloth", harmful = true,
+        description = "Curses the target, slowing its attacks by 10% for 1 min.",
+        effect = { duration = 60, replaces = "Curse of Frailty" },
+    })
+    w:addSpell(HOWL, {
+        -- Its tooltip does not say how long its effect lasts.
+        name = "Howl", harmful = true,
+        description = "Howls at the target, sapping its strength.",
+        effect = { duration = 40 },
+    })
+    w:addSpell(HORN, {
+        name = "Horn of Might", helpful = true,
+        description = "Sounds the horn, increasing the attack power of all party members by 150 for 1 min.",
+        effect = { buff = true, duration = 60, party = true },
+    })
+end
+
+--- One effect takes another's place on a unit, in one moment: the old one
+--- goes and the new one comes, put there by you or by someone else.
+local function Swap(w, mob, old, new, lasts, mine, helpful)
+    w:removeAura(mob, old)
+    w:applyAura(mob, new, lasts, mine == true, nil, helpful)
+    w:advance(0.3)
+end
+
+--- Takes an effect off a unit without the client saying so: its next report
+--- tells of that as well, or the scenario sends one.
+local function Lose(mob, name)
+    for i = #mob.auras, 1, -1 do
+        if mob.auras[i].name == name then
+            table.remove(mob.auras, i)
+        end
+    end
+end
+
+--- What is kept of two effects taking each other's place, or nil.
+local function Pair(ns, a, b)
+    if b < a then
+        a, b = b, a
+    end
+    local row = ns.db.alike and ns.db.alike[a]
+    return row and row[b] or nil
+end
+
+test("place: an effect you named for a skill counts as that skill's effect on an enemy", function()
+    local w, ns, boar = Simple()
+    Replies(w, "same rend = Garrote", "From now on, an enemy that has Garrote counts as having the debuff of Rend, "
+        .. "whoever put it there. The name has to be the one the game shows on the effect, though capital letters do "
+        .. "not matter. To take this back, type /se same forget Rend = Garrote.")
+    eq(ns.db.spells.Rend.same[1], "Garrote")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nothing on the boar")
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "Rend would do no more for a boar that has Garrote")
+    eq(w:icon("ActionButton2"), nil, "a skill with no icon gets none by it")
+    w:advance(17.5)
+    eq(w:icon("ActionButton1"), "cross", "for as long as it is there")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "and no longer")
+
+    -- Your own counts the same as somebody else's.
+    w:applyAura(boar, "Garrote", 18, true)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:removeAura(boar, "Garrote")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+
+    -- An effect by another name is nothing to Rend.
+    w:applyAura(boar, "Rupture", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    eq(next(ns.db.alike), nil, "naming is not learning: nothing was seen to take anything's place")
+    Clean(w)
+end)
+
+test("place: what was read on an enemy before a fight is counted on through it, until it would have run out", function()
+    local w, ns, boar = Simple({ saved = Proven() })
+    w:slash("same rend = Garrote")
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:cast(HEROIC) -- the fight starts, and nothing on the boar can be read from here
+    w:advance(10)
+    eq(w:icon("ActionButton1"), "cross", "ten seconds in, Garrote has eight left")
+    w:advance(7.2)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), "check", "it has run out by now")
+    eq(Booked(ns, "Rend"), nil, "Rend itself was never in the books")
+    Clean(w)
+end)
+
+test("place: a skill for every enemy near you shows the half circle while some of them carry an effect named for it", function()
+    local w, ns, mobs = Pack()
+    w:slash("same thunder clap = Frost Chill")
+    w:applyAura(mobs[1], "Frost Chill", 60, false)
+    w:applyAura(mobs[2], "Frost Chill", 60, false)
+    w:advance(0.5)
+    w:cast(REND, { hits = { mobs[1], mobs[2], mobs[3] } }) -- all three are in the fight now
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "partial", "two of the three have an effect that Thunder Clap would not go over")
+    w:kill(mobs[3])
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "and now every one that is left has")
+    Clean(w)
+end)
+
+test("place: a buff from someone else counts as the buff of a skill you named it for", function()
+    local w, ns = Bar(nil, SHOUT, BLOCK)
+    w:advance(0.3)
+    Replies(w, "same battle shout = Horn of Might", "From now on, whoever has Horn of Might counts as having the "
+        .. "buff of Battle Shout. The name has to be the one the game shows on the effect, though capital letters do "
+        .. "not matter. To take this back, type /se same forget Battle Shout = Horn of Might.")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    w:applyBuff("Horn of Might", 120, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "Battle Shout would add nothing to it")
+    eq(w:icon("ActionButton2"), "check", "Shield Block has nothing to do with it")
+    w:removeAura(w.player, "Horn of Might")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+
+    -- One with no end is there for as long as it is read there.
+    w:applyBuff("Horn of Might", 0, false)
+    w:advance(300)
+    eq(w:icon("ActionButton1"), "cross")
+    w:removeAura(w.player, "Horn of Might")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("place: for a skill whose effect stacks, the other effect counts as all of its stacks", function()
+    local w, ns = Bar(nil, SUNDER, REND)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:slash("same sunder armor = Expose Armor")
+    w:applyAura(boar, "Sunder Armor", 30, true, nil, nil, { shared = true, stacks = 5 })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "one stack of five, and nothing in its way")
+    w:removeAura(boar, "Sunder Armor")
+    w:applyAura(boar, "Expose Armor", 30, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "Sunder Armor will not go on with Expose Armor there")
+    eq(Stacks(ns, "Sunder Armor"), 0, "though none of its own is")
+    Clean(w)
+end)
+
+test("place: an effect that counts as a skill's own is told of early like the skill's own", function()
+    local w, ns, boar = Simple({ saved = { early = 3 } })
+    w:slash("same rend = Garrote")
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(14.5)
+    eq(w:icon("ActionButton1"), "cross", "more than three seconds left")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "three seconds before it runs out: time to put Rend on")
+
+    -- Never for more than the second half of the time it lasts, as for the skill's own.
+    w:advance(5)
+    w:applyAura(boar, "Garrote", 4, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(1.5)
+    eq(w:icon("ActionButton1"), "cross", "2.2 of its 4 seconds left")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "1.7 left")
+
+    -- Rend itself about to run out, with Garrote there for a good while yet: nothing to renew.
+    w:advance(5)
+    w:applyAura(boar, "Rend", 21, true)
+    w:applyAura(boar, "Garrote", 60, false)
+    w:advance(19)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+
+    -- Another skill of your own that counts, followed through a fight by its cast.
+    local saved = Framed()
+    saved.early = 3
+    w, ns, boar = Party({ saved = saved }, REND, SUNDER)
+    w:slash("same sunder armor = Rend")
+    w:cast(REND)
+    w:advance(17.5)
+    eq(w:icon("ActionButton2"), "cross", "Rend has more than three seconds left")
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "check", "and now it has not")
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("place: a skill of your own can be named for another of your skills", function()
+    local w, ns = World()
+    Rivals(w)
+    w:addButton("ActionButton1", 1, FRAILTY)
+    w:addButton("ActionButton2", 2, SLOTH)
+    ns = w:load(Proven())
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:slash("same curse of frailty = Curse of Sloth")
+    w:slash("same curse of sloth = Curse of Frailty")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    eq(w:icon("ActionButton2"), "check")
+    w:cast(SLOTH)
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross", "its own curse is on the boar")
+    eq(w:icon("ActionButton1"), "cross", "and the other would only take its place")
+    w:cast(FRAILTY) -- you do it all the same
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(w:icon("ActionButton2"), "cross")
+    eq(Booked(ns, "Curse of Sloth"), nil, "the curse that landed last is the one that is there")
+    w:advance(60)
+    eq(w:icon("ActionButton2"), "cross", "a minute later Frailty still has a minute, where Sloth would have run out")
+    w:advance(60)
+    eq(w:icon("ActionButton1"), "check")
+    eq(w:icon("ActionButton2"), "check")
+    eq(next(ns.db.alike), nil, "two effects of your own are not learned about from the game")
+    Clean(w)
+end)
+
+test("place: two effects of your own that push each other out are not learned, only named", function()
+    local w, ns = Bar(nil, HAWK, MONKEY)
+    w:advance(0.3)
+    for _ = 1, 3 do
+        w:cast(HAWK)
+        w:advance(0.5)
+        w:cast(MONKEY)
+        w:advance(0.5)
+    end
+    eq(#w.player.auras, 1, "one aspect at a time")
+    eq(next(ns.db.alike), nil, "a choice between two things is not the same thing twice")
+    eq(w:icon("ActionButton1"), "check", "the hawk is worth taking on while the monkey is up")
+    eq(w:icon("ActionButton2"), "cross")
+    eq(ns.db.report.places, nil)
+    Clean(w)
+end)
+
+test("place: another player's effect that is twice seen to take the place of yours counts as yours from then on", function()
+    local w, ns, boar = Simple()
+    w:applyAura(boar, "Hamstring", 600, false) -- on the boar all along, and nothing to do with it
+    w:applyAura(boar, "Rend", 21, true)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    Swap(w, boar, "Rend", "Garrote", 18) -- somebody's Garrote, and your Rend is gone with 20 seconds left
+    eq(Pair(ns, "Rend", "Garrote").swaps, 1)
+    eq(w:icon("ActionButton1"), "check", "once may be chance: Rend still counts as worth using")
+    Swap(w, boar, "Garrote", "Rend", 21, true) -- you do, and their Garrote is gone
+    eq(Pair(ns, "Rend", "Garrote").swaps, 2)
+    eq(w:icon("ActionButton1"), "cross", "your own Rend")
+    Swap(w, boar, "Rend", "Garrote", 18)
+    eq(w:icon("ActionButton1"), "cross", "Garrote counts as Rend now: a Rend would only take its place")
+    eq(Pair(ns, "Rend", "Garrote").swaps, 3)
+    w:advance(18)
+    eq(w:icon("ActionButton1"), "check", "until it has run out")
+
+    local places = ns.db.report.places
+    eq(places.swaps, 3)
+    eq(places.counted, 1)
+    eq(places.together, 0)
+    eq(#places.lines, 3)
+    check(places.lines[1]:find("^%d:%d%d%.%d Garrote came on Boar as Rend went before its time: seen once so far$"),
+        places.lines[1])
+    check(places.lines[2]:find(" Rend came on Boar as Garrote went before its time: the two are counted for each "
+        .. "other from now on$"), places.lines[2])
+    check(places.lines[3]:find(" Garrote came on Boar as Rend went before its time: nothing new$"), places.lines[3])
+
+    -- It is kept for the next time you log in, and holds for every enemy.
+    local sow = w:addMob("Sow")
+    w:showPlate(sow)
+    w:target(sow)
+    w:applyAura(sow, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("place: both effects can be another player's, as long as one of them is that of a skill on your bars", function()
+    local w, ns, boar = Simple()
+    for _ = 1, 2 do
+        w:applyAura(boar, "Rend", 21, false) -- another warrior's
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "check", "theirs is theirs: every warrior's Rend is their own")
+        Swap(w, boar, "Rend", "Garrote", 18)
+        w:removeAura(boar, "Garrote")
+        w:advance(2)
+    end
+    eq(Pair(ns, "Garrote", "Rend").swaps, 2)
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "what took the place of their Rend twice would take the place of yours")
+
+    -- Two effects that are neither of them a skill of yours are nobody's business.
+    for _ = 1, 2 do
+        w:applyAura(boar, "Rupture", 21, false)
+        w:advance(0.3)
+        Swap(w, boar, "Rupture", "Deep Cut", 18)
+        w:removeAura(boar, "Deep Cut")
+        w:advance(2)
+    end
+    eq(Pair(ns, "Rupture", "Deep Cut"), nil)
+    Clean(w)
+end)
+test("place: what you named and what the addon learned are there again the next time you log in", function()
+    local saved = {
+        spells = { Rend = { same = { "Garrote" } } },
+        alike = { ["Battle Shout"] = { ["Horn of Might"] = { swaps = 2 } }, Rend = { Rupture = { swaps = 1 } } },
+    }
+    local w, ns, boar = Simple({ saved = saved })
+    w:applyAura(boar, "Garrote", 18, false)
+    w:applyBuff("Horn of Might", 60, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(w:icon("ActionButton3"), "cross")
+    Swap(w, boar, "Garrote", "Rend", 21, true)
+    Swap(w, boar, "Rend", "Rupture", 18)
+    eq(Pair(ns, "Rend", "Rupture").swaps, 2, "the one sighting that was saved, and this one")
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+
+    -- The settings window puts a skill back on Auto by clearing its choices as a whole.
+    ns.db.spells.Rend = nil
+    ns.MarkBarsDirty()
+    Swap(w, boar, "Rupture", "Garrote", 18)
+    eq(w:icon("ActionButton1"), "check", "the name went with them")
+    Clean(w)
+end)
+
+test("place: saved choices that are not what the addon wrote are passed over", function()
+    local w, ns, boar = Simple({ saved = {
+        spells = { Rend = { same = "Garrote" }, ["Battle Shout"] = { same = { 5, false, "Horn of Might" } } },
+        alike = { Rend = "Garrote", Garrote = { Rend = "often", Rupture = { swaps = "twice" } }, [3] = { [4] = {} } },
+    } })
+    w:applyAura(boar, "Garrote", 18, false)
+    w:applyBuff("Horn of Might", 60, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    eq(w:icon("ActionButton3"), "cross", "the one name in the list that is a name")
+    Answer(w, "same")
+    Answer(w, "list")
+    w:slash("same rend = Rupture")
+    w:advance(0.3)
+    eq(#ns.Spells:SameAs("Rend"), 1)
+    -- Learning goes on as if nothing had been saved of the two.
+    w:removeAura(boar, "Garrote")
+    w:advance(2)
+    for _ = 1, 2 do
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(0.3)
+        Swap(w, boar, "Rend", "Garrote", 18)
+        w:removeAura(boar, "Garrote")
+        w:advance(2)
+    end
+    eq(Pair(ns, "Rend", "Garrote").swaps, 2)
+    w:slash("auto rend")
+    w:slash("reset")
+    w:advance(0.5)
+    w:drain()
+    Clean(w)
+
+    -- Nothing saved under the name at all.
+    w, ns, boar = Simple({ saved = { alike = "nonsense" } })
+    eq(type(ns.db.alike), "table")
+    Clean(w)
+end)
+
+
+test("place: nothing is learned where it is not plain which effect made way for which", function()
+    local w, ns = Bar({ alwaysSecret = { ["Sealed Curse"] = true } }, REND, SUNDER)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    for _ = 1, 2 do
+        -- Two came as one went.
+        w:applyAura(boar, "Garrote", 18, false)
+        w:advance(0.3)
+        w:removeAura(boar, "Garrote")
+        w:applyAura(boar, "Rend", 21, true)
+        w:applyAura(boar, "Sunder Armor", 30, true)
+        w:advance(0.3)
+        -- One came as two went.
+        w:removeAura(boar, "Rend")
+        w:removeAura(boar, "Sunder Armor")
+        w:applyAura(boar, "Garrote", 18, false)
+        w:advance(0.3)
+        -- The one that went was about to run out anyway.
+        w:advance(16.5)
+        w:removeAura(boar, "Garrote")
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(0.3)
+        -- One went, and nothing came. One came, and nothing went.
+        w:removeAura(boar, "Rend")
+        w:advance(0.3)
+        w:applyAura(boar, "Garrote", 18, false)
+        w:advance(0.3)
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(0.3)
+        w:removeAura(boar, "Rend")
+        -- The boar was not looked at when it happened.
+        w:target(nil)
+        w:advance(0.3)
+        w:removeAura(boar, "Garrote")
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(3)
+        w:target(boar)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross")
+        -- An effect that will not give its name was there: what came and went is not known in full.
+        w:applyAura(boar, "Sealed Curse", 600, false)
+        w:advance(0.3)
+        Swap(w, boar, "Rend", "Garrote", 18)
+        w:removeAura(boar, "Sealed Curse")
+        w:removeAura(boar, "Garrote")
+        w:advance(2)
+    end
+    eq(next(ns.db.alike), nil)
+    eq(ns.db.report.places, nil)
+    Clean(w)
+end)
+
+test("place: with more effects on a unit than the addon walks, nothing is learned from what comes and goes", function()
+    local w, ns = Bar(nil, SHOUT, BLOCK)
+    for i = 1, 59 do
+        w:applyBuff("Trinket " .. i, 3600, false)
+    end
+    for _ = 1, 2 do
+        -- Your shout is the sixtieth effect on you, the last one that is walked, and somebody's charm the next.
+        w:applyBuff("Battle Shout", 120, true)
+        w:applyBuff("Lucky Charm", 3600, false)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross")
+        w:removeAura(w.player, "Battle Shout") -- you click it off, and the charm moves into view
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "check")
+        w:removeAura(w.player, "Lucky Charm")
+        w:advance(2)
+    end
+    eq(next(ns.db.alike), nil, "the charm did not come when the shout went: it was there all along")
+    Clean(w)
+end)
+
+test("place: two effects that are read on a unit together are not counted for each other, then or later", function()
+    local w, ns, boar = Simple()
+    for _ = 1, 2 do
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(0.3)
+        Swap(w, boar, "Rend", "Garrote", 18)
+        w:removeAura(boar, "Garrote")
+        w:advance(2)
+    end
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "counted for each other")
+    w:applyAura(boar, "Rend", 21, true) -- and here they are, side by side
+    w:advance(0.3)
+    eq(Pair(ns, "Rend", "Garrote").apart, true)
+    w:removeAura(boar, "Rend")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "Garrote does not keep Rend off after all")
+    for _ = 1, 3 do
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(0.3)
+        Swap(w, boar, "Rend", "Garrote", 18)
+        eq(w:icon("ActionButton1"), "check", "and whatever comes and goes from here on is chance")
+        w:removeAura(boar, "Garrote")
+        w:advance(2)
+    end
+    local places = ns.db.report.places
+    eq(places.together, 1)
+    eq(places.swaps, 2, "nothing is made of the later ones")
+    check(Last(places.lines):find(" Garrote and Rend were read on Boar together: they are no longer counted for each "
+        .. "other$"), Last(places.lines))
+
+    -- A pair seen once, and then together.
+    w:applyAura(boar, "Rend", 21, true)
+    w:advance(0.3)
+    Swap(w, boar, "Rend", "Rupture", 18)
+    eq(Pair(ns, "Rend", "Rupture").swaps, 1)
+    w:applyAura(boar, "Rend", 21, true)
+    w:advance(0.3)
+    eq(Pair(ns, "Rend", "Rupture").apart, true)
+    check(Last(places.lines):find(" Rend and Rupture were read on Boar together: they will not be counted for each "
+        .. "other$"), Last(places.lines))
+    Clean(w)
+end)
+
+test("place: another player's buff that takes the place of yours is learned from what is read on you", function()
+    local w, ns = Bar(nil, SHOUT, BLOCK)
+    w:advance(0.3)
+    for _ = 1, 2 do
+        w:applyBuff("Horn of Might", 0, false) -- theirs, and one that has no end
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "check")
+        Swap(w, w.player, "Horn of Might", "Battle Shout", 120, true, true)
+        w:removeAura(w.player, "Battle Shout")
+        w:advance(2)
+    end
+    eq(Pair(ns, "Battle Shout", "Horn of Might").swaps, 2)
+    w:applyBuff("Horn of Might", 0, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the horn would only be shouted over")
+    eq(w:icon("ActionButton2"), "check")
+    check(Last(ns.db.report.places.lines):find(" Battle Shout came on you as Horn of Might went before its time: the two "
+        .. "are counted for each other from now on$"), Last(ns.db.report.places.lines))
+    w:removeAura(w.player, "Horn of Might")
+
+    -- On a friend you have targeted it is seen as well, and no name is written down.
+    local guard = w:addMob("Guard", { hostile = false })
+    w:target(guard)
+    w:applyBuff("Battle Shout", 120, true, guard)
+    w:advance(0.3)
+    Swap(w, guard, "Battle Shout", "Horn of Might", 120, false, true)
+    eq(Pair(ns, "Battle Shout", "Horn of Might").swaps, 3)
+    check(Last(ns.db.report.places.lines):find(" Horn of Might came on a friend as Battle Shout went before its time: "
+        .. "nothing new$"), Last(ns.db.report.places.lines))
+    Clean(w)
+end)
+
+test("place: /se same forget turns off what the addon learned, for good, and naming the effect brings it back", function()
+    local w, ns, boar = Simple()
+    local function Twice()
+        for _ = 1, 2 do
+            w:applyAura(boar, "Rend", 21, true)
+            w:advance(0.3)
+            Swap(w, boar, "Rend", "Garrote", 18)
+            w:removeAura(boar, "Garrote")
+            w:advance(2)
+        end
+        w:applyAura(boar, "Garrote", 18, false)
+        w:advance(0.3)
+    end
+    Twice()
+    eq(w:icon("ActionButton1"), "cross")
+    -- Taking back an effect you named leaves what the addon learned.
+    w:slash("same rend = Deep Cut")
+    w:drain()
+    Replies(w, "same forget rend = deep cut", "The icon for Rend no longer treats Deep Cut like the skill's own "
+        .. "effect.")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(Pair(ns, "Rend", "Garrote").apart, nil)
+    Replies(w, "same forget rend", "The icon for Rend no longer treats Garrote like the skill's own effect. What the "
+        .. "addon had learned of this by itself stays off, whatever the game shows next. To bring an effect back, name "
+        .. "it with /se same Rend = <effect>.")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    w:removeAura(boar, "Garrote")
+    w:advance(2)
+    Twice()
+    eq(w:icon("ActionButton1"), "check", "seen twice more, and still off")
+    w:slash("same rend = garrote")
+    w:advance(0.3)
+    w:drain()
+    eq(w:icon("ActionButton1"), "cross", "what you say holds over what the game showed")
+    eq(ns.db.spells.Rend.same[1], "Garrote", "spelled as the game was seen to spell it")
+    Replies(w, "same forget rend = garrote", "The icon for Rend no longer treats Garrote like the skill's own effect.")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    eq(ns.db.spells.Rend, nil, "and nothing is left of the choice")
+    Clean(w)
+end)
+
+test("place: /se auto forgets what was learned about one skill's effect, and /se reset all of it", function()
+    local w, ns, boar = Simple()
+    local function Twice(other)
+        for _ = 1, 2 do
+            w:applyAura(boar, "Rend", 21, true)
+            w:advance(0.3)
+            Swap(w, boar, "Rend", other, 18)
+            w:removeAura(boar, other)
+            w:advance(2)
+        end
+    end
+    Twice("Garrote")
+    for _ = 1, 2 do
+        w:applyBuff("Battle Shout", 120, true)
+        w:advance(0.3)
+        Swap(w, w.player, "Battle Shout", "Horn of Might", 120, false, true)
+        w:removeAura(w.player, "Horn of Might")
+        w:advance(2)
+    end
+    w:slash("same rend = Rupture")
+    w:slash("same battle shout = War Cry")
+    eq(#ns.Spells:SameAs("Rend"), 2)
+    eq(#ns.Spells:SameAs("Battle Shout"), 2)
+    w:slash("auto rend")
+    eq(#ns.Spells:SameAs("Rend"), 0, "the effect you named and the one the addon learned")
+    eq(Pair(ns, "Rend", "Garrote"), nil)
+    eq(#ns.Spells:SameAs("Battle Shout"), 2, "another skill's are left alone, named and learned")
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    w:removeAura(boar, "Garrote")
+    w:advance(2)
+
+    Twice("Garrote")
+    eq(#ns.Spells:SameAs("Rend"), 1, "learned afresh")
+    w:slash("reset")
+    w:advance(0.5)
+    eq(#ns.Spells:SameAs("Rend"), 0)
+    eq(#ns.Spells:SameAs("Battle Shout"), 0)
+    eq(next(ns.db.alike or {}), nil)
+    Clean(w)
+end)
+
+test("place: a name typed in small letters is put right the first time the game shows the effect", function()
+    local w, ns, boar = Simple()
+    w:slash("same rend = garrote")
+    eq(ns.db.spells.Rend.same[1], "garrote", "nothing by that name has been seen yet")
+    w:advance(0.3)
+    w:drain()
+    eq(w:icon("ActionButton1"), "check")
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(ns.db.spells.Rend.same[1], "Garrote")
+    eq(w:icon("ActionButton1"), "cross", "and it is found on the boar at once")
+    -- From here on the name is known, however it is typed.
+    Replies(w, "same battle shout = GARROTE", "From now on, whoever has Garrote counts as having the buff of Battle "
+        .. "Shout. The name has to be the one the game shows on the effect, though capital letters do not matter. To "
+        .. "take this back, type /se same forget Battle Shout = Garrote.")
+    eq(ns.db.spells["Battle Shout"].same[1], "Garrote")
+    -- A skill the game knows by that name gives its spelling too.
+    w:slash("same rend = mortal strike")
+    eq(ns.db.spells.Rend.same[2], "Mortal Strike")
+    Clean(w)
+end)
+
+test("place: when your skill is seen to land, what was kept of the other effect on that enemy is dropped", function()
+    local w, ns, boar = Simple({ saved = Framed() })
+    w:slash("same rend = Garrote")
+    w:applyAura(boar, "Garrote", 60, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:cast(REND) -- you use it all the same, and it is seen to land
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "Rend is on the boar")
+    w:advance(21)
+    eq(w:icon("ActionButton1"), "check", "Rend took the place of Garrote, which is not counted on for the rest of its "
+        .. "minute")
+    Clean(w)
+end)
+
+test("place: a group member's cast of an effect that counts for your skill is followed in a fight", function()
+    local w, ns, boar, warrior = Party(nil, DEMO, REND)
+    Rivals(w)
+    Open(w)
+    eq(w:icon("ActionButton1"), "check")
+    w:partyCast(warrior, BELLOW)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nobody has said that Bellow counts for anything")
+    eq((ns.db.report.others or { followed = 0 }).followed, 0)
+    Lose(boar, "Bellow")
+    w:slash("same demoralizing shout = Bellow")
+    w:partyCast(warrior, BELLOW, { miss = true })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nothing changed on the boar, so theirs left nothing")
+    w:partyCast(warrior, BELLOW)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "their Bellow landed on the boar, and a shout would add nothing to it")
+    eq(w:icon("ActionButton2"), "check", "Rend has nothing to do with it")
+    w:advance(29.4)
+    eq(w:icon("ActionButton1"), "cross", "for the 30 seconds their skill's tooltip gives it")
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "check")
+    local others = ns.db.report.others
+    eq(others.followed, 2)
+    eq(others.landed, 1)
+
+    -- Theirs landing where yours was: the one that landed last is the one that is there.
+    w:cast(DEMO)
+    w:advance(10)
+    eq(w:icon("ActionButton1"), "cross")
+    w:partyCast(warrior, BELLOW)
+    w:advance(0.3)
+    eq(Booked(ns, "Demoralizing Shout"), nil, "your shout has made way for it")
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(30)
+    eq(w:icon("ActionButton1"), "check", "your shout would have had five seconds left, had it stayed")
+    Clean(w)
+end)
+
+test("place: where the game keeps a group member's spell secret in a fight, their cast cannot be followed", function()
+    local w, ns, boar, warrior = Party({ groupCasts = "secret" }, DEMO, REND)
+    Rivals(w)
+    w:slash("same demoralizing shout = Bellow")
+    Open(w)
+    w:partyCast(warrior, BELLOW)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nothing says what they cast, or what came on the boar")
+    Clean(w)
+end)
+
+--- Rend, Sunder Armor and Thunder Clap on the bars, each known to show in
+--- the frame of its cast, a boar targeted, and a client that tells what kind
+--- of change it reports.
+local function Telling()
+    local w, ns = Bar({ saved = Framed(), auraPayload = "lists" }, REND, SUNDER, CLAP)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    return w, ns, boar
+end
+
+--- Another enemy joins the fight carrying somebody's curse, and is targeted.
+local function Cursed(w, name)
+    local mob = w:addMob(name)
+    w:showPlate(mob)
+    w:target(mob)
+    w:applyAura(mob, "Curse of Weakness", 600, false)
+    w:advance(1)
+    return mob
+end
+
+test("place: in a fight, a landing as another effect goes is written down, and nothing is made of it", function()
+    local w, ns, boar = Telling()
+    w:applyAura(boar, "Garrote", 60, false)
+    w:applyAura(boar, "Hamstring", 3, false)
+    w:applyAura(boar, "Sunder Armor", 30, true, nil, nil, SUNDERED)
+    w:advance(0.3)
+    w:cast(SUNDER) -- the fight starts
+    w:advance(2)
+    w:cast(CLAP)
+    w:advance(2)
+    -- Garrote goes in the moment Rend lands: one report tells of both.
+    Lose(boar, "Garrote")
+    boar.owed = "removed"
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    local places = ns.db.report.places
+    eq(places.fights, 1)
+    eq(places.swaps, 0)
+    eq(#places.lines, 1)
+    check(Last(places.lines):find("^%d:%d%d%.%d Rend landed on Boar as another effect went in the same moment, and was "
+        .. "not there before: the books held Garrote, Sunder Armor, Thunder Clap there$"), Last(places.lines))
+    eq(next(ns.db.alike), nil, "the game does not say in a fight which effect went")
+
+    -- A renewal that is reported that way says nothing: Rend was there before.
+    w:advance(5)
+    boar.owed = "removed"
+    w:cast(REND)
+    w:advance(0.5)
+    eq(places.fights, 1)
+
+    -- On an enemy the books hold nothing of.
+    local sow = Cursed(w, "Sow")
+    Lose(sow, "Curse of Weakness")
+    sow.owed = "removed"
+    w:cast(REND)
+    w:advance(0.5)
+    eq(places.fights, 2)
+    check(Last(places.lines):find(" Rend landed on Sow as another effect went in the same moment, and was not there "
+        .. "before: the books held nothing else there$"), Last(places.lines))
+
+    -- Told in two reports of one moment: the one that went first, or the one that came.
+    local bear = Cursed(w, "Bear")
+    Lose(bear, "Curse of Weakness")
+    w:auraChanged(bear, "removed")
+    w:cast(REND)
+    w:advance(0.5)
+    eq(places.fights, 3)
+    check(Last(places.lines):find(" Rend landed on Bear as ", 1, true), Last(places.lines))
+
+    local stag = Cursed(w, "Stag")
+    Lose(stag, "Curse of Weakness")
+    w:cast(REND)
+    w:auraChanged(stag, "removed")
+    w:advance(0.5)
+    eq(places.fights, 4)
+    check(Last(places.lines):find(" Rend landed on Stag as ", 1, true), Last(places.lines))
+
+    -- A landing with nothing going is not written down.
+    local wolf = Cursed(w, "Wolf")
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(places.fights, 4)
+    Clean(w)
+end)
+
+test("place: a renewal that the game reports as one effect going and one coming is not written down", function()
+    local w, ns = Bar({ saved = Framed(), auraPayload = "lists", refreshReplaces = true }, REND, SUNDER, CLAP)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:cast(REND)
+    w:advance(5)
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    check((ns.db.report.reports.kinds.both or 0) > 0, "the renewal came as an effect going and one coming, in one report")
+    eq((ns.db.report.places or { fights = 0 }).fights, 0, "Rend was there before: it took nothing's place")
+    Clean(w)
+end)
+
+test("place: a cast the game also called a miss, or the enemy immune to, is not written down as a landing", function()
+    local w, ns, boar = Telling()
+    w:cast(SUNDER)
+    w:advance(2)
+    local sow = Cursed(w, "Sow")
+    w:cast(REND, { miss = true, word = "DODGE" })
+    w:auraChanged(sow, { "added", "removed" }) -- somebody's effect took the place of the curse in that moment
+    w:advance(3)
+    local elemental = Cursed(w, "Elemental")
+    elemental.immune = true
+    w:cast(REND)
+    w:auraChanged(elemental, { "added", "removed" })
+    w:advance(3)
+    eq((ns.db.report.places or { fights = 0 }).fights, 0)
+    Clean(w)
+end)
+
+test("place: a mistake in that note does not get in the way of the cast being judged", function()
+    local w, ns, boar = Simple({ saved = Framed(), auraPayload = "lists" })
+    w:cast(HEROIC)
+    w:advance(1)
+    ns.NoteSwapped = function()
+        error("the note went wrong")
+    end
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    check(ns.db.report.refusals["a note of an effect making way"]:find("the note went wrong", 1, true),
+        ns.db.report.refusals["a note of an effect making way"])
+    Clean(w)
+end)
+
+local SAME_HOW = "Type the skill, an equals sign, and the name of the effect that counts as the skill's own. For example: "
+    .. "/se same Demoralizing Shout = Demoralizing Roar. Type /se same by itself to list what counts for each skill."
+local SAME_SPELLING = " The name has to be the one the game shows on the effect, though capital letters do not matter."
+
+test("place: /se same says what it did, what is missing, and how to take it back", function()
+    local w, ns, boar = Talkative()
+    Replies(w, "same", "No other effect counts as the effect of one of your skills yet. Some effects will not go on an "
+        .. "enemy together: the new one only takes the place of the old one, or is kept off by it. Where an enemy "
+        .. "already has such an effect, your skill's icon shows what it would show for the skill's own effect. The "
+        .. "addon learns two such effects by itself once it has seen one take the other's place twice outside a "
+        .. "fight, with one of the two another player's. If you know of two, type /se same <skill> = <effect>, with "
+        .. "the effect's name as the game shows it. For example: /se same Demoralizing Shout = Demoralizing Roar.")
+    Replies(w, "same rend", SAME_HOW)
+    Replies(w, "same rend =", SAME_HOW)
+    Replies(w, "same = garrote", SAME_HOW)
+    Replies(w, "same rend = |", SAME_HOW)
+    eq(ns.db.spells.Rend, nil, "nothing is kept of a command with a part missing")
+    Replies(w, "same nonsense = garrote", "No skill called \"nonsense\" is on your action bars.")
+    Replies(w, "same rend = rend", "That is the name of the skill itself. The icon for Rend looks for its own effect "
+        .. "anyway.")
+    Replies(w, "same rend = Garrote", "From now on, an enemy that has Garrote counts as having the debuff of Rend, "
+        .. "whoever put it there." .. SAME_SPELLING .. " To take this back, type /se same forget Rend = Garrote.")
+    Replies(w, "same rend = garrote", "That effect already counts as the effect of Rend, because you named it before.")
+    eq(#ns.db.spells.Rend.same, 1)
+    -- A link to the effect, as a shift-click puts one into the chat line, gives its name.
+    Replies(w, "SAME rend = |cff71d5ff|Hspell:703:0|h[Deep Cut]|h|r", "From now on, an enemy that has Deep Cut counts "
+        .. "as having the debuff of Rend, whoever put it there." .. SAME_SPELLING .. " To take this back, type /se same "
+        .. "forget Rend = Deep Cut.")
+    Replies(w, "same heroic = Garrote", "From now on, an enemy that has Garrote counts as having the debuff of Heroic "
+        .. "Strike, whoever put it there. Heroic Strike has no icon right now, so this only matters once it has one."
+        .. SAME_SPELLING .. " To take this back, type /se same forget Heroic Strike = Garrote.")
+    Replies(w, "same mortal strike = Garrote", "From now on, Garrote counts as the effect of Mortal Strike, whoever it "
+        .. "comes from. Mortal Strike is not on your action bars right now, so this only matters once it is."
+        .. SAME_SPELLING .. " To take this back, type /se same forget Mortal Strike = Garrote.")
+    Replies(w, "same battle = Horn of Might", "From now on, whoever has Horn of Might counts as having the buff of "
+        .. "Battle Shout." .. SAME_SPELLING .. " To take this back, type /se same forget Battle Shout = Horn of Might.")
+
+    eq(Answer(w, "same"), SAID .. "These effects count as the effect of one of your skills. Where an enemy, or you, "
+        .. "already have one of them, the skill's icon shows what it would show for the skill's own effect:\n"
+        .. "  Battle Shout: Horn of Might (named by you)\n"
+        .. "  Heroic Strike: Garrote (named by you)\n"
+        .. "  Mortal Strike: Garrote (named by you)\n"
+        .. "  Rend: Deep Cut (named by you), Garrote (named by you)\n"
+        .. "  Type /se same <skill> = <effect> to name another one, or /se same forget <skill> to clear them for a "
+        .. "skill. In a fight the game hides the effects on enemies, so the addon goes by what it read on them before "
+        .. "the fight and by the casts of your group that it can follow.")
+
+    Replies(w, "same forget", "Type the skill's name after it. /se same forget <skill> clears every effect that counts "
+        .. "as that skill's own, and /se same forget <skill> = <effect> clears one of them.")
+    Replies(w, "same forget = garrote", "Type the skill's name after it. /se same forget <skill> clears every effect "
+        .. "that counts as that skill's own, and /se same forget <skill> = <effect> clears one of them.")
+    Replies(w, "same forget rend =", "Type the effect's name after the equals sign, or leave the equals sign out to "
+        .. "clear every effect that counts as the skill's own. For example: /se same forget Demoralizing Shout.")
+    Replies(w, "same forget rend = nothing", "No effect called \"nothing\" counted as the effect of Rend.")
+    eq(#ns.db.spells.Rend.same, 2, "and the others are left")
+    Replies(w, "same forget thunder", "No other effect counted as the effect of Thunder Clap.")
+    Replies(w, "same forget rend = garrote", "The icon for Rend no longer treats Garrote like the skill's own effect.")
+    eq(#ns.db.spells.Rend.same, 1)
+    w:slash("same rend = Rupture")
+    w:drain()
+    Replies(w, "same forget rend", "The icon for Rend no longer treats Deep Cut and Rupture like the skill's own "
+        .. "effect.")
+    eq(ns.db.spells.Rend, nil)
+
+    -- No more than eight for one skill.
+    for i = 1, 8 do
+        w:slash("same rend = Bleed " .. i)
+    end
+    w:drain()
+    Replies(w, "same rend = Bleed 9", "You have named as many effects for Rend as the addon keeps for one skill. Take "
+        .. "one back first with /se same forget Rend = <effect>.")
+    eq(#ns.db.spells.Rend.same, 8)
+    local help = Answer(w, "help")
+    check(help:find("\n  /se same <skill> = <effect> - counts another effect like the skill's own, where the two will "
+        .. "not go on an\n    enemy together. /se same lists these effects, and /se same forget <skill> clears them for "
+        .. "a skill\n", 1, true), help)
+    Clean(w)
+end)
+
+test("place: /se same and /se list name the effects that count for a skill, and who said so", function()
+    local w, ns, boar = Talkative()
+    for _ = 1, 2 do
+        w:applyAura(boar, "Rend", 21, true)
+        w:advance(0.3)
+        Swap(w, boar, "Rend", "Garrote", 18)
+        w:removeAura(boar, "Garrote")
+        w:advance(2)
+    end
+    w:slash("same rend = Deep Cut")
+    w:slash("same shield = Barkskin")
+    w:drain()
+    local same = Answer(w, "same")
+    check(same:find("\n  Rend: Deep Cut (named by you), Garrote (shown by the game)\n", 1, true), same)
+    check(same:find("\n  Shield Block: Barkskin (named by you)\n", 1, true), same)
+    local list = Answer(w, "list")
+    check(list:find("Rend|r puts a debuff that lasts 21 seconds on your target. It has an icon because the addon has "
+        .. "seen its debuff on an enemy. The icon treats Deep Cut (named by you) and Garrote (shown by the game) like "
+        .. "the skill's own effect.\n", 1, true), list)
+    check(list:find("lasts 10 seconds. It has an icon because its tooltip describes a buff that lasts for a while. The "
+        .. "icon treats Barkskin (named by you) like the skill's own effect.\n", 1, true), list)
+    check(not list:find("Thunder Clap|r[^\n]*like the skill's own effect"), "a skill with none says nothing of it: " .. list)
+    -- One you named that the game showed as well is yours.
+    w:slash("same rend = Garrote")
+    w:drain()
+    check(Answer(w, "same"):find("\n  Rend: Deep Cut (named by you), Garrote (named by you)\n", 1, true))
+    Clean(w)
+end)
+
+test("place: their cast goes to the enemies their own skill goes to, for as long as theirs lasts", function()
+    local w, ns, boar, warrior = Party(nil, CLAP, REND, SHOUT, HEROIC)
+    Rivals(w)
+    local sow = w:addMob("Sow")
+    w:showPlate(sow)
+    w:slash("same thunder clap = Garrote")
+    w:slash("same rend = Howl")
+    w:slash("same rend = Bellow")
+    w:slash("same battle shout = Horn of Might")
+    w:slash("same battle shout = Shield Block")
+    w:slash("same heroic strike = Curse of Frailty")
+    w:cast(REND, { miss = true, hits = { boar, sow } }) -- both are in the fight, and nothing is on either
+    w:advance(2)
+    eq(w:icon("ActionButton1"), "check")
+
+    w:partyCast(warrior, GARROTE) -- on the boar, which they have targeted
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial", "one of the two enemies has what Thunder Clap would not go over")
+    w:partyCast(warrior, BELLOW) -- on every enemy in the fight
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial", "Bellow is nothing to Thunder Clap")
+    eq(w:icon("ActionButton2"), "cross", "the boar has their Bellow, which you said Rend would not go over")
+    w:target(sow)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross", "and so has the sow: theirs goes to every enemy, though Rend goes to one")
+    w:target(boar)
+    w:advance(17)
+    eq(w:icon("ActionButton1"), "partial", "17.9 seconds after their Garrote")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "it has run out, after the 18 seconds their skill's tooltip gives it")
+    eq(w:icon("ActionButton2"), "cross", "Bellow has twelve seconds left")
+    w:advance(11.5)
+    eq(w:icon("ActionButton2"), "cross")
+    w:advance(0.8)
+    eq(w:icon("ActionButton2"), "check")
+
+    -- A skill of theirs whose tooltip gives no time is given no longer than
+    -- another player's copy of your own skill would be.
+    eq(w:icon("ActionButton2"), "check")
+    w:partyCast(warrior, HOWL)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross")
+    w:advance(13.4)
+    eq(w:icon("ActionButton2"), "cross", "two thirds of Rend's 21 seconds")
+    w:advance(0.6)
+    eq(w:icon("ActionButton2"), "check")
+
+    -- A buff of theirs that comes on you.
+    eq(w:icon("ActionButton3"), "check")
+    w:partyCast(warrior, HORN)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross", "their horn is on you, and a shout would add nothing to it")
+    w:advance(59.4)
+    eq(w:icon("ActionButton3"), "cross")
+    w:advance(0.6)
+    eq(w:icon("ActionButton3"), "check")
+
+    -- A buff of theirs that only ever goes on its caster is not taken to be on you.
+    local followed = ns.db.report.others.followed
+    w:partyCast(warrior, BLOCK)
+    w:applyBuff("Rejuvenation", 12, false) -- something else comes on you in that moment
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "check")
+    -- And a cast is not followed for a skill that has no icon.
+    w:partyCast(warrior, FRAILTY)
+    w:advance(0.3)
+    eq(ns.db.report.others.followed, followed)
+    Clean(w)
+end)
+
+test("place: once the fight is over, what is read on the enemy is what counts again", function()
+    local w, ns, boar, warrior = Party(nil, DEMO, REND)
+    Rivals(w)
+    w:slash("same demoralizing shout = Bellow")
+    w:slash("same rend = Garrote")
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross")
+    Open(w)
+    w:partyCast(warrior, BELLOW)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    -- Both are taken off the boar, which nothing tells an addon of in a fight.
+    boar.auras = {}
+    w:advance(5)
+    eq(w:icon("ActionButton1"), "cross", "still counted on")
+    eq(w:icon("ActionButton2"), "cross")
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "the boar was read, and has neither")
+    eq(w:icon("ActionButton2"), "check")
+
+    -- And one that was renewed in the fight is there for as long as it says.
+    w:applyAura(boar, "Garrote", 18, false)
+    w:advance(0.3)
+    Open(w)
+    w:advance(10)
+    boar.auras[1].expirationTime = w.clock + 18 -- somebody put it on again
+    w:advance(8)
+    eq(w:icon("ActionButton2"), "check", "by the books it has run out")
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross", "and here it is, with ten seconds left")
+    w:advance(10)
+    eq(w:icon("ActionButton2"), "check")
+    Clean(w)
+end)
+
+test("place: a buff named for a skill counts on the friend you have targeted as well", function()
+    local w, ns = Bar(nil, SHOUT, BLOCK)
+    local guard = w:addMob("Guard", { hostile = false })
+    w:slash("same battle shout = Horn of Might")
+    w:slash("same shield block = Barkskin")
+    w:applyBuff("Horn of Might", 60, false, guard)
+    w:applyBuff("Barkskin", 60, false, guard)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nothing on you")
+    w:target(guard)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the guard has the horn, and the shout would go to the guard")
+    eq(w:icon("ActionButton2"), "check", "Shield Block only ever goes on you, and you have nothing")
+    w:target(nil)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("place: a skill of yours that is only guessed to have left nothing does not count for another", function()
+    local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    w:slash("same sunder armor = Rend")
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross", "Rend is on the boar, and you said Sunder Armor would not go over it")
+    w:advance(10)
+    -- Your next Rend is dodged, and a frame later somebody else's effect lands on the boar.
+    w:cast(REND, { miss = true, word = "DODGE" })
+    w:advance(0.05)
+    w:applyAura(boar, "Mortal Wounds", 10, false)
+    w:advance(0.3)
+    Guessed(ns, "Rend", "missed")
+    eq(w:icon("ActionButton2"), "cross", "the Rend it came on top of is there until it would have run out")
+    w:advance(10)
+    eq(w:icon("ActionButton2"), "cross")
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "check", "and no Rend after that, by the best guess")
+    Guessed(ns, "Rend", "missed", "though the books still hold the cast")
+    Clean(w)
+end)
+
+test("place: with a long time between looks, one look after the other still shows what took whose place", function()
+    local w, ns = Simple()
+    local bars = { Rend = true }
+    local function Read(key, at, name, theirs)
+        ns.Tracker:Listed(key, { [name] = { duration = 30, expires = at + 30, theirs = theirs } }, bars, at, true)
+    end
+    local now = ns.Now()
+    Read("one", now, "Rend")
+    Read("one", now + 1.9, "Garrote", true)
+    eq(Pair(ns, "Rend", "Garrote"), nil, "looking five times a second, 1.9 seconds is not one look after the other")
+    ns.db.interval = 2
+    Read("two", now, "Rend")
+    Read("two", now + 1.9, "Garrote", true)
+    eq(Pair(ns, "Rend", "Garrote").swaps, 1, "looking every two seconds, it is")
+    Read("three", now, "Rend")
+    Read("three", now + 2.2, "Garrote", true)
+    eq(Pair(ns, "Rend", "Garrote").swaps, 1)
+    check(Last(ns.db.report.places.lines):find(" Garrote came on an enemy the game does not name as Rend went before "
+        .. "its time: seen once so far$"), Last(ns.db.report.places.lines))
+    Clean(w)
+end)
+
+test("place: an effect that was only heard of in a fight teaches nothing when it is not there afterwards", function()
+    local w, ns, boar, warrior = Party(nil, DEMO, REND)
+    Rivals(w)
+    w:slash("same demoralizing shout = Bellow")
+    w:applyAura(boar, "Hamstring", 60, false) -- something to read on the boar
+    w:advance(0.3)
+    boar.engaged = true
+    w:enterCombat()
+    w:advance(0.1)
+    w:partyCast(warrior, BELLOW)
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "cross", "their Bellow was heard to land")
+    -- The fight is over in a moment. Bellow is gone, and your shout is on the boar.
+    Lose(boar, "Bellow")
+    w:leaveCombat()
+    w:applyAura(boar, "Demoralizing Shout", 45, true)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(next(ns.db.alike), nil, "whether Bellow was ever read there is not known, so nothing is made of its going")
     Clean(w)
 end)
 

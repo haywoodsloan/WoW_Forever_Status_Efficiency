@@ -1338,6 +1338,368 @@ function Spells:ForgetImmune(name)
 end
 
 --------------------------------------------------------------------------------
+-- Effects that take each other's place
+--
+-- Some effects will not go on a unit together: the one that comes takes the
+-- place of the one that was there, or is kept off by it. A skill then does no
+-- more for a unit that carries the other effect than for one that carries
+-- its own, and its icon shows the same for both (see Carries in Core.lua).
+--
+-- The game has no list of such effects that an addon could read, and WoW
+-- Forever has its own class design, so there is none in here either. One
+-- effect is counted for another in two ways:
+--
+--   * You say so: /se same <skill> = <effect> puts the effect's name with
+--     your choices for the skill (`same`, a list of names). That stands
+--     until you take it back, whatever the game shows.
+--   * The game shows it. Where the effects on a unit can be read, an effect
+--     that is gone well before its time at the very reading that finds a new
+--     one there has made way for it (see Tracker:Listed). That is kept from
+--     the first time and counted on from the second (SURE_SWAPS): an effect
+--     can be taken off a unit in the moment another lands for other reasons.
+--     And never once the two have been read on one unit together: effects
+--     that are there side by side do go together.
+--
+-- The game is only gone by where one of the two effects was another
+-- player's. Two effects of your own that push each other out are as often a
+-- choice between two things as the same thing twice, and a skill that uses up
+-- an effect of yours as it leaves its own looks no different. Those are
+-- yours to name.
+--
+-- ns.db.alike[one name][the other] = { swaps, apart }, filed under the name
+-- that sorts first:
+--     swaps   how often one was seen to take the other's place
+--     apart   true once both were read on one unit at the same time
+--------------------------------------------------------------------------------
+
+local SURE_SWAPS = 2 -- times one effect was seen to take another's place before the two are counted for each other
+local SWAPS_CAP = 99
+local SAME_MOST = 8 -- effects you can name for one skill
+
+local alikeStamp = 0 -- goes up whenever what counts for what may have changed
+local alikeFor = {} -- spell name -> { stamp, same = the names you gave it as they were saved, list = names counted for it or false }
+local partners = {} -- effect name -> { other name -> true } for every pair the game showed that is not known to go together
+local partnersAt = -1 -- the stamp that was listed at
+local spellings = {} -- an effect's name in small letters -> the way the game was seen to spell it
+
+--- What is kept of two effects, in either order. With `create`, an entry to
+--- add to.
+local function Pair(a, b, create)
+    if b < a then
+        a, b = b, a
+    end
+    local saved = ns.db.alike
+    if type(saved) ~= "table" then
+        if not create then
+            return nil
+        end
+        saved = {}
+        ns.db.alike = saved
+    end
+    local row = saved[a]
+    if type(row) ~= "table" then
+        if not create then
+            return nil
+        end
+        row = {}
+        saved[a] = row
+    end
+    local entry = row[b]
+    if type(entry) ~= "table" then
+        if not create then
+            return nil
+        end
+        entry = { swaps = 0 }
+        row[b] = entry
+    end
+    return entry
+end
+
+--- How often one of a pair was seen to take the other's place, as far as the
+--- saved entry says.
+local function Swaps(entry)
+    return type(entry.swaps) == "number" and entry.swaps > 0 and entry.swaps or 0
+end
+
+--- True for a saved entry whose two effects were seen to take each other's
+--- place often enough to be counted for each other, unless they are known to
+--- go together (`apart`, which is for the caller to look at).
+local function Counted(entry)
+    return Swaps(entry) >= SURE_SWAPS
+end
+
+--- The effects you named for a spell, as they are saved: a list of names, or
+--- nil.
+local function Named(name)
+    local user = ns.db.spells[name]
+    local same = user and user.same
+    return type(same) == "table" and same or nil
+end
+
+--- An effect was seen to arrive on a unit as another one went from it before
+--- its time: the one took the other's place. Returns "counted" when the two
+--- are counted for each other from now on, "seen" when this was the first
+--- time, nil when they were counted on already, and false when nothing is
+--- made of it: the two are known to go together.
+function Spells:SawSwap(came, went)
+    if type(came) ~= "string" or type(went) ~= "string" or came == went then
+        return false
+    end
+    local entry = Pair(came, went, true)
+    if entry.apart == true then
+        return false
+    end
+    local before = Counted(entry)
+    entry.swaps = min(SWAPS_CAP, Swaps(entry) + 1)
+    alikeStamp = alikeStamp + 1
+    if before then
+        return nil
+    end
+    return Counted(entry) and "counted" or "seen"
+end
+
+--- Two effects were read on one unit at the same time, so they do go
+--- together. Returns true when they had been counted for each other until
+--- now, false when one had only been seen to take the other's place, and nil
+--- when nothing was kept of the two.
+function Spells:SawTogether(a, b)
+    local entry = Pair(a, b)
+    if not entry or entry.apart == true then
+        return nil
+    end
+    local was = Counted(entry)
+    entry.apart = true
+    alikeStamp = alikeStamp + 1
+    return was
+end
+
+--- The effects one was seen to take the place of, or to make way for, and
+--- has not been read together with: other name -> true. Nil when there are
+--- none.
+function Spells:Partners(name)
+    if partnersAt ~= alikeStamp then
+        partnersAt = alikeStamp
+        ns.Wipe(partners)
+        local saved = ns.db.alike
+        if type(saved) == "table" then
+            for a, row in pairs(saved) do
+                if type(a) == "string" and type(row) == "table" then
+                    for b, entry in pairs(row) do
+                        if type(b) == "string" and type(entry) == "table" and entry.apart ~= true and Swaps(entry) > 0 then
+                            partners[a] = partners[a] or {}
+                            partners[a][b] = true
+                            partners[b] = partners[b] or {}
+                            partners[b][a] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return partners[name]
+end
+
+--- The effects that count as a spell's own on a unit: the ones you named for
+--- it, and the ones the game was seen to put in its place or the other way
+--- round. A list of names, or nil when there are none. `seen` on the list
+--- holds the names that came from the game.
+function Spells:Alike(name)
+    local kept = alikeFor[name]
+    local same = Named(name)
+    -- (Your choices for a spell can be cleared as a whole from elsewhere,
+    -- and the names with them: then the list they were in is not this one.)
+    if kept and kept.stamp == alikeStamp and kept.same == same then
+        return kept.list or nil
+    end
+    local list, has = { seen = {} }, {}
+    if same then
+        for i = 1, #same do
+            local other = same[i]
+            if type(other) == "string" and other ~= name and not has[other] then
+                has[other] = true
+                list[#list + 1] = other
+            end
+        end
+    end
+    local shown = self:Partners(name)
+    if shown then
+        for other in pairs(shown) do
+            local entry = Pair(name, other)
+            if entry and Counted(entry) then
+                list.seen[other] = true
+                if not has[other] then
+                    has[other] = true
+                    list[#list + 1] = other
+                end
+            end
+        end
+    end
+    sort(list)
+    if not kept then
+        kept = {}
+        alikeFor[name] = kept
+    end
+    kept.stamp, kept.same = alikeStamp, same
+    kept.list = #list > 0 and list or false
+    return kept.list or nil
+end
+
+--- A number that changes whenever the answer of Spells:Alike may have.
+function Spells:AlikeStamp()
+    return alikeStamp
+end
+
+--- What counts as a spell's own effect and who said so, for showing:
+--- { { name, told, seen } ... } in order, where `told` is true for one you
+--- named and `seen` for one the game showed.
+function Spells:SameAs(name)
+    local out = {}
+    local list = self:Alike(name)
+    if list then
+        local told = {}
+        local same = Named(name)
+        if same then
+            for i = 1, #same do
+                told[same[i]] = true
+            end
+        end
+        for i = 1, #list do
+            out[#out + 1] = { name = list[i], told = told[list[i]] or nil, seen = list.seen[list[i]] or nil }
+        end
+    end
+    return out
+end
+
+--- You said it yourself: a unit that carries this effect is as good as one
+--- that carries the spell's own. Returns true when that is news, false when
+--- you had named it already, and nil with "self" for the spell's own name or
+--- "full" when no more can be named for one spell. The third return is the
+--- name as it is kept: spelled the way the game spells it where that is
+--- known, from a skill it knows by that name or from an effect seen on a
+--- unit.
+function Spells:NameSame(name, effect)
+    local known = ns.SpellName(effect)
+    if known and known:lower() == effect:lower() then
+        effect = known
+    else
+        effect = spellings[effect:lower()] or effect
+    end
+    if effect:lower() == name:lower() then
+        return nil, "self"
+    end
+    local same = Named(name)
+    if same then
+        for i = 1, #same do
+            if type(same[i]) == "string" and same[i]:lower() == effect:lower() then
+                return false
+            end
+        end
+        if #same >= SAME_MOST then
+            return nil, "full"
+        end
+    else
+        same = {}
+        self:Choice(name).same = same
+    end
+    same[#same + 1] = effect
+    alikeStamp = alikeStamp + 1
+    return true, nil, effect
+end
+
+--- Takes back what you named for a spell: one effect, or all of them with
+--- no effect given. Returns how many names that were.
+function Spells:UnnameSame(name, effect)
+    local same = Named(name)
+    if not same then
+        return 0
+    end
+    local dropped = 0
+    for i = #same, 1, -1 do
+        if not effect or (type(same[i]) == "string" and same[i]:lower() == effect:lower()) then
+            table.remove(same, i)
+            dropped = dropped + 1
+        end
+    end
+    if #same == 0 then
+        ns.db.spells[name].same = nil
+        self:Tidy(name)
+    end
+    return dropped
+end
+
+--- You said the opposite: this effect, or every effect with none given, is
+--- not to count as the spell's own. A name of yours is taken back. A pair
+--- the game showed is put down as one that goes together, so that it is not
+--- counted on again whatever the game shows next; naming it brings it back.
+--- Returns how many effects no longer count.
+function Spells:NotSame(name, effect)
+    local list = self:Alike(name)
+    local wanted = effect and effect:lower()
+    local dropped = 0
+    if list then
+        for i = 1, #list do
+            local other = list[i]
+            if not wanted or other:lower() == wanted then
+                dropped = dropped + 1
+                if list.seen[other] then
+                    local entry = Pair(name, other)
+                    if entry then
+                        entry.apart = true
+                    end
+                end
+            end
+        end
+    end
+    self:UnnameSame(name, effect)
+    alikeStamp = alikeStamp + 1
+    return dropped
+end
+
+--- The game spells an effect this way. A name you typed in other letters,
+--- small for capital, is put right, so that it is found on a unit.
+function Spells:Spelled(effect)
+    local lower = effect:lower()
+    if spellings[lower] == effect then
+        return
+    end
+    spellings[lower] = effect
+    for _, user in pairs(ns.db.spells) do
+        local same = type(user) == "table" and user.same
+        if type(same) == "table" then
+            for i = 1, #same do
+                if type(same[i]) == "string" and same[i] ~= effect and same[i]:lower() == lower then
+                    same[i] = effect
+                    alikeStamp = alikeStamp + 1
+                end
+            end
+        end
+    end
+end
+
+--- Forgets what the game showed of effects taking each other's place: for
+--- one name, or all of it with no name given.
+function Spells:ForgetAlike(name)
+    local saved = ns.db.alike
+    if type(saved) == "table" then
+        for a, row in pairs(saved) do
+            if type(row) == "table" then
+                for b in pairs(row) do
+                    if not name or a == name or b == name then
+                        row[b] = nil
+                    end
+                end
+                if next(row) == nil then
+                    saved[a] = nil
+                end
+            else
+                saved[a] = nil -- not something this addon wrote
+            end
+        end
+    end
+    alikeStamp = alikeStamp + 1
+end
+
+--------------------------------------------------------------------------------
 -- How long a cast takes to show on its target
 --
 -- When the only thing the client reports is that a unit's effects changed, a

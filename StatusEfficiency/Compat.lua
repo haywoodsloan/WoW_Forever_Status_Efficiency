@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.25"
+ns.VERSION = "0.5.26"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -35,6 +35,7 @@ function ns.NoteLate() end
 function ns.NoteRefusal() end
 function ns.NoteImmune() end
 function ns.NoteTaken() end
+function ns.NotePlace() end
 function ns.MarkDirty() end
 function ns.InSight()
     return true
@@ -734,14 +735,15 @@ end
 --- and `source`, given only with `anyone`, is the unit that put it there.
 --- Returns nil when the client will not show them, which is most of combat.
 --- The second return is false when the list came back but some of its entries
---- would not give their name.
+--- would not give their name, and the third is false when the unit has more
+--- effects than are walked, so that the list is not all of them.
 function ns.ReadAuras(unit, kind, anyone)
     local byIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     local filter = (anyone and BROAD or FILTERS)[kind]
     if type(byIndex) ~= "function" or not filter then
         return nil
     end
-    local found, complete = {}, true
+    local found, complete, ended = {}, true, false
     for i = 1, MAX_AURAS do
         local ok, aura = pcall(byIndex, unit, i, filter)
         if not ok then
@@ -752,6 +754,7 @@ function ns.ReadAuras(unit, kind, anyone)
             return nil
         end
         if aura == nil then
+            ended = true
             break
         end
         if type(aura) ~= "table" then
@@ -776,7 +779,7 @@ function ns.ReadAuras(unit, kind, anyone)
             complete = false -- an effect the client keeps secret even now
         end
     end
-    return found, complete
+    return found, complete, ended
 end
 
 --- Looks for an effect on a unit by name: one of the player's, or with
