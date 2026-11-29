@@ -55,32 +55,71 @@ def finish(image):
     return image.resize((SIZE, SIZE), Image.LANCZOS)
 
 
+def placed(points, at, size):
+    """Points of a 64-pixel drawing, moved into a square of `size` pixels whose top left is `at`."""
+    return [(at[0] + x * size / SIZE, at[1] + y * size / SIZE) for x, y in points]
+
+
+# The three marks of the default set are drawn by these, so that the addon's
+# own icon can show the same three, smaller, side by side. `bold` thickens the
+# strokes of a small mark, which would otherwise be too thin to read.
+def draw_check(draw, at=(0, 0), size=SIZE, bold=1.0):
+    k = bold * size / SIZE
+    points = placed([(12, 34), (26, 48), (52, 16)], at, size)
+    stroke(draw, points, OUTLINE, (STROKE + 2 * EDGE) * k)
+    stroke(draw, points, GREEN, STROKE * k)
+
+
+def draw_cross(draw, at=(0, 0), size=SIZE, bold=1.0):
+    k = bold * size / SIZE
+    arms = [placed(arm, at, size) for arm in ([(15, 15), (49, 49)], [(49, 15), (15, 49)])]
+    for arm in arms:
+        stroke(draw, arm, OUTLINE, (STROKE + 2 * EDGE) * k)
+    for arm in arms:
+        stroke(draw, arm, RED, STROKE * k)
+
+
+def draw_partial(draw, at=(0, 0), size=SIZE, bold=1.0):
+    k = size / SIZE
+    centre = placed([(32, 32)], at, size)[0]
+    edge = 27 - 23
+    disc(draw, centre, 27 * k, OUTLINE)
+    disc(draw, centre, 27 * k - edge * k * bold, YELLOW)
+    # Hollow out the right half, leaving a yellow rim.
+    x, y, r = px(centre[0]), px(centre[1]), px(27 * k - (27 - 17) * k * bold)
+    draw.pieslice((x - r, y - r, x + r, y + r), start=-90, end=90, fill=HOLLOW)
+
+
 def check():
     image, draw = canvas()
-    points = [(12, 34), (26, 48), (52, 16)]
-    stroke(draw, points, OUTLINE, STROKE + 2 * EDGE)
-    stroke(draw, points, GREEN, STROKE)
+    draw_check(draw)
     return finish(image)
 
 
 def cross():
     image, draw = canvas()
-    arms = [[(15, 15), (49, 49)], [(49, 15), (15, 49)]]
-    for arm in arms:
-        stroke(draw, arm, OUTLINE, STROKE + 2 * EDGE)
-    for arm in arms:
-        stroke(draw, arm, RED, STROKE)
+    draw_cross(draw)
     return finish(image)
 
 
 def partial():
     image, draw = canvas()
-    centre = (32, 32)
-    disc(draw, centre, 27, OUTLINE)
-    disc(draw, centre, 23, YELLOW)
-    # Hollow out the right half, leaving a yellow rim.
-    x, y, r = px(centre[0]), px(centre[1]), px(17)
-    draw.pieslice((x - r, y - r, x + r, y + r), start=-90, end=90, fill=HOLLOW)
+    draw_partial(draw)
+    return finish(image)
+
+
+# The addon's own icon, which the game shows beside its name in the list of
+# addons: the three marks in a triangle, the check on top, the X and the half
+# circle under it. It is not one of the icons on offer for a result.
+LOGO_MARK, LOGO_BOLD = 34, 1.2
+
+
+def logo():
+    image, draw = canvas()
+    low = SIZE - LOGO_MARK
+    draw_check(draw, ((SIZE - LOGO_MARK) / 2, 0), LOGO_MARK, LOGO_BOLD)
+    draw_cross(draw, (-1, low), LOGO_MARK, LOGO_BOLD)
+    draw_partial(draw, (SIZE - LOGO_MARK + 1, low), LOGO_MARK, LOGO_BOLD)
     return finish(image)
 
 
@@ -170,6 +209,7 @@ def main():
         "Exclaim": exclaim(),
         "Stop": stop(),
         "Ring": ring(),
+        "Logo": logo(),
     }
     for name, image in icons.items():
         write_tga(image, media / (name + ".tga"))

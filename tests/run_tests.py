@@ -52,19 +52,28 @@ def static_checks():
     icons = (ADDON / "Icons.lua").read_text(encoding="utf-8")
     named = set(re.findall(r'MEDIA \.\. "([^"]+)"', icons))
     shipped = {path.name for path in (ADDON / "Media").iterdir()}
+    # The addon's own icon, which the game shows in its list of addons, is named
+    # by the TOC and by nothing else. The game finds it by its whole path.
+    own = set()
+    for line in toc:
+        if line.startswith("## IconTexture:"):
+            path = line.split(":", 1)[1].strip()
+            texture = path.split("\\")[-1]
+            own.add(texture)
+            if texture not in shipped:
+                problems.append(f"the TOC's icon, {texture}, is missing from Media")
+            elif path != "Interface\\AddOns\\StatusEfficiency\\Media\\" + texture:
+                problems.append(f"the TOC's icon is not where the game looks for it: {path}")
+    if not own:
+        problems.append("the TOC names no icon for the addon")
     for texture in sorted(named - shipped):
         problems.append(f"Icons.lua names Media/{texture}, which is missing")
-    for texture in sorted(shipped - named):
+    for texture in sorted(shipped - named - own):
         problems.append(f"Media/{texture} ships with the addon but nothing uses it")
-    for texture in sorted(named & shipped):
+    for texture in sorted((named | own) & shipped):
         data = (ADDON / "Media" / texture).read_bytes()
         if not (data[2] == 2 and data[16] == 32 and data[12:16] == b"\x40\x00\x40\x00" and len(data) == 18 + 64 * 64 * 4):
             problems.append(f"Media/{texture} is not a 64x64 uncompressed 32-bit TGA")
-    for line in toc:
-        if line.startswith("## IconTexture:"):
-            texture = line.split(":", 1)[1].strip().split("\\")[-1]
-            if texture not in shipped:
-                problems.append(f"the TOC's icon, {texture}, is missing from Media")
     if len(named) < 3:
         problems.append("could not find the shipped textures in Icons.lua")
     return problems

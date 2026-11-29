@@ -59,6 +59,11 @@ the addon's own, each named, explained and worded for chat as the addon does
 it, the line under them says what is so right now, the row is greyed while
 the icons are off, Defaults puts it back, and from that row down nothing on
 the tab lies on what stands above it.
+The four "logo:" entries, written by the options work, are for the addon's
+own icon, which the game shows in its list of addons: the TOC names Logo.tga
+(the check, the X and the half circle in a triangle) by the whole path the
+game looks under, and the file ships. They break the TOC, and the suite's
+static checks are what notices.
 "miss:" came with 0.5.8: the game's word that an attack did not reach an enemy
 ("Miss", "Dodge", "Parry" and the like, not "Block" or "Absorb"), said in the
 moment of a cast of yours at it with nothing changed there in that moment, is
@@ -3473,6 +3478,19 @@ MUTATIONS = [
     ('panel: the line about nameplates is never looked at again', 'Options.lua',
      '        if again and seen == platesSeen then\n',
      '        if again then\n'),
+    # The addon's own icon, the options work: the TOC names it, and it ships.
+    ('logo: the addon\'s icon is the green check alone again', 'StatusEfficiency.toc',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Media\\Logo.tga',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Media\\Check.tga'),
+    ('logo: the TOC names an icon that does not ship', 'StatusEfficiency.toc',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Media\\Logo.tga',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Media\\Emblem.tga'),
+    ('logo: the TOC names the icon outside the folder it ships in', 'StatusEfficiency.toc',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Media\\Logo.tga',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Logo.tga'),
+    ('logo: the TOC names no icon for the addon', 'StatusEfficiency.toc',
+     '## IconTexture: Interface\\AddOns\\StatusEfficiency\\Media\\Logo.tga',
+     '## X-Icon: none'),
     ('panel: Defaults on Display leaves the nameplates choice', 'Options.lua',
      '        ns.SetNameplates(DEFAULTS.nameplates)\n',
      ''),
