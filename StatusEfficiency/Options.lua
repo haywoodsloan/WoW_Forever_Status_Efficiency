@@ -2339,6 +2339,14 @@ local function WhyText(info, tracked, source, kind)
         elseif source == "demoted" then
             why = "It lost its icon because " .. (casts - hits) .. " of your " .. casts
                 .. " casts left no effect behind."
+        elseif source == "brief" then
+            -- The sentence /se list gives as well (Commands.lua), with the
+            -- figure the Lasts box would show. It is as long as the two
+            -- lines under "Show an icon" hold in the game's wider letters.
+            local _, _, duration = Spells:Tracking(info)
+            local seconds = floor(duration + 0.5)
+            why = "It has no icon because its effect only lasts " .. seconds
+                .. (seconds == 1 and " second" or " seconds") .. ", too short for an icon to help."
         else
             why = "It has no icon because it does not seem to leave a buff or a debuff behind."
         end

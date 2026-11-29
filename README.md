@@ -27,7 +27,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.16 is an early draft. It loads and draws its icons in the real
+Version 0.5.17 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -55,7 +55,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.16."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.17."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -314,7 +314,8 @@ To have the plainer controls anyway, type `/se plain` and then `/reload`.
 `/se` and `/statusefficiency` are the same command. A skill's name can be typed
 in any case, shortened to the start of it, or shift-clicked from the spellbook.
 Every command answers in chat with a sentence that says what it did, and what
-to type if that was not what you meant.
+to type if that was not what you meant. A word that is not a command gets one
+line saying so (since 0.5.17; it used to print the whole list of commands).
 
 | Command | What it does |
 | --- | --- |
@@ -388,6 +389,18 @@ enemies is a debuff, and one you cast on friends or only on yourself is a buff.
 
 Passive spells never get an icon. `/se list` shows the verdict for every spell
 on your bars.
+
+A spell whose effect is over at once gets no icon either (since 0.5.17): one
+that lasts 2 seconds or less, such as a stun of one second. You can hardly use
+the skill again before the effect is gone, so its icon would show the green
+check nearly all the time and tell you nothing. How long the effect lasts is
+what was read off a unit, or else what the tooltip says. `/se list` and the
+Skills tab say "It has no icon because its effect only lasts 1 second, too
+short for an icon to help." **Always** (`/se track`) gives such a spell its icon
+all the same, and a spell whose effect you gave a length of your own (the
+**Lasts** box, `/se duration`) is never left out for this. The effect itself
+is still followed, as it was before: when it ends, the addon knows that change
+on the enemy for what it is and does not take it for another skill landing.
 
 ### Effects that stack
 

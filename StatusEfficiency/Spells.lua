@@ -21,6 +21,9 @@
 --      leave something after all.
 --   4. Casting it has repeatedly been followed by a new effect of yours.
 --
+-- By itself the addon gives no icon to a spell whose effect is over at once
+-- (BRIEF below): its icon would show the green check all but the whole time.
+--
 -- The tooltip is read for two more things. How many times over an effect can
 -- be on one unit: a skill whose effect stacks is worth using until the last
 -- stack is on. And whether the effect is each caster's own, as damage or
@@ -59,6 +62,11 @@ local RESTORE_RATIO = 0.4
 local PROMOTE_CASTS, PROMOTE_RATIO = 6, 0.8 -- an unlikely one that keeps leaving something
 local EARLIER_RATIO = 0.75 -- the most that counts from before 0.3.6 are taken to show: short of earning an icon
 local EVIDENCE_CAP = 40 -- halve the counts past this so old results fade
+-- An effect that lasts no longer than this many seconds is over at once: you
+-- cannot use the skill again much sooner than that, so its icon would show
+-- the green check all but the whole time and tell you nothing. Such a skill
+-- has no icon unless you give it one (a stun of one second, for one).
+local BRIEF = 2
 
 Spells.DEFAULT_DURATION = DEFAULT_DURATION
 Spells.MAX_DURATION = MAX_DURATION
@@ -559,14 +567,20 @@ local function KindOf(info, user, learned, seed)
 end
 
 --- Decides how a spell is treated.
---- Returns tracked, area, duration, source, kind:
+--- Returns tracked, area, duration, source, kind, followed:
 ---   tracked   whether its status effect is followed and gets an icon
 ---   area      whether a debuff is judged against every enemy in the fight
 ---             (true) or only your target (false); always false for a buff
 ---   duration  how long the effect is assumed to last when it cannot be watched
 ---   source    why: "you", "ignored", "seen", "built-in", "tooltip", "learned",
----             "demoted", or nil when it simply does not look like a status effect
+---             "demoted", "brief" (its effect is over at once, so it has no
+---             icon), or nil when it simply does not look like a status effect
 ---   kind      "debuff" or "buff"
+---   followed  whether its casts are entered in the books. The same as
+---             tracked, but for a spell that only goes without an icon
+---             because its effect is over at once: that effect is followed
+---             like any other, so that its ending is known for what it is
+---             and is not taken for another cast landing.
 function Spells:Tracking(info)
     local name = info.name
     local user = ns.db.spells[name]
@@ -621,7 +635,20 @@ function Spells:Tracking(info)
         or info.tooltipDuration
         or DEFAULT_DURATION
 
-    return tracked, area, duration, source, kind
+    -- An effect that is over at once earns no icon by itself. Always is your
+    -- word for an icon, and a length you gave the effect is your word for
+    -- that, so neither is second-guessed. A length that is only a guess is
+    -- not known to be short. One whose casts kept leaving nothing has no icon
+    -- for this reason first: it had none to lose.
+    local followed = tracked
+    if (tracked or source == "demoted") and source ~= "you" and not (user and user.duration) then
+        local known = (learned and learned.duration) or info.tooltipDuration
+        if type(known) == "number" and known <= BRIEF then
+            tracked, source = false, "brief"
+        end
+    end
+
+    return tracked, area, duration, source, kind, followed
 end
 
 --- What the game's own data says of how often a spell's effect stacks: the

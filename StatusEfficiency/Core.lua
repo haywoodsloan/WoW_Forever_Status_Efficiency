@@ -3109,7 +3109,9 @@ local function Landed(unit, castID, spellID, mustBeSent)
     if not info then
         return
     end
-    local tracked, area, duration, source, kind = Spells:Tracking(info)
+    -- What goes into the books is what is followed: that is every spell with
+    -- an icon, and one left without because its effect is over at once.
+    local _, area, duration, source, kind, tracked = Spells:Tracking(info)
     local snapshot = Tracker:Claim(ns.PlainString(castID), info.name, now)
     if not snapshot then
         if mustBeSent then
@@ -3304,7 +3306,7 @@ local function OnGroupCast(token, spellID)
     if not info then
         return -- a spell that could not be read, or one that is not on your bars
     end
-    local tracked, area, duration, _, kind = Spells:Tracking(info)
+    local _, area, duration, _, kind, tracked = Spells:Tracking(info)
     if not tracked or not Spells:Shared(info) then
         return
     end

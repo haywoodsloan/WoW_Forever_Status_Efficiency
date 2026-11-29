@@ -84,10 +84,14 @@ def static_checks():
         compat = (ADDON / "Compat.lua").read_text(encoding="utf-8")
         if f'ns.VERSION = "{version}"' not in compat:
             problems.append(f"Compat.lua's ns.VERSION is not the TOC's version, {version}")
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for sentence in (f"Version {version} is an early draft.", f'"Status Efficiency: Version {version}."'):
-            if sentence not in readme:
-                problems.append(f"README.md does not say: {sentence}")
+        # A copy of only the addon and its tests, such as the break list makes
+        # for each of its shares, has no README to hold to it.
+        readme = ROOT / "README.md"
+        if readme.exists():
+            text = readme.read_text(encoding="utf-8")
+            for sentence in (f"Version {version} is an early draft.", f'"Status Efficiency: Version {version}."'):
+                if sentence not in text:
+                    problems.append(f"README.md does not say: {sentence}")
     return problems
 
 

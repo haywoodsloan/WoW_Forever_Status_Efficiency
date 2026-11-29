@@ -80,6 +80,11 @@ them.
 Since 0.5.16 who a skill is checked on is only kept as a choice of yours while
 it differs from what the addon makes of the skill, as it was for other
 players' effects already: three "panel:" entries hold that.
+"brief:" came with 0.5.17: a skill whose effect is over at once (two seconds
+or less by what was read off a unit, or else by the tooltip) has no icon
+unless it is on Always or its effect has a length of your own, and /se list
+and the Skills tab say why in one sentence. Three "chat:" entries came with
+it: a word that is no command gets one line in answer, not the list.
 "unsure:" and "tracker:" came with 0.5.9. Where the game gives two answers
 about a cast (the enemy's effects changed in the moment of the cast, and in
 that moment the game said an attack did not reach it, or called it immune),
@@ -2774,6 +2779,16 @@ MUTATIONS = [
     ('chat: /se on does not start an addon that stopped itself', 'Core.lua',
      '    ns.halted = false\n    failures = 0',
      '    failures = 0'),
+    # ---- 0.5.17: a word that is no command gets one line in answer.
+    ('chat: a word that is no command prints the whole list of commands', 'Commands.lua',
+     '        Print("There is no command \\"/se " .. word:gsub("|", "||") .. "\\". Type /se to list the commands.")\n        return',
+     '        commands.help()\n        return'),
+    ('chat: a bar in a word that is no command is not doubled', 'Commands.lua',
+     'word:gsub("|", "||")',
+     'word'),
+    ('chat: /se by itself is answered like a word that is no command', 'Commands.lua',
+     '    if not word then\n        commands.help()\n        return\n    end\n    local command = commands[word:lower()]',
+     '    word = word or ""\n    local command = commands[word:lower()]'),
     # ---- Without a typing box: the word a result goes by in the chat command.
     ('panel: the first result goes by a word /se icon does not take', 'Icons.lua',
      '        word = "green",',
@@ -2878,6 +2893,55 @@ MUTATIONS = [
     ('panel: the tooltip of Stacks up to does not say what the icon does with the number', 'Options.lua',
      '        "This is the most stacks the skill\'s effect can have. The icon shows the skill as worth casting until all "\n            .. "of them are there.")',
      '        "This is the most stacks the skill\'s effect can have.")'),
+    # ---- 0.5.17: a skill whose effect is over at once has no icon by itself ("brief:"). ----
+    ('brief: an effect of two seconds is not over at once', 'Spells.lua',
+     '        if type(known) == "number" and known <= BRIEF then',
+     '        if type(known) == "number" and known < BRIEF then'),
+    ('brief: an effect of three seconds is over at once as well', 'Spells.lua',
+     'local BRIEF = 2\n',
+     'local BRIEF = 3\n'),
+    ('brief: a short effect has its icon like any other', 'Spells.lua',
+     '            tracked, source = false, "brief"',
+     '            source = "brief"'),
+    ('brief: Always does not give a skill with a short effect its icon', 'Spells.lua',
+     '    if (tracked or source == "demoted") and source ~= "you" and not (user and user.duration) then',
+     '    if (tracked or source == "demoted") and not (user and user.duration) then'),
+    ('brief: a length of your own does not keep a skill out of it', 'Spells.lua',
+     '    if (tracked or source == "demoted") and source ~= "you" and not (user and user.duration) then',
+     '    if (tracked or source == "demoted") and source ~= "you" then'),
+    ('brief: what was read off a unit does not count for how long the effect lasts', 'Spells.lua',
+     '        local known = (learned and learned.duration) or info.tooltipDuration\n        if type(known) == "number" and known <= BRIEF then',
+     '        local known = info.tooltipDuration\n        if type(known) == "number" and known <= BRIEF then'),
+    ('brief: the reason is the one for a skill that leaves nothing behind', 'Spells.lua',
+     '            tracked, source = false, "brief"',
+     '            tracked, source = false, nil'),
+    ('brief: a skill with a short effect is said to have lost its icon when its casts leave nothing', 'Spells.lua',
+     '    if (tracked or source == "demoted") and source ~= "you" and not (user and user.duration) then',
+     '    if tracked and source ~= "you" and not (user and user.duration) then'),
+    ('brief: a skill left without an icon is not followed', 'Spells.lua',
+     '    return tracked, area, duration, source, kind, followed\n',
+     '    return tracked, area, duration, source, kind, tracked\n'),
+    ('brief: a skill whose casts leave nothing is followed all the same', 'Spells.lua',
+     '    local followed = tracked\n',
+     '    local followed = tracked or source == "demoted"\n'),
+    ('brief: a short effect of yours is not kept in the books', 'Core.lua',
+     '    local _, area, duration, source, kind, tracked = Spells:Tracking(info)\n',
+     '    local tracked, area, duration, source, kind = Spells:Tracking(info)\n'),
+    ("brief: another player's short effect is not kept in the books", 'Core.lua',
+     '    local _, area, duration, _, kind, tracked = Spells:Tracking(info)\n',
+     '    local tracked, area, duration, _, kind = Spells:Tracking(info)\n'),
+    ('brief: the Skills tab gives the reason for a skill that leaves nothing behind', 'Options.lua',
+     '        elseif source == "brief" then',
+     '        elseif source == "short" then'),
+    ('brief: the Skills tab says "1 seconds"', 'Options.lua',
+     '(seconds == 1 and " second" or " seconds")',
+     '" seconds"'),
+    ('brief: the Skills tab gives the reason in more words than its two lines hold', 'Options.lua',
+     '(seconds == 1 and " second" or " seconds") .. ", too short for an icon to help."',
+     '(seconds == 1 and " second" or " seconds") .. ", which is too short for an icon to be of use."'),
+    ('brief: /se list counts the skill among those that leave nothing behind', 'Commands.lua',
+     '        elseif source == "brief" then',
+     '        elseif source == "short" then'),
     # ---- 0.5.4: an immune creature keeps its red X, a passing shield is told by what else is
     # ---- turned away ("shield:"), hits around the game's word prove a lasting immunity
     # ---- ("proof:"), a skill is judged on the fight with no enemy targeted ("aim:"), and an

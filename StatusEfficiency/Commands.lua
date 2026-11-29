@@ -841,6 +841,10 @@ function commands.list()
         elseif source == "demoted" then
             print(format("  |cff999999%s|r lost its icon because %d of your %d casts left no effect behind.", name,
                 casts - hits, casts))
+        elseif source == "brief" then
+            -- The sentence the Skills tab gives for it (WhyText in Options.lua).
+            print(format("  |cff999999%s|r has no icon because its effect only lasts %s, too short for an icon to "
+                .. "help.", name, Lasting(duration)))
         else
             quiet = quiet + 1
         end
@@ -1203,9 +1207,15 @@ end
 local function Run(message)
     message = Trim(type(message) == "string" and message or "")
     local word, rest = message:match("^(%S+)%s*(.*)$")
-    local command = word and commands[word:lower()]
-    if not command then
+    if not word then
         commands.help()
+        return
+    end
+    local command = commands[word:lower()]
+    if not command then
+        -- A word that is no command gets one line, not the whole list. A bar
+        -- in it is doubled, so that the game shows it as typed.
+        Print("There is no command \"/se " .. word:gsub("|", "||") .. "\". Type /se to list the commands.")
         return
     end
     command(rest or "")

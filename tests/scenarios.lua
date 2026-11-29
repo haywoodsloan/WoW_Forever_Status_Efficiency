@@ -4203,6 +4203,7 @@ test("every command answers in whole sentences", function()
         "icon red nonsense", "icon red default",
         "tracker", "cooldowns",
         "log", "log", "plain", "plain", "list", "debug", "reset",
+        "trak rend", "nonsense",
     }
     for i = 1, #commands do
         Answer(w, commands[i])
@@ -4210,6 +4211,27 @@ test("every command answers in whole sentences", function()
     -- With no enemy targeted, and with a player.
     w:target(nil)
     Answer(w, "immune rend")
+    Clean(w)
+end)
+
+test("a word that is no command gets one line in answer, not the whole list of commands", function()
+    local w, ns = Talkative()
+    Replies(w, "trak rend", "There is no command \"/se trak\". Type /se to list the commands.")
+    eq(ns.db.spells.Rend, nil, "and nothing is done")
+    Replies(w, "Optoins", "There is no command \"/se Optoins\". Type /se to list the commands.")
+    -- A bar in the word is shown as typed, and cannot start a colour or a link in the line.
+    Replies(w, "|cffff0000red", "There is no command \"/se ||cffff0000red\". Type /se to list the commands.")
+
+    -- /se by itself still lists the commands, and so does /se help.
+    local help = Answer(w, "")
+    check(help:find("Version " .. ns.VERSION .. ". ", 1, true), "the first line gives the version: " .. help)
+    check(help:find("\n  /se options - opens the settings window", 1, true), "/se lists the commands: " .. help)
+    check(select(2, help:gsub("\n", "\n")) > 20, "all of them")
+    eq(Answer(w, "help"), help, "/se help is the same list")
+    -- A command is still known in capitals.
+    Replies(w, "TRACK rend", "Rend is now on Always, so it has an icon. The icon checks the enemy you have targeted for "
+        .. "its debuff. If Rend hits every enemy in the fight, type /se aoe Rend. If it gives you a buff instead, type "
+        .. "/se buff Rend.")
     Clean(w)
 end)
 
@@ -11012,6 +11034,225 @@ test("/se list gives the same reason for a skill's icon as the Skills tab, in th
     end
     w:closeSettings()
     Clean(w)
+end)
+
+-- Skills whose effect is over at once: a stun of one second and a knockdown
+-- of two. A stun of three seconds is long enough for an icon.
+local STUN, KNOCK, INTERCEPT = 951, 952, 953
+local BRIEF_WHY = " has no icon because its effect only lasts %s, too short for an icon to help."
+
+--- A world with those three and Rend on the first buttons, and a boar targeted.
+local function Brief(options)
+    local w = World(options)
+    w:addSpell(STUN, {
+        name = "Charge", harmful = true,
+        description = "Charge an enemy, generate 12 rage, and stun it for 1 sec.",
+        effect = { duration = 1 },
+    })
+    w:addSpell(KNOCK, {
+        name = "Knockdown", harmful = true,
+        description = "Knocks the target down for 2 sec.",
+        effect = { duration = 2 },
+    })
+    w:addSpell(INTERCEPT, {
+        name = "Intercept", harmful = true,
+        description = "Charge an enemy, causing 65 damage and stunning it for 3 sec.",
+        effect = { duration = 3 },
+    })
+    w:addButton("ActionButton1", 1, STUN)
+    w:addButton("ActionButton2", 2, KNOCK)
+    w:addButton("ActionButton3", 3, INTERCEPT)
+    w:addButton("ActionButton4", 4, REND)
+    local ns = w:load(options and options.saved or Proven())
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:drain()
+    return w, ns, boar
+end
+
+test("brief: a skill whose effect is over at once has no icon", function()
+    local w, ns = Brief()
+    eq(w:icon("ActionButton1"), nil, "a stun of one second is over before its icon could tell you anything")
+    eq(w:icon("ActionButton2"), nil, "two seconds is the most that counts as over at once")
+    eq(w:icon("ActionButton3"), "check", "three seconds is long enough for an icon")
+    eq(w:icon("ActionButton4"), "check", "and a debuff that lasts has its icon as ever")
+    local info = ns.Spells:Get(STUN, ns.Now())
+    local tracked, area, duration, source, kind = ns.Spells:Tracking(info)
+    eq(tracked, false)
+    eq(source, "brief", "the reason is its own, not that the skill leaves nothing behind")
+    eq(duration, 1)
+    eq(kind, "debuff")
+    eq(area, false)
+
+    -- Out of a fight its effect is read off the enemy, and is as short as the tooltip said.
+    w:cast(STUN, { quiet = true })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "also while its effect is on the enemy")
+    eq(ns.db.learned.Charge.exact, true, "the effect was read off the enemy")
+    eq(ns.db.learned.Charge.duration, 1)
+    eq(select(4, ns.Spells:Tracking(info)), "brief", "and seeing it there makes it no longer")
+
+    -- In a fight its casts are listened to like those of any skill without an icon, and nothing is said of it.
+    w:advance(2)
+    w:cast(STUN)
+    w:advance(2)
+    w:cast(STUN)
+    w:advance(2)
+    eq(w:icon("ActionButton1"), nil)
+    eq(w:drain(), "", "nothing is said in chat: it had no icon to lose")
+    eq(ns.db.report.spells.Charge.why, "brief", "the saved report says why it has none")
+    Clean(w)
+end)
+
+test("brief: Always gives such a skill its icon, and so does a length of your own", function()
+    local w, ns = Brief()
+    w:slash("track charge")
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "check", "Always is your word for an icon")
+    w:cast(STUN)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "and it is followed like any other")
+    w:advance(1.5)
+    eq(w:icon("ActionButton1"), "check")
+    w:slash("auto charge")
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), nil, "on Auto the addon decides again")
+
+    -- A length you gave the effect is yours: the icon is not taken away over it.
+    w:slash("duration knockdown 2")
+    w:advance(0.1)
+    eq(w:icon("ActionButton2"), "check", "even one as short as the tooltip's")
+    eq(select(4, ns.Spells:Tracking(ns.Spells:Get(KNOCK, ns.Now()))), "tooltip")
+    w:slash("duration knockdown auto")
+    w:advance(0.1)
+    eq(w:icon("ActionButton2"), nil, "without it, the addon goes by its own figure again")
+
+    -- Nor does a short length of your own take an icon away.
+    w:slash("duration rend 2")
+    w:advance(0.1)
+    eq(w:icon("ActionButton4"), "check")
+    w:drain()
+    Clean(w)
+end)
+
+test("brief: an effect seen to last longer than its tooltip says has its icon", function()
+    local w, ns = Brief()
+    w.spells[STUN].effect.duration = 4 -- a talent made it longer than the tooltip says
+    eq(w:icon("ActionButton1"), nil, "by its tooltip it is over at once")
+    w:cast(STUN, { quiet = true })
+    w:advance(0.5)
+    eq(ns.db.learned.Charge.duration, 4, "what was read off the enemy counts for more than the tooltip")
+    eq(w:icon("ActionButton1"), "cross", "so it has an icon, which shows the effect that is there")
+    eq(select(4, ns.Spells:Tracking(ns.Spells:Get(STUN, ns.Now()))), "seen")
+    w:advance(4)
+    eq(w:icon("ActionButton1"), "check")
+    w:drain()
+    Clean(w)
+end)
+
+test("brief: the effect is kept in the books all the same, so its ending is not taken for another cast landing", function()
+    local w, ns = Brief()
+    w:cast(STUN) -- the fight starts, and the stun runs out a second from now
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil, "no icon")
+    local booked = Booked(ns, "Charge")
+    check(booked ~= nil, "but the stun is on the books")
+    w:advance(0.3)
+    w:cast(REND, SILENT_MISS) -- still waiting to be judged when the stun runs out
+    w:advance(1)
+    eq(Booked(ns, "Charge"), nil, "the stun is over")
+    eq(w:icon("ActionButton4"), "check", "and the change on the boar was that, not the Rend landing")
+    w:advance(3)
+    eq(w:icon("ActionButton4"), "check")
+    eq(ns.db.learned.Rend.casts, 1)
+    eq(ns.db.learned.Rend.hits, 0, "the miss is counted as one")
+    eq(ns.db.learned.Charge.casts, 1, "and the stun's own cast was judged like that of any skill with an icon")
+    eq(ns.db.learned.Charge.hits, 1)
+    Clean(w)
+end)
+
+test("brief: such a skill is not said to have lost an icon when its casts leave nothing behind", function()
+    local w, ns = Brief()
+    w:cast(REND) -- the boar is seen to report what lands on it
+    w:advance(1)
+    for _ = 1, 4 do
+        w:cast(KNOCK, SILENT_MISS)
+        w:advance(2.5)
+    end
+    eq(ns.db.learned.Knockdown.casts, 4)
+    eq(ns.db.learned.Knockdown.hits, 0)
+    eq(w:drain(), "", "it had no icon to lose, so nothing is said in chat")
+    local tracked, _, _, source, _, followed = ns.Spells:Tracking(ns.Spells:Get(KNOCK, ns.Now()))
+    eq(tracked, false)
+    eq(source, "brief", "the reason it has no icon stays the one it had")
+    eq(followed, false, "its casts are no longer entered in the books, as with any skill whose casts leave nothing")
+    Clean(w)
+end)
+
+test("brief: another player's cast of such a skill is kept in the books as it was", function()
+    local w, ns, boar = Brief()
+    local warrior = w:addPartyMember("Warrior", { target = boar })
+    w:cast(REND)
+    w:advance(0.5)
+    w:partyCast(warrior, STUN)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil, "no icon")
+    check(Booked(ns, "Charge") ~= nil, "their stun is on the books, as the effect of a skill with an icon would be")
+    w:advance(1)
+    eq(Booked(ns, "Charge"), nil, "until it is over")
+    w:drain()
+    Clean(w)
+end)
+
+test("brief: /se list and the Skills tab say why such a skill has no icon, in the same words", function()
+    local w, ns = Brief()
+    w:slash("list")
+    local list = w:drain()
+    local one, two = BRIEF_WHY:format("1 second"), BRIEF_WHY:format("2 seconds")
+    check(list:find("\n  |cff999999Charge|r" .. one, 1, true), "/se list on Charge: " .. list)
+    check(list:find("\n  |cff999999Knockdown|r" .. two, 1, true), "/se list on Knockdown: " .. list)
+    check(not list:find("does not seem to leave", 1, true),
+        "neither is counted among the skills that leave nothing behind: " .. list)
+    check(list:find("\n  |cff40d040Intercept|r puts a debuff that lasts 3 seconds on your target.", 1, true),
+        "and three seconds is listed like any skill with an icon: " .. list)
+
+    local view = w:openSettings().view
+    local pane, row = Pane(w, view, "Charge")
+    eq(pane.why:GetText(), "It" .. one, "the Skills tab on Charge")
+    eq(row.status:GetText(), "No icon")
+    eq(pane.show.picked, "auto")
+    eq(pane.resetNote:GetText(), "You have not changed this skill.")
+    local title, says = Says(w, pane.whyArea)
+    eq(title, "Charge")
+    eq(says, "It" .. one .. " Choose Always if you want it to have one anyway.",
+        "the mouse on the reason adds what can be done about it")
+    eq(Pane(w, view, "Knockdown").why:GetText(), "It" .. two)
+
+    pane = Pane(w, view, "Charge")
+    w:click(pane.show.buttons.always)
+    eq(pane.why:GetText(), "You chose Always, so it has an icon.")
+    w:advance(0.1)
+    eq(w:icon("ActionButton1"), "check")
+    w:closeSettings()
+    w:drain()
+    Clean(w)
+end)
+
+test("brief: the reason fits its two lines in letters a third wider than the standard font's", function()
+    for _, wider in ipairs({ 1.2, 1.35 }) do
+        local what = "letters " .. wider .. " times as wide"
+        local w = Brief({ fontWidth = wider })
+        local view = w:openSettings().view
+        -- "2 seconds" is the longest the sentence gets.
+        local pane = Pane(w, view, "Knockdown")
+        eq(pane.why:GetText(), "It" .. BRIEF_WHY:format("2 seconds"))
+        local smaller, which = Fits(w, what)
+        eq(smaller, 0, "labels that had to shrink, with " .. what .. ": " .. which)
+        w:closeSettings()
+        Clean(w)
+    end
 end)
 
 panel("the Skills tab lists every spell on the bars, and shows the one that is picked beside the list", function(options)
