@@ -11187,14 +11187,24 @@ panel("Skills tab: who a spell is judged on, and how long its effect lasts", fun
     local view = w:openSettings().view
     local rend, row = Pane(w, view, "Rend")
 
+    -- A click on the choice a skill is already on is no change of yours.
+    eq(rend.on.picked, "target")
+    w:click(rend.on.buttons.target)
+    eq(ns.db.spells.Rend, nil, "nothing is kept for a click that changes nothing")
+    eq(rend.resetNote:GetText(), "You have not changed this skill.")
+
     w:click(rend.on.buttons.all)
     eq(ns.db.spells.Rend.aoe, true, "every enemy in the fight")
+    eq(rend.resetNote:GetText(), "You have changed this skill.")
     eq(rend.on.picked, "all")
     eq(rend.onNote:GetText(), "The icon tells you whether all enemies in the fight have the effect, some, or none.")
     eq(row.status:GetText(), "Debuff on all enemies, 21 s", "the line in the list follows")
     eq(rend.summary:GetText(), "Offensive: debuff on all enemies, 21 s", "and so does the head of the pane")
     w:click(rend.on.buttons.target)
-    eq(ns.db.spells.Rend.aoe, false, "your target only")
+    eq(ns.db.spells.Rend, nil, "your target only, as the addon has it: going back leaves no change of yours")
+    eq(rend.on.picked, "target")
+    eq(rend.resetNote:GetText(), "You have not changed this skill.")
+    eq(row.status:GetText(), "Debuff on your target, 21 s")
     w:click(rend.on.buttons.self)
     eq(ns.db.spells.Rend.kind, "buff", "the same as /se buff")
     eq(ns.db.spells.Rend.track, true)
@@ -11257,6 +11267,12 @@ panel("Skills tab: who a spell is judged on, and how long its effect lasts", fun
     eq(shout.lastsNote:GetText(), "The addon read this from the skill's tooltip.")
     eq(shout.lasts:HasFocus(), false)
     eq(shout.lasts:GetText(), "2 min")
+
+    -- A buff of your own is already on You: a click there is no change either.
+    eq(shout.on.picked, "self")
+    w:click(shout.on.buttons.self)
+    eq(ns.db.spells["Battle Shout"], nil, "nothing is kept for it")
+    eq(shout.resetNote:GetText(), "You have not changed this skill.")
     Clean(w)
 end)
 
@@ -12341,15 +12357,25 @@ panel("Skills tab: a change for a group asks first where its skills differ", fun
         "the other rows say what they said")
     w:click(view.confirm.yes)
     for _, name in ipairs(OFFENSIVE) do
-        eq(ns.db.spells[name].aoe, true, name .. " is checked on every enemy")
-        eq(ns.db.spells[name].track, nil, name .. ": which does not decide whether it has an icon")
+        local choice = ns.db.spells[name]
+        if name == "Demoralizing Shout" then
+            eq(choice, nil, "Demoralizing Shout was on every enemy by itself, so nothing is kept for it")
+        else
+            eq(choice.aoe, true, name .. " is checked on every enemy")
+            eq(choice.track, nil, name .. ": which does not decide whether it has an icon")
+        end
     end
     eq(group.on.picked, "all")
     eq(group.onNote:GetText(), "For all 4, the icon checks every enemy in the fight.")
     w:click(group.on.buttons.target)
     eq(view.confirm.frame:IsShown(), false)
     for _, name in ipairs(OFFENSIVE) do
-        eq(ns.db.spells[name].aoe, false, name .. " is checked on your target")
+        local choice = ns.db.spells[name]
+        if name == "Demoralizing Shout" then
+            eq(choice.aoe, false, "Demoralizing Shout is checked on your target, which is a change of yours")
+        else
+            eq(choice, nil, name .. " is back on your target, as the addon has it")
+        end
     end
     eq(group.onNote:GetText(), "For all 4, the icon checks the enemy you have targeted.")
     local sunder = Pane(w, view, "Demoralizing Shout")
@@ -12358,12 +12384,13 @@ panel("Skills tab: a change for a group asks first where its skills differ", fun
 
     -- A question is about the group it was asked of: it goes away with it.
     w:click(sunder.on.buttons.all)
+    eq(next(ns.db.spells), nil, "which is where the addon had it: no skill is changed any more")
     group = Group(w, view, "offensive")
     w:click(group.on.buttons.all)
     eq(view.confirm.frame:IsShown(), true)
     Pane(w, view, "Rend")
     eq(view.confirm.frame:IsShown(), false, "picking a skill puts the question away")
-    eq(ns.db.spells.Rend.aoe, false, "and nothing was changed")
+    eq(ns.db.spells.Rend, nil, "and nothing was changed")
     group = Group(w, view, "offensive")
     eq(Waiting(group.onNote), false, "nor is it waiting when the group is picked again")
     w:click(group.on.buttons.all)
@@ -12375,7 +12402,7 @@ panel("Skills tab: a change for a group asks first where its skills differ", fun
     w:click(view.tabs.spells)
     eq(view.confirm.frame:IsShown(), false, "and leaving the tab")
     eq(Waiting(group.onNote), false)
-    eq(ns.db.spells.Rend.aoe, false)
+    eq(ns.db.spells.Rend, nil)
 
     -- A click on a row whose skills are the same answers for the question that was up.
     w:click(group.on.buttons.all)
@@ -12383,7 +12410,7 @@ panel("Skills tab: a change for a group asks first where its skills differ", fun
     w:click(group.show.buttons.always)
     eq(view.confirm.frame:IsShown(), false, "the question about the other row is put away")
     eq(ns.db.spells.Rend.track, true, "and the click did what it says")
-    eq(ns.db.spells.Rend.aoe, false, "without what the question was about")
+    eq(ns.db.spells.Rend.aoe, nil, "without what the question was about")
     eq(Waiting(group.onNote), false)
 
     -- Defaults asks a question of its own in the same place: the row stops waiting for its answer.
@@ -12394,7 +12421,7 @@ panel("Skills tab: a change for a group asks first where its skills differ", fun
     eq(Waiting(group.onNote), false, "the question at the bottom is no longer this row's")
     eq(group.onNote:GetText(), "3 are on Your target and 1 on All enemies. Click a choice to set all 4.")
     w:click(view.confirm.no)
-    eq(ns.db.spells.Rend.aoe, false, "and Cancel there leaves everything alone")
+    eq(ns.db.spells.Rend.aoe, nil, "and Cancel there leaves everything alone")
 
     -- The question was about four skills. When one of them changes sides, it is put away.
     w:click(group.on.buttons.all)
@@ -12403,7 +12430,7 @@ panel("Skills tab: a change for a group asks first where its skills differ", fun
     eq(view.confirm.frame:IsShown(), false, "the group it was asked about is no longer the same")
     eq(view.footer:IsShown(), true)
     eq(group.summary:GetText(), "You use these 3 skills on enemies.")
-    eq(ns.db.spells["Sunder Armor"].aoe, false, "and nothing was changed")
+    eq(ns.db.spells["Sunder Armor"].aoe, nil, "and nothing was changed")
     eq(Waiting(group.onNote), false)
     w:drain()
     eq(w:drain(), "", "the panel says nothing of all this in chat")

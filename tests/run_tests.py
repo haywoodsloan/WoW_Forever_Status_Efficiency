@@ -76,6 +76,18 @@ def static_checks():
             problems.append(f"Media/{texture} is not a 64x64 uncompressed 32-bit TGA")
     if len(named) < 3:
         problems.append("could not find the shipped textures in Icons.lua")
+    # The version is written in four places, and the game shows the TOC's.
+    version = next((line.split(":", 1)[1].strip() for line in toc if line.startswith("## Version:")), None)
+    if not version:
+        problems.append("the TOC gives no version")
+    else:
+        compat = (ADDON / "Compat.lua").read_text(encoding="utf-8")
+        if f'ns.VERSION = "{version}"' not in compat:
+            problems.append(f"Compat.lua's ns.VERSION is not the TOC's version, {version}")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for sentence in (f"Version {version} is an early draft.", f'"Status Efficiency: Version {version}."'):
+            if sentence not in readme:
+                problems.append(f"README.md does not say: {sentence}")
     return problems
 
 

@@ -77,6 +77,9 @@ nothing while a fight keeps it from doing so. Where they stay off, because it
 is only to tell or the game did not let it, the same sentence says "disabled".
 The "plates:" and "chat:" entries about the older, longer notices went with
 them.
+Since 0.5.16 who a skill is checked on is only kept as a choice of yours while
+it differs from what the addon makes of the skill, as it was for other
+players' effects already: three "panel:" entries hold that.
 "unsure:" and "tracker:" came with 0.5.9. Where the game gives two answers
 about a cast (the enemy's effects changed in the moment of the cast, and in
 that moment the game said an attack did not reach it, or called it immune),
@@ -2280,8 +2283,17 @@ MUTATIONS = [
      'onNote.Tell("This skill has no icon, so the settings below are not used.")',
      'onNote.Tell("")'),
     ('panel: all enemies and your target are swapped', 'Options.lua',
-     '        choice.aoe = key == "all"',
-     '        choice.aoe = key ~= "all"'),
+     '        local all = key == "all"',
+     '        local all = key ~= "all"'),
+    ('panel: a choice of who is checked that agrees with the addon is kept as yours', 'Options.lua',
+     '        if (area and true or false) ~= all then\n            choice.aoe = all\n        end',
+     '        choice.aoe = all'),
+    ('panel: a choice of who is checked is compared with your own earlier one', 'Options.lua',
+     '        choice.aoe = nil\n        local _, area = Spells:Tracking(info)',
+     '        local _, area = Spells:Tracking(info)'),
+    ('panel: a click on who a skill affects that changes nothing leaves an empty choice behind', 'Options.lua',
+     '            choice.aoe = all\n        end\n    end\n    Spells:Tidy(info.name)',
+     '            choice.aoe = all\n        end\n    end'),
     ('panel: the sentence for all enemies is the one for your target', 'Options.lua',
      '        note = "The icon tells you whether all enemies in the fight have the effect, some, or none.",',
      '        note = "The icon tells you whether the enemy you have targeted has the effect.",'),

@@ -2120,7 +2120,10 @@ function Skill.SetShow(info, key)
     Spells:Tidy(info.name)
 end
 
---- Says who a skill's effect goes on.
+--- Says who a skill's effect goes on. Which enemies it is checked on is only
+--- kept while that differs from what the addon makes of the skill by itself,
+--- so picking that again is going back, and a click on the choice a skill is
+--- already on changes nothing.
 function Skill.SetOn(info, key)
     local _, _, _, _, kind = Spells:Tracking(info)
     local wanted = key == "self" and "buff" or "debuff"
@@ -2131,8 +2134,14 @@ function Skill.SetOn(info, key)
         Tracker:Forget(info.name)
     end
     if wanted == "debuff" then
-        choice.aoe = key == "all"
+        local all = key == "all"
+        choice.aoe = nil
+        local _, area = Spells:Tracking(info)
+        if (area and true or false) ~= all then
+            choice.aoe = all
+        end
     end
+    Spells:Tidy(info.name)
 end
 
 --- Says whether another player's effect counts for a skill: the same as
