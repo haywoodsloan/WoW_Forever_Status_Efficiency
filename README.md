@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.24 is an early draft. It loads and draws its icons in the real
+Version 0.5.25 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.24."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.25."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -985,7 +985,20 @@ pick and a party member's target stood in as a further enemy, were one already
 counted, or could not be told from one (`handles`), how often the addon turned
 nameplates on (`switched`) and was refused (`refused`), whether the game calls
 the setting protected (`secure`), and a line for each change of the setting
-and for anything out of the ordinary (`notes`). `/se debug`
+and for anything out of the ordinary (`notes`). And, since 0.5.25, what an
+addon is shown of the list the game's own nameplate keeps of the harmful
+effects on an enemy (`plates`). It is looked at once after each cast of a
+skill with an icon that was judged in a fight, when the enemy is your target.
+Kept are how often that enemy had no nameplate (`none`) or a nameplate without
+such a list (`bare`, as when another addon draws the nameplates), how often
+looking raised an error (`failed`, with the first error), whether the list's
+size, what its entries are filed under and each of their fields came as plain
+values or as secret ones (`sizes`, `keys`, `entries`, `fields`), and the last
+20 looks in words (`lines`): how the cast was judged, what the addon has in
+its books for that skill, and what the nameplate listed. Nothing is decided
+by this, nothing is changed on the nameplate, and a secret value is only
+counted, never looked into: it is there to find out whether the game shows an
+addon enough for the icons to go by it one day. `/se debug`
 prints the summary. The full
 record is saved with the addon's settings at the next `/reload` or logout,
 under `report` in `WTF\Account\<account>\SavedVariables\StatusEfficiency.lua`,

@@ -2377,6 +2377,17 @@ function Tracker:Has(key, name, now)
     return Live(key, name, now) ~= nil
 end
 
+--- How long this unit still has this spell's effect, as far as we know: the
+--- seconds left, true for an effect with no end time, nil when it is not
+--- there.
+function Tracker:Left(key, name, now)
+    local rec = Live(key, name, now)
+    if not rec then
+        return nil
+    end
+    return rec.endless and true or (rec.expires - now)
+end
+
 --- How many times over this unit has this spell's effect, as far as we know:
 --- 0 for not at all, and 1 for an effect that is there and is not counted.
 function Tracker:Stacks(key, name, now)

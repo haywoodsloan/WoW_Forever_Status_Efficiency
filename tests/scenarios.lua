@@ -17894,4 +17894,270 @@ test("late: a landing that shows late is not put down to a skill that is only be
     Clean(w)
 end)
 
+--------------------------------------------------------------------------------
+-- A look at the game's own nameplate
+--
+-- The game's nameplate for an enemy keeps a list of the harmful effects on
+-- it. After a cast is judged in a fight, what an addon is shown of that list
+-- is written down for the saved report, and that is all: see ns.Glance in
+-- Compat.lua and ns.NoteGlance in Core.lua.
+--------------------------------------------------------------------------------
+
+--- The fight of `Spoken`, on a client whose nameplates keep their list the
+--- way `how` says (see PlateFrame in wow_mock.lua).
+local function Listing(how, options, ...)
+    options = options or {}
+    options.plateList = how
+    return Spoken(options, ...)
+end
+
+test("glance: what the game's nameplate lists is written down beside each cast that was judged", function()
+    local w, ns = Listing("plain")
+    eq(ns.db.report.plates, nil, "nothing is looked at before a cast")
+    w:cast(REND)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    eq(plates.looks, 1)
+    eq(#plates.lines, 1)
+    check(plates.lines[1]:find("^%d:%d%d%.%d Rend: changed; in the books with 2%d%.%ds left; the nameplate lists "
+        .. "Curse of Weakness 59%d%.%ds left %(not yours%), Rend 2%d%.%ds left %(yours%)$"), plates.lines[1])
+    eq(plates.sizes.plain, 1)
+    eq(plates.sizes.secret + plates.sizes.unasked, 0)
+    eq(plates.keys.plain, 2)
+    eq(plates.entries.open, 2)
+    eq(plates.entries.closed, 0)
+    eq(table.concat(ns.GLANCE_FIELDS, " "), "name spellId isFromPlayerOrPlayerPet expirationTime duration applications")
+    for _, field in ipairs(ns.GLANCE_FIELDS) do
+        eq(plates.fields[field].plain, 2, field)
+        eq(plates.fields[field].secret + plates.fields[field].missing, 0, field)
+    end
+    eq(plates.none + plates.bare + plates.failed, 0)
+
+    -- A cast that left nothing has its line as well.
+    w:advance(22)
+    w:cast(REND, { miss = true, word = "DODGE" })
+    w:advance(0.5)
+    eq(plates.looks, 2)
+    check(plates.lines[2]:find(" Rend: missed; not in the books; the nameplate lists Curse of Weakness 5%d%d%.%ds left "
+        .. "%(not yours%)$"), plates.lines[2])
+
+    -- And an effect that is counted is written with its count.
+    for _ = 1, 3 do
+        w:cast(SUNDER)
+        w:advance(2)
+    end
+    check(Last(plates.lines):find(", Sunder Armor x3 %d+%.%ds left %(yours%)$"), Last(plates.lines))
+    check(Last(plates.lines):find(" Sunder Armor: changed; in the books with 29%.%ds left; "), Last(plates.lines))
+    Clean(w)
+
+    -- An enemy with nothing on it.
+    w, ns = Listing("plain", { told = false })
+    w:cast(REND, { miss = true, word = "PARRY" })
+    w:advance(0.5)
+    plates = ns.db.report.plates
+    eq(plates.sizes.plain, 1)
+    eq(plates.entries.open, 0)
+    check(plates.lines[1]:find(" Rend: missed; not in the books; the nameplate lists nothing$"), plates.lines[1])
+    Clean(w)
+end)
+
+test("glance: what the game keeps secret there is counted as secret and never looked into", function()
+    local w, ns = Listing("secret")
+    w:cast(REND)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    eq(plates.looks, 1)
+    eq(plates.sizes.secret, 1)
+    eq(plates.sizes.plain, 0)
+    eq(plates.keys.secret, 2)
+    eq(plates.keys.plain, 0)
+    eq(plates.entries.open, 2)
+    for _, field in ipairs(ns.GLANCE_FIELDS) do
+        eq(plates.fields[field].secret, 2, field)
+        eq(plates.fields[field].plain, 0, field)
+    end
+    check(plates.lines[1]:find("; the nameplate lists a secret name (time secret), a secret name (time secret)", 1, true),
+        plates.lines[1])
+    eq(plates.failed, 0)
+    eq(w:icon("ActionButton1"), "cross", "and the cast was judged as it always is")
+    Clean(w) -- (no secret value got past, and nothing raised an error)
+end)
+
+test("glance: an entry an addon may not look into is counted as closed", function()
+    local w, ns = Listing("locked")
+    w:cast(REND)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    eq(plates.entries.closed, 2)
+    eq(plates.entries.open, 0)
+    eq(next(plates.fields), nil, "no field of it was asked for")
+    eq(w.lockedTouched or 0, 0, "and looking into it was not even tried")
+    check(plates.lines[1]:find("; the nameplate lists one kept from addons, one kept from addons", 1, true), plates.lines[1])
+    eq(plates.failed, 0)
+    Clean(w)
+end)
+
+test("glance: a list that answers with an error is written down as that, and the cast is judged as always", function()
+    local w, ns = Listing("error")
+    w:cast(REND)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    eq(plates.looks, 1)
+    eq(plates.failed, 1)
+    check(plates.error:find("this list is not for addons (1)", 1, true), plates.error)
+    check(plates.lines[1]:find(" Rend: changed; in the books with 2%d%.%ds left; looking at the nameplate's list raised "
+        .. "an error$"), plates.lines[1])
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(22)
+    w:cast(REND)
+    w:advance(0.5)
+    eq(plates.failed, 2)
+    check(plates.error:find("this list is not for addons (1)", 1, true), "the first error is the one that is kept")
+    Clean(w)
+
+    -- A nameplate the game calls forbidden is left alone altogether.
+    w, ns = Listing("forbidden")
+    w:cast(REND)
+    w:advance(0.5)
+    plates = ns.db.report.plates
+    eq(plates.looks, 1)
+    eq(plates.failed, 0)
+    eq(plates.bare, 1)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("glance: a nameplate that keeps no such list, and an enemy with no nameplate, are only counted", function()
+    local w, ns, boar = Spoken() -- nameplates drawn by something else: nothing to find
+    w:cast(REND)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    eq(plates.looks, 1)
+    eq(plates.bare, 1)
+    eq(#plates.lines, 0)
+    Clean(w)
+
+    w, ns, boar = Listing("plain")
+    w:hidePlate(boar)
+    w:advance(0.3)
+    w:cast(REND)
+    w:advance(0.5)
+    plates = ns.db.report.plates
+    eq(plates.looks, 1)
+    eq(plates.none, 1)
+    eq(plates.bare, 0)
+    eq(#plates.lines, 0)
+    eq(w.plateListReads or 0, 0, "no list was read")
+    Clean(w)
+end)
+
+test("glance: the list is looked at once for a cast, and only for one at your target in a fight", function()
+    local w, ns, boar = Listing("plain")
+    w:cast(REND)
+    w:advance(5)
+    eq(w.plateListReads, 1, "once, when the cast was judged")
+    -- Thunder Clap with nobody targeted: it is judged on the boar, and no
+    -- nameplate is looked at.
+    w:target(nil)
+    w:advance(0.3)
+    w:cast(CLAP)
+    w:advance(0.5)
+    eq(w.plateListReads, 1)
+    eq(ns.db.report.plates.looks, 1)
+    Clean(w)
+
+    -- A cast at an enemy that is no longer your target when it is judged:
+    -- the nameplate of the new target says nothing about it.
+    w, ns, boar = Listing("plain")
+    local wolf = w:addMob("Wolf")
+    w:showPlate(wolf)
+    w:advance(0.3)
+    w:cast(REND)
+    w:target(wolf)
+    w:advance(0.5)
+    eq(ns.db.report.plates, nil)
+    eq(w.plateListReads or 0, 0)
+    Clean(w)
+
+    -- On a client that hides nothing the effects themselves can be read.
+    w, ns, boar = Simple({ secrets = false, plateList = "plain" })
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(ns.db.report.plates, nil)
+    eq(w.plateListReads or 0, 0)
+    Clean(w)
+end)
+
+test("glance: no more than twenty lines are kept, and at the most eight effects are named in one", function()
+    local w, ns, boar = Listing("plain")
+    for i = 1, 10 do
+        w:applyAura(boar, "Hex " .. i, 600, false)
+    end
+    w:advance(0.3)
+    for _ = 1, 22 do
+        w:cast(REND)
+        w:advance(22)
+    end
+    local plates = ns.db.report.plates
+    eq(plates.looks, 22)
+    eq(#plates.lines, 20)
+    check(plates.lines[1]:find(" Rend: changed; ", 1, true), plates.lines[1])
+    check(Last(plates.lines):find("Hex 7 %d+%.%ds left %(not yours%), and 4 more$"), Last(plates.lines))
+    eq(plates.entries.open, 22 * 12, "every entry was counted all the same")
+    Clean(w)
+end)
+
+test("glance: a long list is looked at up to forty entries, and what is missing from an entry is counted", function()
+    local w, ns, boar = Listing("plain", { noApplications = true })
+    w:applyAura(boar, "Mark", 0, false) -- it has no end
+    for i = 1, 45 do
+        w:applyAura(boar, "Hex " .. i, 600, false)
+    end
+    w:advance(0.3)
+    w:cast(REND)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    eq(plates.entries.open, 40)
+    eq(plates.keys.plain, 40)
+    eq(plates.fields.applications.missing, 40)
+    eq(plates.fields.applications.plain + plates.fields.applications.secret, 0)
+    eq(plates.fields.name.plain, 40)
+    check(plates.lines[1]:find("; the nameplate lists Curse of Weakness 59%d%.%ds left %(not yours%), Mark with no end "
+        .. "%(not yours%), Hex 1 ") and plates.lines[1]:find(", Hex 6 5%d%d%.%ds left %(not yours%), and 32 more$"),
+        plates.lines[1])
+    Clean(w)
+end)
+
+test("glance: a mistake in the note itself does not get in the way of the cast being judged", function()
+    local w, ns = Listing("plain")
+    ns.NoteGlance = function()
+        error("the note went wrong")
+    end
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(ns.db.report.verdicts.changed, 1)
+    check(ns.db.report.refusals["a look at the nameplate"]:find("the note went wrong", 1, true),
+        ns.db.report.refusals["a look at the nameplate"])
+    Clean(w)
+end)
+
+test("glance: the icons do not go by what the nameplate lists", function()
+    -- A Rend that shows seven tenths of a second after its cast is too late
+    -- to be taken for the cast: the icon stays green, although the game's
+    -- nameplate lists it.
+    local w, ns = Listing("plain")
+    w:cast(REND, { travel = 0.7 })
+    w:advance(2)
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(SUNDER)
+    w:advance(0.5)
+    local plates = ns.db.report.plates
+    check(Last(plates.lines):find(", Rend 1%d%.%ds left %(yours%), Sunder Armor "), Last(plates.lines))
+    eq(w:icon("ActionButton1"), "check", "written down, and nothing more")
+    eq(Booked(ns, "Rend"), nil)
+    Clean(w)
+end)
+
 return tests
