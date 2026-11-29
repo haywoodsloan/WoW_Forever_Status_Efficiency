@@ -304,6 +304,8 @@ local OPTIONAL_READS = {
     -- The game's own cooldown tracker, which a client may not have at all.
     C_CooldownViewer = true, EssentialCooldownViewer = true, UtilityCooldownViewer = true,
     BuffIconCooldownViewer = true, BuffBarCooldownViewer = true,
+    -- Its settings window, and the stack of frames above the action bars it has a place in.
+    CooldownViewerSettings = true, BottomManagedFrameContainer = true,
 }
 
 --- Fails the scenario if the addon wrote a global of its own, or read one that
@@ -2131,6 +2133,17 @@ test("reports: a skill whose casts show in the very frame they are announced is 
     eq(w:icon("ActionButton1"), "check", "nor is two tenths before the cast was announced")
     eq(ns.db.learned.Rend.instant, 10)
     eq(ns.db.learned.Rend.prompt, 10, "neither was counted as a landing")
+    -- The same where the game has no word for what the cast did: the time
+    -- of the change alone says that it was not the Rend.
+    w:advance(2)
+    w.effects[#w.effects + 1] = { at = w.clock + 0.1, run = function()
+        w:applyAura(boar, "Mortal Wounds", 30, false)
+    end }
+    w:cast(REND, { miss = true, word = false, castTime = 0.3 })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nor without a word from the game")
+    eq(ns.db.learned.Rend.instant, 10)
+    eq(ns.db.learned.Rend.prompt, 10)
 
     -- A landing reported a frame apart from its cast is still in time, on
     -- either side of it.
@@ -16283,6 +16296,30 @@ test("game tracker: an effect the books knew nothing of is there while it is sho
     eq(w:icon("ActionButton1"), "check", "and no longer")
     Clean(w)
 
+    -- Cast on top of and seen to land, it is an effect like any other from
+    -- there on: it lasts a whole Rend from that cast, however long the
+    -- tracker went on showing it.
+    w, ns, boar = Tracked()
+    w:cast(SUNDER, { miss = true })
+    w:advance(1)
+    boar.auras[#boar.auras + 1] = {
+        name = "Rend", spellId = 0, duration = 21, expirationTime = w.clock + 21, auraInstanceID = 992,
+        harmful = true, fromPlayer = true,
+    }
+    w.tracker:hear("UNIT_AURA", "target")
+    w:advance(0.5)
+    eq(Booked(ns, "Rend").how, "shown by the game's own tracker")
+    w:cast(REND)
+    w:advance(10)
+    check(Booked(ns, "Rend").how ~= "shown by the game's own tracker", "known from your cast now: "
+        .. Booked(ns, "Rend").how)
+    w:trackerShow(nil, false)
+    w:advance(10.5)
+    eq(w:icon("ActionButton1"), "cross", "twenty and a half seconds after the cast")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "a Rend lasts twenty-one seconds from its cast")
+    Clean(w)
+
     -- The same after a Rend of yours that is long over: this one is not that one.
     w, ns, boar = Tracked()
     w:cast(REND)
@@ -16637,6 +16674,33 @@ test("best guess: where your effects can be counted, the count says which it was
         w:advance(3.2)
         eq(w:icon("ActionButton1"), truth == "landed" and "cross" or "check")
         eq(ns.db.report.verdicts.unsure, nil, "the count is an answer of its own")
+        local booked = Booked(ns, "Rend")
+        check(not (booked and booked.how:find("best guess", 1, true)), "counted, so not in the books as a guess: "
+            .. tostring(booked and booked.how))
+        Clean(w)
+    end
+
+    -- A skill known to show in the frame of its cast, a landing that shows a
+    -- frame late, and the game's word for a dodge in between: the best guess
+    -- would be that the cast left nothing. The count says it landed, whether
+    -- it is made before the word comes or after.
+    for _, order in ipairs({ "the word first", "the count first" }) do
+        local w, ns, boar = Simple({ combatAuras = "ids", saved = Framed() })
+        w:cast(REND)
+        w:advance(22)
+        eq(w:icon("ActionButton1"), "check")
+        w:cast(REND, { travel = 0.05 })
+        if order == "the word first" then
+            w:said(boar, "DODGE")
+            w:advance(0.05)
+        else
+            w:advance(0.05)
+            w:said(boar, "DODGE")
+        end
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", order .. ": counted, so it is there")
+        w:advance(3)
+        eq(w:icon("ActionButton1"), "cross", order .. ": and stays")
         Clean(w)
     end
 end)
@@ -16700,20 +16764,40 @@ test("game tracker: an answer the client starts keeping from addons in mid-sessi
 end)
 
 test("best guess: a cast the game said two things about teaches nothing of how soon the skill shows", function()
-    for _, how in ipairs({ "the word first", "the cast first", "a frame apart" }) do
+    for _, how in ipairs({ "the word first", "the cast first", "a frame apart", "the word a frame after",
+        "the change and the word a frame after" }) do
         local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
         local learned = ns.db.learned["Rend"]
         local prompt, tardy, instant = learned.prompt, learned.tardy, learned.instant
+        local guess = "landed"
         if how == "the word first" then
             Doubtful(w, boar, "landed")
         elseif how == "the cast first" then
             w:cast(REND)
             w:said(boar, "DODGE")
-        else
+        elseif how == "a frame apart" then
             Doubtful(w, boar, "missed")
+            guess = "missed"
+        elseif how == "the word a frame after" then
+            -- The change was taken for the landing, and counted as one that
+            -- showed in the frame of its cast, before the word came: that is
+            -- taken back.
+            w:cast(REND)
+            w:advance(0.05)
+            eq(ns.db.learned["Rend"].instant, instant + 1, "counted until the word comes")
+            w:said(boar, "DODGE")
+        else
+            -- And one that showed a frame after its cast is taken back as
+            -- that: not out of the ones that showed in the frame itself.
+            w:cast(REND, { travel = 0.05 })
+            w:advance(0.05)
+            eq(ns.db.learned["Rend"].prompt, prompt + 1, "counted until the word comes")
+            eq(ns.db.learned["Rend"].instant, instant)
+            w:said(boar, "DODGE")
+            guess = "missed"
         end
         w:advance(0.5)
-        Guessed(ns, "Rend", how == "a frame apart" and "missed" or "landed", how)
+        Guessed(ns, "Rend", guess, how)
         learned = ns.db.learned["Rend"]
         eq(learned.prompt, prompt, how .. ": the change is not known to be the cast, so it is no landing that showed at once")
         eq(learned.tardy, tardy, how .. ": nor one that showed late")
@@ -16962,6 +17046,663 @@ test("immune: a change in the moment of the word is no proof that the enemy take
     eq(kept.seen, 1)
     eq(kept.passes, nil, "not as an immunity that comes and goes")
     eq(w:icon("ActionButton2"), "cross", "immune: casting it again does nothing")
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- The game's own tracker, out of sight
+--------------------------------------------------------------------------------
+
+local ME = "Player-1-0001" -- the name the game keeps this character's settings under
+
+--- What was saved, as the game hands it to the addon after a reload.
+local function Reloaded(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local copy = {}
+    for key, inner in pairs(value) do
+        copy[key] = Reloaded(inner)
+    end
+    return copy
+end
+
+--- A world like Tracked's, where the player has the Cooldown Manager switched
+--- off: Rend among its tracked buffs and Sunder Armor among its essential
+--- cooldowns, for whenever it comes on. `saved` is added to what was saved,
+--- and `options` are the world's.
+local function Unmanaged(tracker, saved, options)
+    tracker = tracker or {}
+    tracker.buffs = tracker.buffs or { REND }
+    tracker.essential = tracker.essential or { SUNDER }
+    if tracker.setting == nil then
+        tracker.setting = "0"
+    end
+    options = options or {}
+    options.saved = Seasoned()
+    for key, value in pairs(saved or {}) do
+        options.saved[key] = Reloaded(value) -- a copy: what one world does to it is not seen by the next
+    end
+    return Tracked(tracker, options)
+end
+
+--- Every viewer of the tracker is see-through and none of its items takes the
+--- mouse (`hidden`), or every one is as the game has it.
+local function OutOfSight(w, hidden, why)
+    for _, viewer in ipairs(w.tracker.order) do
+        eq(viewer.alpha, hidden and 0 or 1, (why or "") .. ": how see-through " .. viewer.kind.key .. " is")
+        for _, item in ipairs(viewer.items) do
+            eq(item.mouse, not hidden, (why or "") .. ": the mouse on an item of " .. viewer.kind.key)
+        end
+    end
+end
+
+test("manager: a Cooldown Manager that is switched off is switched on and kept out of sight, and answers", function()
+    local w, ns, boar = Unmanaged()
+    eq(w.cvars.cooldownViewerEnabled, "1", "the game's setting is on")
+    eq(w.trackerAsked, 1, "asked for once")
+    eq(ns.ManagerState(), "borrowed")
+    eq(ns.db.borrowed[ME], true, "that the addon did it is written down under this character")
+    OutOfSight(w, true, "from the start")
+    eq(w:drain(), "", "nothing is said in chat for it")
+    local mouse = w.tracker.viewers.buffs.items[1].mouseSets
+    -- The tracker now keeps watch: a Rend that goes early is noticed.
+    ShowsRend(w)
+    w:cast(REND)
+    w:advance(2)
+    eq(w:icon("ActionButton1"), "cross")
+    w:removeAura(boar, "Rend")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "taken off the enemy in the fight: the game's tracker shows none")
+    OutOfSight(w, true, "all through")
+    eq(w.tracker.viewers.buffs.items[1].mouseSets, mouse, "the mouse is taken off an item once, not with every frame")
+    eq(w.trackerAsked, 1, "the setting was not touched again")
+    eq(w:trackerStrays(), "", "nothing was written into the game's frames")
+    Clean(w)
+end)
+
+test("manager: a Cooldown Manager the player has switched on is read as it is, and nothing of it is hidden", function()
+    local w, ns = Tracked({ buffs = { REND }, essential = { SUNDER } })
+    ShowsRend(w)
+    eq(ns.ManagerState(), "yours")
+    OutOfSight(w, false, "the player's own")
+    for _, viewer in ipairs(w.tracker.order) do
+        eq(viewer.alphaSets, 0, viewer.kind.key .. " was never touched")
+        for _, item in ipairs(viewer.items) do
+            eq(item.mouseSets, nil, "nor its items")
+        end
+    end
+    eq(w.trackerAsked, 0, "nor the game's setting")
+    eq(next(ns.db.borrowed), nil, "and nothing is written down as the addon's doing")
+    eq(w:trackerStrays(), "")
+    Clean(w)
+end)
+
+test("manager: told to leave it alone, the addon leaves a Cooldown Manager that is off as it is", function()
+    local w, ns = Unmanaged(nil, { manager = "off" })
+    w:advance(5)
+    eq(w.cvars.cooldownViewerEnabled, "0")
+    eq(w.trackerAsked, 0, "the game's setting is not touched")
+    eq(ns.ManagerState(), "off")
+    OutOfSight(w, false, "left alone")
+    eq(next(ns.db.borrowed), nil)
+    Clean(w)
+
+    -- A choice that makes no sense is the default again.
+    w, ns = Unmanaged(nil, { manager = "sometimes" })
+    eq(ns.db.manager, "on")
+    eq(ns.ManagerState(), "borrowed")
+    Clean(w)
+end)
+
+test("manager: the game making a viewer visible again is undone within the frame, and what it set is kept for later", function()
+    local w, ns = Unmanaged()
+    OutOfSight(w, true, "at first")
+    -- The game's frames fade back in, and the slider in its layout editor
+    -- stands at six tenths for the tracked buffs.
+    w:trackerAlpha(nil, 1)
+    w:trackerAlpha("buffs", 0.6)
+    w:advance(0.05)
+    OutOfSight(w, true, "one frame on")
+    -- A viewer deals its items out anew: they take the mouse again.
+    w:trackerDeal("buffs")
+    eq(w.tracker.viewers.buffs.items[1].mouse, true, "as the game deals them")
+    w:advance(0.05)
+    OutOfSight(w, true, "one frame after that")
+    -- Given back, each viewer is as the game last had it: also one the game
+    -- set in this very moment.
+    w:trackerAlpha("essential", 0.8)
+    w:slash("tracker off")
+    eq(w.cvars.cooldownViewerEnabled, "0")
+    eq(w.tracker.viewers.buffs.alpha, 0.6, "the tracked buffs at the six tenths the game set")
+    eq(w.tracker.viewers.essential.alpha, 0.8, "the essential cooldowns as the game has just set them")
+    eq(w.tracker.viewers.utility.alpha, 1)
+    eq(w.tracker.viewers.essential.items[1].mouse, true, "and the mouse back on the items")
+    eq(ns.db.borrowed[ME], nil)
+    eq(w:trackerStrays(), "")
+    Clean(w)
+end)
+
+test("manager: tooltips the player switched off in the game's layout editor stay off when the tracker is given back", function()
+    local w, ns = Unmanaged()
+    local buffs = w.tracker.viewers.buffs
+    buffs.tooltipsShown = false -- the game's own tick box for this viewer
+    w:trackerDeal("buffs")
+    w:trackerDeal("essential")
+    w:advance(0.1)
+    OutOfSight(w, true, "kept out of sight")
+    w:slash("tracker off")
+    eq(buffs.items[1].mouse, false, "no tooltips there, as the player set it")
+    eq(w.tracker.viewers.essential.items[1].mouse, true, "and tooltips where they were on")
+    Clean(w)
+end)
+
+test("manager: while the player lays the Cooldown Manager out, it is shown as the game has it", function()
+    local w, ns = Unmanaged()
+    -- The game's layout editor, on one viewer.
+    w:trackerEdit("buffs", true)
+    w:advance(0.05)
+    eq(w.tracker.viewers.buffs.alpha, 1, "the one being laid out is to be seen")
+    eq(w.tracker.viewers.buffs.items[1].mouse, true)
+    eq(w.tracker.viewers.essential.alpha, 0, "the others stay out of sight")
+    w:trackerEdit("buffs", false)
+    w:advance(0.05)
+    OutOfSight(w, true, "the editor closed")
+    -- The Cooldown Manager's own settings window: all of it.
+    w:trackerWindow(true)
+    w:advance(0.05)
+    OutOfSight(w, false, "its settings window open")
+    w:trackerWindow(false)
+    w:advance(0.05)
+    OutOfSight(w, true, "and closed")
+    eq(ns.ManagerState(), "borrowed")
+    eq(w.trackerAsked, 1, "the game's setting was left as it was all along")
+    Clean(w)
+end)
+
+test("manager: switched off again by the player, it stays off until the addon is asked", function()
+    local w, ns = Unmanaged()
+    eq(ns.ManagerState(), "borrowed")
+    w:trackerSetting(false) -- the player unticks the box in the game's settings
+    w:advance(0.1)
+    eq(ns.ManagerState(), "declined")
+    eq(ns.db.borrowed[ME], false, "written down as a no")
+    OutOfSight(w, false, "given back as it was")
+    w:advance(10)
+    eq(w.cvars.cooldownViewerEnabled, "0", "and not switched on again")
+    eq(w.trackerAsked, 1)
+    eq(ns.SetManager("sometimes"), nil, "a word that is neither on nor off is not taken")
+    eq(ns.db.manager, "on")
+    eq(ns.ManagerState(), "declined")
+    local text = Answer(w, "tracker")
+    eq(text, SAID .. "The game's Cooldown Manager is switched off. The addon had switched it on and you switched it "
+        .. "off again, so the addon leaves it off. /se tracker on lets the addon switch it on again and keep it out "
+        .. "of sight. While it is off, nothing can tell the addon which of your effects are on your target during a "
+        .. "fight.")
+    Clean(w)
+
+    -- The no is kept over a reload.
+    local saved = Reloaded(ns.db)
+    w, ns = Unmanaged(nil, saved)
+    w:advance(5)
+    eq(ns.ManagerState(), "declined")
+    eq(w.trackerAsked, 0)
+    -- Ticked again by the player, it is the player's own.
+    w:trackerSetting(true)
+    w:advance(0.1)
+    eq(ns.ManagerState(), "yours")
+    OutOfSight(w, false, "the player's own")
+    w:trackerSetting(false)
+    w:advance(0.1)
+    eq(ns.ManagerState(), "declined")
+    -- Asked: the addon may again.
+    Replies(w, "tracker on", "While the game's Cooldown Manager is switched off, the addon now switches it on and "
+        .. "keeps it out of sight. It was off, so the addon has done that.")
+    eq(ns.ManagerState(), "borrowed")
+    eq(ns.db.borrowed[ME], true)
+    OutOfSight(w, true, "asked for")
+    -- Asked about in the moment it is switched off: the answer is up to date.
+    w:trackerSetting(false)
+    text = Answer(w, "tracker")
+    check(text:find("you switched it off again, so the addon leaves it off.", 1, true), text)
+    Clean(w)
+
+    -- A game that does not tell of the change is looked at every second.
+    w, ns = Unmanaged(nil, nil, { settingEvents = false })
+    eq(ns.ManagerState(), "borrowed")
+    w:trackerSetting(false)
+    w:advance(1.2)
+    eq(ns.ManagerState(), "declined", "noticed within about a second")
+    OutOfSight(w, false, "given back")
+    Clean(w)
+end)
+
+test("manager: the game's setting is not changed in a fight", function()
+    local w, ns = Unmanaged({ settingSecure = true }, { manager = "off" })
+    w:enterCombat()
+    Replies(w, "tracker on", "While the game's Cooldown Manager is switched off, the addon now switches it on and "
+        .. "keeps it out of sight. It is off right now. The game's settings are not changed during a fight, so the "
+        .. "addon switches it on, out of sight, when your fight ends.")
+    w:advance(3)
+    eq(ns.ManagerState(), "waiting")
+    eq(w.trackerAsked, 0, "not asked for in the fight")
+    eq(w.trackerBlocked, 0)
+    w:leaveCombat()
+    w:advance(0.1)
+    eq(ns.ManagerState(), "borrowed", "as soon as the fight is over")
+    OutOfSight(w, true, "after the fight")
+    -- Nor is it given back in one.
+    w:enterCombat()
+    Replies(w, "tracker off", "The addon now leaves the game's Cooldown Manager as you set it. It had switched it "
+        .. "on, and switches it off again when your fight ends.")
+    w:advance(3)
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    OutOfSight(w, true, "still out of sight in the fight")
+    eq(w.trackerBlocked, 0)
+    w:leaveCombat()
+    w:advance(0.1)
+    eq(w.cvars.cooldownViewerEnabled, "0", "given back when the fight is over")
+    eq(ns.ManagerState(), "off")
+    OutOfSight(w, false, "given back")
+    eq(ns.db.borrowed[ME], nil)
+    Clean(w)
+end)
+
+test("manager: where a viewer cannot be made see-through, the Cooldown Manager is not switched on", function()
+    local w, ns = Unmanaged({ opaque = true })
+    w:advance(5)
+    eq(w.cvars.cooldownViewerEnabled, "0", "left off")
+    eq(w.trackerAsked, 0, "the game's setting was not touched")
+    eq(ns.ManagerState(), "shown")
+    eq(next(ns.db.borrowed), nil)
+    local text = Answer(w, "tracker")
+    check(text:find("The game's Cooldown Manager is switched off. The game did not let the addon keep it out of "
+        .. "sight, so the addon left it off.", 1, true), text)
+    Clean(w)
+
+    -- One part of it that cannot: the parts that could are given back as
+    -- the game had them.
+    w, ns = Unmanaged({ opaque = { bars = true } })
+    eq(ns.ManagerState(), "shown")
+    eq(w.trackerAsked, 0)
+    OutOfSight(w, false, "all of it left as it was")
+    Clean(w)
+
+    -- One that stops letting itself be hidden is switched off again.
+    w, ns = Unmanaged()
+    eq(ns.ManagerState(), "borrowed")
+    w.options.tracker.opaque = true
+    w:trackerAlpha(nil, 1)
+    w:advance(0.05) -- for one frame it shows, and the addon sees that it does
+    w.options.tracker.opaque = nil
+    w:advance(0.2)
+    eq(w.cvars.cooldownViewerEnabled, "0", "switched off again: it is not left to show now and then")
+    eq(ns.ManagerState(), "shown")
+    eq(ns.db.borrowed[ME], nil)
+    -- And not switched on a second time, although the viewers let
+    -- themselves be hidden again: it is not tried over and over. Asked, the
+    -- addon tries anew.
+    w:advance(5)
+    eq(w.trackerAsked, 2, "not tried again by itself")
+    eq(ns.ManagerState(), "shown")
+    Replies(w, "tracker on", "While the game's Cooldown Manager is switched off, the addon now switches it on and "
+        .. "keeps it out of sight. It was off, so the addon has done that.")
+    eq(ns.ManagerState(), "borrowed")
+    OutOfSight(w, true, "asked for")
+    Clean(w)
+end)
+
+test("manager: a game that will not have its setting changed, or does not say whose it is, is left alone", function()
+    for _, case in ipairs({
+        { tracker = { settingRefused = true }, state = "refused", asked = 1 },
+        { tracker = { settingLocked = true }, state = "refused", asked = 1 },
+        { tracker = { settingScope = "locked" }, state = "locked", asked = 0 },
+        { tracker = { settingScope = "untold" }, state = "unknown", asked = 0 },
+        { tracker = { settingScope = "secret" }, state = "unknown", asked = 0 },
+        { tracker = {}, options = { noCVarInfo = true }, state = "unknown", asked = 0 },
+        { tracker = { available = "not for this character" }, state = "none", asked = 0 },
+    }) do
+        local SAYS = {
+            refused = " The game did not let the addon switch it on.",
+            locked = " The game does not let that setting be changed here.",
+            unknown = " The game does not say whether it keeps that setting for this character or for all of yours, "
+                .. "so the addon leaves it alone.",
+        }
+        local tracker = case.tracker
+        tracker.buffs, tracker.setting = { REND }, "0"
+        local options = case.options or {}
+        options.saved = Seasoned()
+        local w, ns = Tracked(tracker, options)
+        w:advance(10)
+        eq(ns.ManagerState(), case.state)
+        eq(w.cvars.cooldownViewerEnabled, "0", case.state .. ": it stays off")
+        eq(w.trackerAsked, case.asked, case.state .. ": how often the game was asked")
+        OutOfSight(w, false, case.state)
+        eq(next(ns.db.borrowed), nil, case.state .. ": nothing is written down as done")
+        if SAYS[case.state] then
+            Replies(w, "tracker", "The game's Cooldown Manager is switched off." .. SAYS[case.state] .. " While it is "
+                .. "off, nothing can tell the addon which of your effects are on your target during a fight.")
+        end
+        Clean(w)
+    end
+end)
+
+test("manager: whose Cooldown Manager the addon switched on is kept by the name the game keeps the setting under", function()
+    -- Kept for the whole account.
+    local w, ns = Unmanaged({ settingScope = "account" })
+    eq(ns.ManagerState(), "borrowed")
+    eq(ns.db.borrowed.account, true)
+    eq(ns.db.borrowed[ME], nil)
+    Clean(w)
+    -- Another character of that account finds it on: it is the addon's
+    -- doing there too, and stays out of sight.
+    local saved = Reloaded(ns.db)
+    w, ns = Unmanaged({ settingScope = "account", setting = "1" }, saved)
+    eq(ns.ManagerState(), "borrowed")
+    OutOfSight(w, true, "the account's")
+    eq(w.trackerAsked, 0)
+    Clean(w)
+
+    -- Kept for each character: one who has it on by their own choice is
+    -- not hidden from because the addon switched it on for another.
+    w, ns = Unmanaged({ setting = "1" }, { borrowed = { ["Player-1-0002"] = true } })
+    eq(ns.ManagerState(), "yours")
+    OutOfSight(w, false, "another character's own")
+    eq(ns.db.borrowed[ME], nil)
+    eq(ns.db.borrowed["Player-1-0002"], true, "what is written down for the other one stays")
+    Clean(w)
+
+    -- The game stops saying whose setting it is: one the addon switched on
+    -- stays out of sight all the same.
+    w, ns = Unmanaged()
+    eq(ns.ManagerState(), "borrowed")
+    w.options.tracker.settingScope = "untold"
+    w:trackerAlpha(nil, 1)
+    w:advance(2.5)
+    eq(ns.ManagerState(), "borrowed")
+    OutOfSight(w, true, "whose it is no longer told")
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    Clean(w)
+    -- One found on where the addon never switched any on is the player's:
+    -- a no that was written down is not the addon's doing.
+    w, ns = Unmanaged({ settingScope = "untold", setting = "1" }, { borrowed = { [ME] = false } })
+    eq(ns.ManagerState(), "yours")
+    OutOfSight(w, false, "the player's own, whoever the game keeps it for")
+    Clean(w)
+
+    -- Whatever became of what was written down: a Cooldown Manager that
+    -- counts as the player's is never left see-through.
+    w, ns = Unmanaged()
+    OutOfSight(w, true, "the addon's")
+    ns.db.borrowed[ME] = nil
+    w:advance(1.2)
+    eq(ns.ManagerState(), "yours")
+    OutOfSight(w, false, "the player's")
+    Clean(w)
+end)
+
+test("manager: after a reload a borrowed Cooldown Manager is out of sight from the first frame", function()
+    local w = World({ tracker = { buffs = { REND }, essential = { SUNDER }, setting = "1" } })
+    w:addButton("ActionButton1", 1, REND)
+    local saved = Seasoned()
+    saved.borrowed = { [ME] = true }
+    OutOfSight(w, false, "as the game makes its frames")
+    local ns = w:load(saved)
+    OutOfSight(w, true, "as soon as the addon runs")
+    w:advance(0.05)
+    OutOfSight(w, true, "one frame in")
+    eq(ns.ManagerState(), "borrowed")
+    eq(w.trackerAsked, 0)
+    -- Switched off by the player now, it is the player's no as before.
+    w:trackerSetting(false)
+    w:advance(0.1)
+    eq(ns.ManagerState(), "declined")
+    eq(ns.db.borrowed[ME], false)
+    Clean(w)
+
+    -- Found off at the start where the addon had switched it on: the game
+    -- lost the setting, and nobody said no. It is switched on again.
+    w = World({ tracker = { buffs = { REND }, setting = "0" } })
+    w:addButton("ActionButton1", 1, REND)
+    saved = Seasoned()
+    saved.borrowed = { [ME] = true }
+    ns = w:load(saved)
+    w:advance(0.05)
+    eq(ns.ManagerState(), "borrowed")
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    eq(ns.db.borrowed[ME], true)
+    OutOfSight(w, true, "switched on again")
+    Clean(w)
+end)
+
+test("manager: with the icons off, and over /se reset, a borrowed Cooldown Manager stays out of sight", function()
+    local w, ns = Unmanaged()
+    w:slash("off")
+    w:trackerAlpha(nil, 1)
+    w:advance(0.05)
+    OutOfSight(w, true, "the icons off")
+    w:slash("on")
+    w:slash("reset")
+    w:drain()
+    w:trackerAlpha(nil, 1)
+    w:advance(0.05)
+    OutOfSight(w, true, "after /se reset")
+    eq(ns.db.borrowed[ME], true, "what the addon did to the game's setting is no setting of its own")
+    eq(ns.db.manager, "on")
+    eq(ns.ManagerState(), "borrowed")
+    eq(w.trackerAsked, 1)
+    -- /se reset puts "leave it alone" back to the usual, and that is acted
+    -- on with the next frame.
+    w:slash("tracker off")
+    eq(ns.ManagerState(), "off")
+    w:advance(0.3)
+    w:slash("reset")
+    w:drain()
+    w:advance(0.1)
+    eq(ns.db.manager, "on")
+    eq(ns.ManagerState(), "borrowed")
+    OutOfSight(w, true, "after /se reset, again")
+    Clean(w)
+
+    -- An addon that has stopped after repeated problems still keeps it out
+    -- of sight.
+    w, ns = Unmanaged()
+    ns.halted = true
+    w:trackerAlpha(nil, 1)
+    w:advance(0.05)
+    OutOfSight(w, true, "the addon stopped")
+    ns.halted = false
+    Clean(w)
+end)
+
+test("manager: /se tracker says how things stand, and /se tracker on and off say what was done", function()
+    local w, ns = Unmanaged()
+    w:drain()
+    local text = Answer(w, "tracker")
+    check(text:find("The game's Cooldown Manager was switched off, so the addon switched it on and keeps it out of "
+        .. "sight. /se tracker off puts it back as it was. During a fight the addon asks it which of your effects "
+        .. "are on your target and on you:", 1, true), text)
+    check(text:find("Rend is in its Tracked Buffs.", 1, true), text)
+    check(not text:find("on screen. During", 1, true), "it is not called on screen: " .. text)
+    Replies(w, "tracker off", "The addon now leaves the game's Cooldown Manager as you set it. It had switched it "
+        .. "on, so it has switched it off again.")
+    Replies(w, "tracker", "The game's Cooldown Manager is switched off. The addon is set to leave it that way. "
+        .. "/se tracker on lets the addon switch it on and keep it out of sight. While it is off, nothing can tell "
+        .. "the addon which of your effects are on your target during a fight.")
+    Replies(w, "tracker  OFF ", "The addon now leaves the game's Cooldown Manager as you set it.")
+    eq(w.trackerAsked, 2, "on once and off once")
+    Clean(w)
+
+    -- A game that does not let the addon switch it off again: it stays out
+    -- of sight, the answer says so, and the game is not asked over and over.
+    w, ns = Unmanaged()
+    w:drain()
+    w.options.tracker.settingLocked = true
+    Replies(w, "tracker off", "The addon now leaves the game's Cooldown Manager as you set it. It had switched it "
+        .. "on, and the game did not let it switch it off again, so it stays out of sight. You can switch it off in "
+        .. "the game's own options.")
+    w:trackerAlpha(nil, 1)
+    w:advance(5)
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    eq(ns.ManagerState(), "borrowed")
+    eq(ns.db.borrowed[ME], true)
+    OutOfSight(w, true, "still the addon's doing")
+    eq(w.trackerAsked, 2, "asked for once, not every second")
+    -- Asked again once the game lets it: done.
+    w.options.tracker.settingLocked = nil
+    Replies(w, "tracker off", "The addon now leaves the game's Cooldown Manager as you set it. It had switched it "
+        .. "on, so it has switched it off again.")
+    eq(w.cvars.cooldownViewerEnabled, "0")
+    OutOfSight(w, false, "given back")
+    Clean(w)
+
+    -- Switched on by the addon where the game's layout editor is set to
+    -- never show it: the game runs no part of it, and the answer says so.
+    w, ns = Unmanaged({ hidden = true })
+    eq(ns.ManagerState(), "borrowed")
+    w:drain()
+    Replies(w, "tracker", "The game's Cooldown Manager was switched off, so the addon switched it on and keeps it "
+        .. "out of sight. The game is not running any part of it right now, though: its layout editor is set to show "
+        .. "it only in a fight or never, or you have it open there. A part that is set to never show can tell the "
+        .. "addon nothing. /se tracker off puts it back as it was.")
+    -- One part of it set to show: that part is asked.
+    w:trackerShow("buffs", true)
+    w:advance(1.1)
+    text = Answer(w, "tracker")
+    check(text:find("keeps it out of sight. /se tracker off puts it back as it was. During a fight", 1, true), text)
+    OutOfSight(w, true, "the part that came on screen")
+    Clean(w)
+
+    -- The player's own.
+    w, ns = Tracked({ buffs = { REND } })
+    w:drain()
+    text = Answer(w, "tracker")
+    check(text:find("The game's Cooldown Manager is on screen. During a fight the addon asks it", 1, true), text)
+    Replies(w, "tracker on", "While the game's Cooldown Manager is switched off, the addon now switches it on and "
+        .. "keeps it out of sight. You have it switched on yourself right now, so the addon reads it as it is and "
+        .. "hides nothing.")
+    OutOfSight(w, false, "the player's own")
+    Clean(w)
+
+    -- No Cooldown Manager in this game.
+    w, ns = Party({ saved = Seasoned() }, REND, SUNDER)
+    w:drain()
+    Replies(w, "tracker on", "This game has no Cooldown Manager, so there is nothing to switch on.")
+    eq(ns.ManagerState(), "none")
+    Clean(w)
+end)
+
+test("manager: /se help names /se tracker on and off", function()
+    local w = Talkative()
+    local text = Answer(w, "help")
+    check(text:find("  /se tracker <on | off> - while the Cooldown Manager is switched off, switches it on and keeps "
+        .. "it out of\n    sight, or leaves it alone. In a fight nothing else can read the effects on your target", 1,
+        true), text)
+    Clean(w)
+end)
+
+test("manager: the saved report keeps how things stand and the room each viewer takes on screen", function()
+    local w, ns = Unmanaged({ placed = { essential = true } })
+    w:cast(REND)
+    w:advance(1)
+    local game = ns.db.report.tracker.game
+    eq(game.manager, "borrowed")
+    eq(game.scope, "character")
+    eq(game.setting, "1")
+    eq(game.room["Tracked Buffs"], "52 high, in the stack above the action bars")
+    eq(game.room["Essential Cooldowns"], "52 high", "one the player moved is in no stack")
+    eq(game.room["Utility Cooldowns"], "12 high, in the stack above the action bars")
+    eq(game.room["Tracked Bars"], "12 high")
+    eq(game.viewers["Tracked Buffs"], "1 item")
+    -- Switched off by the player: the report says so from then on.
+    w:trackerSetting(false)
+    w:advance(0.1)
+    game = ns.db.report.tracker.game
+    eq(game.manager, "declined")
+    eq(game.setting, "0")
+    eq(next(game.room), nil, "nothing is on screen")
+    Clean(w)
+
+    -- A Cooldown Manager the game only shows in a fight: the report keeps
+    -- what it looked like when the fight ended.
+    w, ns = Unmanaged({ hidden = true })
+    eq(ns.db.report.tracker.game.viewers["Tracked Buffs"], "hidden")
+    w:enterCombat()
+    w:trackerShow(nil, true)
+    w:advance(3)
+    w:leaveCombat()
+    game = ns.db.report.tracker.game
+    eq(game.manager, "borrowed")
+    eq(game.viewers["Tracked Buffs"], "1 item")
+    eq(game.room["Tracked Buffs"], "52 high, in the stack above the action bars")
+    Clean(w)
+end)
+
+test("manager: logging out switches a borrowed Cooldown Manager off again, and the next time it is borrowed anew", function()
+    local w, ns = Unmanaged()
+    eq(ns.ManagerState(), "borrowed")
+    w:fire("PLAYER_LOGOUT")
+    eq(w.cvars.cooldownViewerEnabled, "0", "the game is as the player left it")
+    eq(ns.db.borrowed[ME], nil, "nothing of the addon's doing is left in the game's settings")
+    eq(w.trackerAsked, 2, "on once and off once")
+    -- Whatever still runs before the game closes changes nothing more, and
+    -- the setting going off is not taken for the player saying no.
+    w:advance(3)
+    eq(w.cvars.cooldownViewerEnabled, "0")
+    eq(w.trackerAsked, 2)
+    eq(ns.db.borrowed[ME], nil)
+    eq(w:drain(), "", "nothing is said in chat for it")
+    Clean(w)
+    -- The next time the addon runs, it does the same again.
+    local saved = Reloaded(ns.db)
+    w, ns = Unmanaged(nil, saved)
+    eq(ns.ManagerState(), "borrowed")
+    OutOfSight(w, true, "the next time")
+    Clean(w)
+    -- Switched on by the player in between: it is the player's.
+    w, ns = Unmanaged({ setting = "1" }, saved)
+    eq(ns.ManagerState(), "yours")
+    OutOfSight(w, false, "the player's own")
+    Clean(w)
+
+    -- The player's own is not touched when logging out.
+    w, ns = Tracked({ buffs = { REND } })
+    eq(ns.ManagerState(), "yours")
+    w:fire("PLAYER_LOGOUT")
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    eq(w.trackerAsked, 0)
+    Clean(w)
+
+    -- Nor is one the player declined, or one the addon is to leave alone.
+    w, ns = Unmanaged(nil, { manager = "off" })
+    w:fire("PLAYER_LOGOUT")
+    eq(w.trackerAsked, 0)
+    Clean(w)
+
+    -- Logging out in a fight: the game's setting is not changed then. It
+    -- stays written down as the addon's doing, and the next time it is out
+    -- of sight from the first frame.
+    w, ns = Unmanaged({ settingSecure = true })
+    w:enterCombat()
+    w:fire("PLAYER_LOGOUT")
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    eq(w.trackerAsked, 1, "not asked for in the fight")
+    eq(w.trackerBlocked, 0)
+    eq(ns.db.borrowed[ME], true)
+    Clean(w)
+    saved = Reloaded(ns.db)
+    w, ns = Unmanaged({ setting = "1" }, saved)
+    eq(ns.ManagerState(), "borrowed")
+    OutOfSight(w, true, "the next time")
+    eq(w.trackerAsked, 0)
+    Clean(w)
+
+    -- A game that does not take the change at that moment: the same.
+    w, ns = Unmanaged()
+    w.options.tracker.settingLocked = true
+    w:fire("PLAYER_LOGOUT")
+    eq(w.cvars.cooldownViewerEnabled, "1")
+    eq(ns.db.borrowed[ME], true, "still written down as the addon's doing")
     Clean(w)
 end)
 

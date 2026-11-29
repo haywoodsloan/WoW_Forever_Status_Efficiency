@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.18"
+ns.VERSION = "0.5.19"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1908,6 +1908,9 @@ function ns.TrackerProbe()
         end
     end
     probe.setting = PlainString(Call(C_CVar and C_CVar.GetCVar or GetCVar, TRACKER_SETTING))
+    -- Whether the addon keeps it out of sight (see "The game's own tracker,
+    -- out of sight").
+    probe.manager, probe.scope, probe.room = ns.ManagerProbe()
     return probe
 end
 
@@ -1968,4 +1971,406 @@ function ns.TrackerLists(name)
         trackerLists = lists
     end
     return trackerLists[name]
+end
+
+--------------------------------------------------------------------------------
+-- The game's own tracker, out of sight
+--
+-- A viewer of the game's tracker only keeps watch while it is shown, and it
+-- is not shown while the player has the Cooldown Manager switched off. Then
+-- there is nothing to ask, although the game would know.
+--
+-- So where it is off, the addon switches it on and keeps it out of sight
+-- (unless ns.db.manager says "off"): every viewer is made see-through, and
+-- its items are kept from taking the mouse, so that no tooltip comes up from
+-- nowhere. To the game a see-through viewer is shown all the same, and it
+-- listens.
+--
+-- What is never done:
+--   * A Cooldown Manager the player has switched on is theirs. It is read as
+--     it is, and nothing of it is hidden. Only one the addon switched on
+--     itself is kept out of sight, and that it did so is written down
+--     (ns.db.borrowed), under the name of whoever the game keeps the setting
+--     for: this character, or the whole account. Where the game does not say
+--     which, the addon leaves the setting alone.
+--   * Nothing is switched on before the addon has seen that it can make the
+--     viewers see-through. If it ever cannot keep them so, it switches the
+--     setting off again.
+--   * The setting is not changed in a fight.
+--   * If the setting goes off again while the game runs, that is the player
+--     saying no: it stays off until the addon is asked again (ns.SetManager).
+--   * When the player logs out or loads the interface anew, the setting is
+--     switched off again, and on again the next time the addon runs. So with
+--     the addon disabled or removed, the game is as the player left it.
+--   * Nothing is written into the game's frames. Only their own calls for
+--     how see-through they are and for the mouse are used: the game keeps
+--     parts of its tracker closed to code that has touched what an addon
+--     wrote.
+--   * While the player lays the tracker out (the game's layout editor, or the
+--     Cooldown Manager's own settings window), it is shown as the game has
+--     it.
+--
+-- One thing shows all the same: the game keeps room for three of the viewers
+-- in the stack of frames above the action bars while they are shown, also
+-- when they are see-through. What room that is, is kept for the saved report.
+--------------------------------------------------------------------------------
+
+-- What the addon can be told to do while the Cooldown Manager is off.
+ns.MANAGER_CHOICES = { "on", "off", on = true, off = true }
+
+do
+    local LOOK = 1 -- seconds between two looks at the game's setting
+    local veiled = {} -- viewer -> how see-through the game had it, while the addon keeps it out of sight
+    local deaf = setmetatable({}, { __mode = "k" }) -- item -> its viewer, while the addon keeps the mouse off it
+    local items = {} -- the items of the viewer being gone through
+    local state = "unread" -- what was last found: see ns.ManagerState
+    local lookedAt -- when the game's setting was last looked at
+    local sawOn -- the setting was seen switched on by the addon's doing, since the game started
+    local failed -- why the addon does not switch the setting on, for as long as the game runs: "refused", "shown"
+    local slipped -- a viewer could not be kept see-through
+    local gone -- the game is ending this session: nothing more is looked at or changed
+    local stuck -- the game did not let the addon switch the setting off again: not tried anew until asked
+
+    local function Do(object, method, ...)
+        local fn = Field(object, method)
+        if type(fn) ~= "function" then
+            return false
+        end
+        return (pcall(fn, object, ...))
+    end
+
+    --- Whether the game is set to show its tracker: true, false, or nil when
+    --- it will not say.
+    local function Setting()
+        local value = Call(C_CVar and C_CVar.GetCVar or GetCVar, TRACKER_SETTING)
+        if value == "1" then
+            return true
+        elseif value == "0" then
+            return false
+        end
+        return nil
+    end
+
+    local function Set(value)
+        local ok, err = pcall(C_CVar and C_CVar.SetCVar or SetCVar, TRACKER_SETTING, value)
+        if not ok then
+            Refused("SetCVar", err)
+        end
+    end
+
+    --- Whom the game keeps that setting for: the name it is written down
+    --- under, and "character" or "account". Nil with "locked" where the
+    --- setting cannot be changed, and with "unknown" where the game does not
+    --- say whom it is kept for.
+    local function Scope()
+        local get = C_CVar and C_CVar.GetCVarInfo
+        if type(get) ~= "function" then
+            return nil, "unknown"
+        end
+        local ok, _, _, account, character, locked, _, readOnly = pcall(get, TRACKER_SETTING)
+        if not ok or IsSecret(account) or IsSecret(character) or IsSecret(locked) or IsSecret(readOnly)
+            or type(account) ~= "boolean" or type(character) ~= "boolean" then
+            return nil, "unknown"
+        end
+        if locked == true or readOnly == true then
+            return nil, "locked"
+        end
+        if character then
+            local guid = PlainString(Call(UnitGUID, "player"))
+            if not guid then
+                return nil, "unknown"
+            end
+            return guid, "character"
+        end
+        return "account", "account"
+    end
+
+    --- True where the client has a tracker that could be shown.
+    local function Present()
+        local ask = C_CooldownViewer and C_CooldownViewer.IsCooldownViewerAvailable
+        if Flag(ask) ~= true then
+            return false
+        end
+        for i = 1, #VIEWERS do
+            if type(_G[VIEWERS[i].frame]) == "table" then
+                return true
+            end
+        end
+        return false
+    end
+
+    --- True while the player is laying a viewer out: in the game's layout
+    --- editor, or with the Cooldown Manager's own settings window open.
+    local function LaidOut(viewer)
+        if Flag(Field(viewer, "IsEditing"), viewer) == true then
+            return true
+        end
+        local window = _G.CooldownViewerSettings
+        return type(window) == "table" and Flag(Field(window, "IsVisible"), window) == true
+    end
+
+    --- Makes one viewer see-through and keeps the mouse off its items, or
+    --- gives both back as the game had them. Says whether the viewer is as
+    --- it was asked to be.
+    local function Veil(viewer, hide)
+        local alpha = PlainNumber(Call(Field(viewer, "GetAlpha"), viewer))
+        if not hide then
+            if veiled[viewer] then
+                if alpha == 0 then
+                    Do(viewer, "SetAlpha", veiled[viewer])
+                end
+                veiled[viewer] = nil
+            end
+            for item, owner in pairs(deaf) do
+                if owner == viewer then
+                    deaf[item] = nil
+                    -- The game's own setting for tooltips on these is a tick
+                    -- box in its layout editor.
+                    if Field(viewer, "tooltipsShown") ~= false then
+                        Do(item, "SetMouseMotionEnabled", true)
+                    end
+                end
+            end
+            return true
+        end
+        if alpha ~= 0 then
+            -- The game sets this itself now and then: what it was set to is
+            -- what the viewer is given back with.
+            veiled[viewer] = alpha or veiled[viewer] or 1
+            Do(viewer, "SetAlpha", 0)
+            if PlainNumber(Call(Field(viewer, "GetAlpha"), viewer)) ~= 0 then
+                return false
+            end
+        elseif not veiled[viewer] then
+            veiled[viewer] = 1
+        end
+        local pool = Field(viewer, "itemFramePool")
+        if type(pool) == "table" then
+            ns.Wipe(items)
+            pcall(CollectItems, pool, items)
+            for i = 1, #items do
+                local item = items[i]
+                if type(item) == "table" and Flag(Field(item, "IsMouseMotionEnabled"), item) == true then
+                    deaf[item] = viewer
+                    Do(item, "SetMouseMotionEnabled", false)
+                end
+            end
+        end
+        return true
+    end
+
+    --- Does that for every viewer. Says whether all of them are as asked.
+    local function VeilAll(hide)
+        local all = true
+        for i = 1, #VIEWERS do
+            local viewer = _G[VIEWERS[i].frame]
+            if type(viewer) == "table" and not Veil(viewer, hide and not LaidOut(viewer)) then
+                all = false
+            end
+        end
+        return all
+    end
+
+    --- Looks at the game's setting and at what the addon was told, and does
+    --- what follows from the two. Returns how things stand: see
+    --- ns.ManagerState.
+    local function Decide()
+        local saved = ns.db
+        if not Present() then
+            return "none"
+        end
+        local setting = Setting()
+        if setting == nil then
+            return "unread"
+        end
+        local key, scope = Scope()
+        local borrowed = saved.borrowed
+        local mine = key and borrowed[key]
+        if setting then
+            if mine ~= true then
+                if not key then
+                    -- Whose setting it is cannot be told right now. If the
+                    -- addon ever switched it on, it stays out of sight.
+                    for _, was in pairs(borrowed) do
+                        if was == true then
+                            return "borrowed"
+                        end
+                    end
+                end
+                VeilAll(false) -- the player's own: nothing of it stays hidden
+                return "yours"
+            end
+            sawOn = true
+            if saved.manager ~= "off" and not slipped then
+                return "borrowed"
+            end
+            -- To be given back: asked for, or it cannot be kept out of sight.
+            if ns.InCombat() then
+                return "borrowed" -- when the fight is over
+            end
+            if stuck then
+                return "borrowed"
+            end
+            Set("0")
+            if Setting() ~= false then
+                stuck = true
+                return "borrowed" -- the game keeps it on: out of sight it stays
+            end
+            borrowed[key] = nil
+            sawOn = nil
+            VeilAll(false)
+            if slipped then
+                slipped = nil
+                failed = "shown"
+                return "shown"
+            end
+            return "off"
+        end
+        -- It is switched off.
+        if mine == true then
+            if sawOn then
+                -- Switched off since the addon saw it on: the player's no.
+                borrowed[key] = false
+                sawOn = nil
+                VeilAll(false)
+                return "declined"
+            end
+            borrowed[key] = nil -- off again before the game started: asked anew
+            mine = nil
+        end
+        if saved.manager == "off" then
+            return "off"
+        elseif mine == false then
+            return "declined"
+        elseif not key then
+            return scope
+        elseif failed then
+            return failed
+        elseif ns.InCombat() then
+            return "waiting"
+        end
+        -- First see that it can be kept out of sight at all, while nothing
+        -- of it is on screen yet.
+        if not VeilAll(true) then
+            VeilAll(false)
+            failed = "shown"
+            return "shown"
+        end
+        Set("1")
+        if Setting() ~= true then
+            VeilAll(false)
+            failed = "refused"
+            return "refused"
+        end
+        borrowed[key] = true
+        sawOn = true
+        return "borrowed"
+    end
+
+    --- How things stand between the addon and the game's Cooldown Manager:
+    ---   "none"      the client has none, or says it is not available
+    ---   "unread"    the game will not say whether it is switched on
+    ---   "yours"     switched on by the player: read as it is, nothing hidden
+    ---   "borrowed"  switched on by the addon, and kept out of sight
+    ---   "off"       switched off, and the addon is told to leave it
+    ---   "declined"  switched off by the player after the addon switched it on
+    ---   "waiting"   switched off: the addon switches it on after the fight
+    ---   "refused"   switched off: the game did not let the addon switch it on
+    ---   "shown"     switched off: the addon could not keep it out of sight
+    ---   "locked"    switched off: the game does not let the setting be changed
+    ---   "unknown"   switched off: the game does not say whom it keeps the
+    ---               setting for
+    function ns.ManagerState()
+        return state
+    end
+
+    --- Asks for the game's setting to be looked at again with the next frame.
+    function ns.ManagerChanged()
+        lookedAt = nil
+    end
+
+    --- Run with every frame: keeps a borrowed tracker out of sight, and looks
+    --- at the game's setting now and then.
+    function ns.KeepManager(now)
+        if not ns.settingsLoaded or gone then
+            return -- what was saved is not known yet, or the game is closing
+        end
+        if not lookedAt or now < lookedAt or now - lookedAt >= LOOK then
+            lookedAt = now
+            local was = state
+            state = Decide()
+            if state ~= was and ns.NoteManager then
+                ns.NoteManager()
+            end
+        end
+        if state == "borrowed" and not VeilAll(true) then
+            slipped = true
+            lookedAt = nil
+        end
+    end
+
+    --- Sets what the addon does while the Cooldown Manager is switched off:
+    --- "on" switches it on and keeps it out of sight, "off" leaves it alone.
+    --- Says how things stand afterwards (see ns.ManagerState), or nil for a
+    --- word that is neither.
+    function ns.SetManager(choice)
+        if not ns.MANAGER_CHOICES[choice] then
+            return nil
+        end
+        ns.db.manager = choice
+        if choice == "on" then
+            -- Asked for: an earlier no, and what stood in the way, count no more.
+            local key = Scope()
+            if key and ns.db.borrowed[key] == false then
+                ns.db.borrowed[key] = nil
+            end
+            failed = nil
+        end
+        stuck = nil
+        lookedAt = nil
+        ns.KeepManager(GetTime())
+        return state
+    end
+
+    --- The game is ending this session (the player logs out, or loads the
+    --- interface anew): a Cooldown Manager the addon switched on is switched
+    --- off again, so that the game is as the player left it whenever the
+    --- addon does not run. Where the game keeps it on all the same (in a
+    --- fight, say), what was written down stays, and the addon knows it for
+    --- its own doing the next time.
+    function ns.ManagerLeaving()
+        if gone or not ns.settingsLoaded then
+            return
+        end
+        gone = true -- the setting going off now is not the player saying no
+        local key = Scope()
+        if not key or ns.db.borrowed[key] ~= true or Setting() ~= true or ns.InCombat() then
+            return
+        end
+        Set("0")
+        if Setting() == false then
+            ns.db.borrowed[key] = nil
+        end
+    end
+
+    --- What the saved report keeps of this: how things stand, whom the game
+    --- keeps the setting for, and the room each viewer takes on screen
+    --- ("52 high, in the stack above the action bars").
+    function ns.ManagerProbe()
+        local _, scope = Scope()
+        local room = {}
+        local stack = _G.BottomManagedFrameContainer
+        for i = 1, #VIEWERS do
+            local viewer = _G[VIEWERS[i].frame]
+            if type(viewer) == "table" and Flag(Field(viewer, "IsVisible"), viewer) == true then
+                local height = PlainNumber(Call(Field(viewer, "GetHeight"), viewer))
+                local parent = Call(Field(viewer, "GetParent"), viewer)
+                local stacked = type(stack) == "table" and parent ~= nil
+                    and (parent == stack or parent == Field(stack, "BottomManagedLayoutContainer"))
+                room[VIEWERS[i].name] = (height and (math.floor(height + 0.5) .. " high") or "of a height not told")
+                    .. (stacked and ", in the stack above the action bars" or "")
+            end
+        end
+        return state, scope, room
+    end
 end

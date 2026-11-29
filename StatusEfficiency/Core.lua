@@ -100,6 +100,14 @@ local function Defaults()
         -- When enemy nameplates are off: "on" turns them back on and says
         -- so in chat, "tell" only says so, "off" does nothing.
         nameplates = "on",
+        -- While the game's Cooldown Manager is switched off: "on" switches
+        -- it on and keeps it out of sight, "off" leaves it alone (see "The
+        -- game's own tracker, out of sight" in Compat.lua).
+        manager = "on",
+        -- Whose Cooldown Manager the addon switched on itself, by the name
+        -- the game keeps the setting under: true, or false once the player
+        -- switched it off again. Not a setting: /se reset leaves it.
+        borrowed = {},
         corner = "TOPLEFT",
         size = 0, -- 0 sizes the icon from the button
         plain = false, -- draw the settings panel without the game's own controls
@@ -147,6 +155,9 @@ local function LoadSettings()
     if not ns.NAMEPLATE_CHOICES[saved.nameplates] then
         saved.nameplates = "on"
     end
+    if not ns.MANAGER_CHOICES[saved.manager] then
+        saved.manager = "on"
+    end
     if saved.size > SIZE_MAX and saved.size <= OLD_SIZE_MAX then
         saved.size = SIZE_MAX -- chosen when sizes went further: keep it as big as it can be
     elseif saved.size ~= 0 and (saved.size < SIZE_MIN or saved.size > SIZE_MAX) then
@@ -157,6 +168,7 @@ local function LoadSettings()
     end
     saved.version = SETTINGS_VERSION
     ns.db = saved
+    ns.settingsLoaded = true
 end
 
 function ns.Log(text, ...)
@@ -1937,6 +1949,18 @@ do
         end
     end
 
+    --- Brings what the saved report says of the game's tracker up to date:
+    --- whether it is on screen, whether the addon keeps it out of sight, and
+    --- the room it takes.
+    function ns.NoteManager()
+        local journal = Journal()
+        if type(journal.tracker) ~= "table" then
+            journal.tracker = { game = ns.TrackerProbe(), skills = {} }
+        else
+            journal.tracker.game = ns.TrackerProbe()
+        end
+    end
+
     --- Whether the tracker's "none" is believed of a skill right now, for
     --- /se debug.
     function ns.TrackerProven(name)
@@ -3396,6 +3420,12 @@ local function Tick()
 end
 
 local function OnUpdate()
+    -- Whatever else goes on: a Cooldown Manager the addon switched on stays
+    -- out of sight.
+    local kept, problem = pcall(ns.KeepManager, ns.Now())
+    if not kept then
+        Report(problem)
+    end
     if ns.halted then
         return
     end
@@ -3452,10 +3482,13 @@ end
 
 function ns.ResetSettings()
     local saved = ns.db
+    local borrowed = saved.borrowed -- what the addon did to the game's settings is no setting of its own
     ns.Wipe(saved)
     for key, value in pairs(Defaults()) do
         saved[key] = value
     end
+    saved.borrowed = borrowed
+    ns.ManagerChanged()
     Tracker:Reset()
     Spells:Reset()
     Spells:ForgetImmune()
@@ -3499,6 +3532,12 @@ function handlers.PLAYER_LOGIN()
         ns.Options.Register()
     end
     -- Nothing is said in chat for loading. /se gives the version.
+end
+
+--- Logging out, or loading the interface anew: a Cooldown Manager the addon
+--- switched on is switched off again before the game writes its settings.
+function handlers.PLAYER_LOGOUT()
+    ns.ManagerLeaving()
 end
 
 function handlers.PLAYER_ENTERING_WORLD()
@@ -3562,6 +3601,8 @@ end
 function handlers.PLAYER_REGEN_ENABLED()
     NewFight()
     Reach.Fight(false)
+    ns.ManagerChanged() -- what had to wait for the fight to end
+    ns.NoteManager() -- and what the game's tracker looked like in it
 end
 
 --- One of the game's settings changed: the one for enemy nameplates is the
@@ -3570,6 +3611,7 @@ function handlers.CVAR_UPDATE(name)
     if ns.IsPlatesSetting(name) then
         Reach.Watch()
     end
+    ns.ManagerChanged() -- the one for the Cooldown Manager is looked at again
 end
 
 -- The other names the game gives an enemy each move to another unit now and

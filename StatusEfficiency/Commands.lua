@@ -175,6 +175,8 @@ local HELP = {
     "  /se stacks <skill> <number | auto> - sets the most stacks a skill's effect can have",
     "  /se anyone <skill> | mine <skill> - counts another player's effect like your own, or ignores it",
     "  /se tracker - says what the game's own Cooldown Manager can tell the addon about your skills",
+    "  /se tracker <on | off> - while the Cooldown Manager is switched off, switches it on and keeps it out of",
+    "    sight, or leaves it alone. In a fight nothing else can read the effects on your target",
     "  /se immune - lists the enemies that are immune to a skill",
     "  /se immune <skill> - adds the kind of enemy you have targeted to that list",
     "  /se immune forget [skill] - clears the list, for one skill or for all of them",
@@ -860,11 +862,72 @@ function commands.list()
     end
 end
 
+-- How things stand with a Cooldown Manager that is switched off, by what
+-- ns.ManagerState says, as sentences to follow "The game's Cooldown Manager is
+-- switched off."
+local MANAGER_OFF = {
+    off = " The addon is set to leave it that way. /se tracker on lets the addon switch it on and keep it out of "
+        .. "sight.",
+    declined = " The addon had switched it on and you switched it off again, so the addon leaves it off. /se tracker "
+        .. "on lets the addon switch it on again and keep it out of sight.",
+    waiting = " The game's settings are not changed during a fight, so the addon switches it on, out of sight, when "
+        .. "your fight ends.",
+    refused = " The game did not let the addon switch it on.",
+    shown = " The game did not let the addon keep it out of sight, so the addon left it off.",
+    locked = " The game does not let that setting be changed here.",
+    unknown = " The game does not say whether it keeps that setting for this character or for all of yours, so the "
+        .. "addon leaves it alone.",
+}
+
+-- What a Cooldown Manager that is switched off costs, as a sentence.
+local MANAGER_LOSS = " While it is off, nothing can tell the addon which of your effects are on your target during a "
+    .. "fight."
+
+--- /se tracker on and /se tracker off: what the addon does while the
+--- Cooldown Manager is switched off.
+local function SetManager(choice)
+    local before = ns.ManagerState()
+    local state
+    ns.Options.Change(function()
+        state = ns.SetManager(choice)
+    end)
+    if state == "none" then
+        Print("This game has no Cooldown Manager, so there is nothing to switch on.")
+    elseif choice == "off" then
+        local undone = ""
+        if before == "borrowed" and state ~= "borrowed" then
+            undone = " It had switched it on, so it has switched it off again."
+        elseif before == "borrowed" and ns.InCombat() then
+            undone = " It had switched it on, and switches it off again when your fight ends."
+        elseif before == "borrowed" then
+            undone = " It had switched it on, and the game did not let it switch it off again, so it stays out of "
+                .. "sight. You can switch it off in the game's own options."
+        end
+        Print("The addon now leaves the game's Cooldown Manager as you set it." .. undone)
+    elseif state == "borrowed" then
+        Print("While the game's Cooldown Manager is switched off, the addon now switches it on and keeps it out of "
+            .. "sight." .. (before ~= "borrowed" and " It was off, so the addon has done that." or ""))
+    elseif state == "yours" then
+        Print("While the game's Cooldown Manager is switched off, the addon now switches it on and keeps it out of "
+            .. "sight. You have it switched on yourself right now, so the addon reads it as it is and hides nothing.")
+    else
+        Print("While the game's Cooldown Manager is switched off, the addon now switches it on and keeps it out of "
+            .. "sight. It is off right now." .. (MANAGER_OFF[state] or ""))
+    end
+end
+
 --- What the game's own Cooldown Manager can tell the addon, skill by skill.
 --- In a fight it is the one thing that reads the effects on your target (see
 --- "The game's own tracker" in Core.lua), and it only does so for a skill it
 --- has an item for on screen.
-function commands.tracker()
+function commands.tracker(rest)
+    local choice = Trim(rest or ""):lower()
+    if ns.MANAGER_CHOICES[choice] then
+        SetManager(choice)
+        return
+    end
+    ns.KeepManager(ns.Now())
+    local state = ns.ManagerState()
     local probe = ns.TrackerProbe()
     local frames, showing = 0, 0
     for _, found in pairs(probe.viewers) do
@@ -880,13 +943,30 @@ function commands.tracker()
             .. "target during a fight.")
         return
     end
+    if MANAGER_OFF[state] then
+        Print("The game's Cooldown Manager is switched off." .. MANAGER_OFF[state] .. MANAGER_LOSS)
+        return
+    end
+    if showing == 0 and state == "borrowed" then
+        Print("The game's Cooldown Manager was switched off, so the addon switched it on and keeps it out of sight. "
+            .. "The game is not running any part of it right now, though: its layout editor is set to show it only "
+            .. "in a fight or never, or you have it open there. A part that is set to never show can tell the addon "
+            .. "nothing. /se tracker off puts it back as it was.")
+        return
+    end
     if showing == 0 then
         Print("The game's Cooldown Manager is not showing right now: it is switched off, hidden, or open in the "
             .. "game's layout editor. The addon asks it about your target and about you whenever it is on screen.")
         return
     end
-    Print("The game's Cooldown Manager is on screen. During a fight the addon asks it which of your effects are on "
-        .. "your target and on you:")
+    if state == "borrowed" then
+        Print("The game's Cooldown Manager was switched off, so the addon switched it on and keeps it out of sight. "
+            .. "/se tracker off puts it back as it was. During a fight the addon asks it which of your effects are "
+            .. "on your target and on you:")
+    else
+        Print("The game's Cooldown Manager is on screen. During a fight the addon asks it which of your effects are "
+            .. "on your target and on you:")
+    end
     local list = ns.BarSpells()
     local any = false
     for i = 1, #list do

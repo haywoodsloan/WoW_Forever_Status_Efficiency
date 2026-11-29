@@ -379,6 +379,24 @@ function Mock.new(options)
             if type(name) ~= "string" or world.cvars[name] == nil then
                 return false
             end
+            if name == "cooldownViewerEnabled" then
+                -- The Cooldown Manager's switch (see "The game's own cooldown
+                -- tracker" below for the options).
+                local setup = options.tracker or {}
+                world.trackerAsked = (world.trackerAsked or 0) + 1
+                if world.combat and setup.settingSecure then
+                    world.trackerBlocked = (world.trackerBlocked or 0) + 1
+                    return nil
+                end
+                if setup.settingRefused then
+                    error("SetCVar: not allowed", 2)
+                end
+                if setup.settingLocked then
+                    return false
+                end
+                world:trackerSetting(tostring(value) == "1", true)
+                return true
+            end
             if world.combat and options.platesSecure ~= false then
                 world.platesBlocked = world.platesBlocked + 1
                 return nil
@@ -399,6 +417,17 @@ function Mock.new(options)
                     return nil
                 end
                 -- value, default, kept for the account, kept for the character, locked, secure, read-only
+                if name == "cooldownViewerEnabled" then
+                    local setup = options.tracker or {}
+                    local scope = setup.settingScope or "character"
+                    if scope == "untold" then
+                        return nil
+                    elseif scope == "secret" then
+                        return value, "0", Secret(false), Secret(true), false, false, false
+                    end
+                    return value, "0", scope == "account", scope == "character", scope == "locked",
+                        setup.settingSecure == true, false
+                end
                 return value, "1", false, true, false, options.platesSecure ~= false, false
             end
         end
@@ -1148,7 +1177,7 @@ function Mock.new(options)
     ----------------------------------------------------------------------------
 
     local KNOWN_EVENTS = {
-        ADDON_LOADED = true, PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true,
+        ADDON_LOADED = true, PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true, PLAYER_LOGOUT = true,
         PLAYER_TARGET_CHANGED = true, PLAYER_SOFT_ENEMY_CHANGED = true,
         PLAYER_REGEN_DISABLED = true, PLAYER_REGEN_ENABLED = true, PLAYER_DEAD = true,
         NAME_PLATE_UNIT_ADDED = true, NAME_PLATE_UNIT_REMOVED = true,
@@ -2163,8 +2192,26 @@ function Mock.new(options)
     --     late = true                it hears of an event after the addon does
     --     api = false                the client has no C_CooldownViewer
     --     available = "why not"      the game says the tracker is not available
-    --     setting = "0"              the console variable for it
+    --     setting = "0"              the console variable for it: with "0" no
+    --                                viewer is on screen, whatever its layout
+    --     settingScope = "account"   whom the game keeps that setting for
+    --                                ("character" unless said; "locked" for one
+    --                                that cannot be changed, "untold" and
+    --                                "secret" for a game that does not say)
+    --     settingSecure = true       it cannot be changed in a fight
+    --     settingLocked = true       a change is taken and does nothing
+    --     settingRefused = true      a change raises an error
+    --     opaque = true              a viewer cannot be made see-through
+    --     placed = { buffs = true }  moved by the player: not in the stack of
+    --                                frames above the action bars
     -- }
+    -- A viewer has an alpha (the game's own code sets it with
+    -- world:trackerAlpha), and its items take the mouse for their tooltips
+    -- whenever they are dealt out. world:trackerSetting(on) is the player
+    -- ticking the game's own box for the Cooldown Manager, and
+    -- world:trackerWindow(open) the Cooldown Manager's settings window.
+    -- world:trackerStrays() names every field somebody wrote into a viewer or
+    -- an item that the game's own code does not keep there.
     -- world.tracker.viewers[key] is a viewer; world:trackerShow(key, shown),
     -- world:trackerEdit(key, on) and world:trackerDeal(key) (the viewer lays
     -- its items out anew and hands its frames round) drive it.
@@ -2181,6 +2228,13 @@ function Mock.new(options)
         local tracker = { viewers = {}, entries = {}, sets = {}, order = {} }
         world.tracker = tracker
         world.cvars.cooldownViewerEnabled = setup.setting or "1"
+        world.trackerAsked, world.trackerBlocked = 0, 0
+        env.BottomManagedFrameContainer = { BottomManagedLayoutContainer = {} }
+        env.CooldownViewerSettings = {
+            IsVisible = function()
+                return tracker.window == true
+            end,
+        }
 
         local nextID = 9001
         local function Entry(spellID, kind)
@@ -2268,6 +2322,15 @@ function Mock.new(options)
             return lit
         end
 
+        function Item:IsMouseMotionEnabled()
+            return self.mouse == true
+        end
+
+        function Item:SetMouseMotionEnabled(on)
+            self.mouse = on and true or false
+            self.mouseSets = (self.mouseSets or 0) + 1
+        end
+
         function Item:NeedsTargetUpdateRegistration()
             local needs
             if self.viewer.kind.buff then
@@ -2335,6 +2398,29 @@ function Mock.new(options)
             return self.editing == true
         end
 
+        function Viewer:GetAlpha()
+            return self.alpha
+        end
+
+        function Viewer:SetAlpha(alpha)
+            self.alphaSets = self.alphaSets + 1
+            local opaque = setup.opaque
+            if not (opaque == true or (type(opaque) == "table" and opaque[self.kind.key])) then
+                self.alpha = alpha
+            end
+        end
+
+        function Viewer:GetHeight()
+            return 12 + 40 * math.min(1, #self.items)
+        end
+
+        function Viewer:GetParent()
+            if self.kind.key ~= "bars" and not (setup.placed and setup.placed[self.kind.key]) then
+                return env.BottomManagedFrameContainer
+            end
+            return env.UIParent
+        end
+
         function Viewer:GetItemFrames()
             local list = {}
             for i = 1, #self.items do
@@ -2360,6 +2446,7 @@ function Mock.new(options)
                 item.entry = self.entries[i] -- kept while the layout is edited, when nothing is heard
                 local unranged = item.entry and setup.unranged and setup.unranged[item.entry.spellID]
                 item.needsRangeCheck = item.entry ~= nil and not self.kind.buff and not unranged or nil
+                item.mouse = self.tooltipsShown -- the game's own setting for tooltips, given to each item it deals
                 item:RefreshData()
             end
         end
@@ -2368,12 +2455,16 @@ function Mock.new(options)
             tracker.sets[kind.category] = {}
             local viewer = setmetatable({
                 kind = kind, items = {}, entries = {}, cooldownViewerCategory = kind.category,
+                alpha = 1, alphaSets = 0, tooltipsShown = true,
             }, Viewer)
             local hidden = setup.hidden
-            viewer.shown = not (hidden == true or (type(hidden) == "table" and hidden[kind.key]))
+            -- Set to hide in the game's layout editor, or the whole tracker
+            -- switched off: either keeps a viewer off the screen.
+            viewer.laidOut = not (hidden == true or (type(hidden) == "table" and hidden[kind.key]))
+            viewer.shown = viewer.laidOut and world.cvars.cooldownViewerEnabled ~= "0"
             for _, spellID in ipairs(setup[kind.key] or {}) do
                 viewer.entries[#viewer.entries + 1] = Entry(spellID, kind)
-                viewer.items[#viewer.items + 1] = setmetatable({ viewer = viewer }, Item)
+                viewer.items[#viewer.items + 1] = setmetatable({ viewer = viewer, mouse = true }, Item)
             end
             for _, spellID in ipairs(setup.offered and setup.offered[kind.key] or {}) do
                 Entry(spellID, kind)
@@ -2429,6 +2520,7 @@ function Mock.new(options)
             for _, viewer in ipairs(tracker.order) do
                 if key == nil or viewer.kind.key == key then
                     local was = viewer.shown
+                    viewer.laidOut = shown and true or false
                     viewer.shown = shown and true or false
                     if viewer.shown and not was then
                         viewer:RefreshLayout()
@@ -2448,6 +2540,70 @@ function Mock.new(options)
         --- The viewer lays its items out anew and hands its frames round.
         function world:trackerDeal(key)
             tracker.viewers[key]:RefreshLayout(true)
+        end
+
+        --- The game's switch for the whole tracker: ticked or unticked by
+        --- the player in the game's settings, or set by an addon (`quiet`
+        --- then says nothing of who did it). Viewers come on screen as they
+        --- are laid out, and the game tells of the change.
+        function world:trackerSetting(on, quiet)
+            local value = on and "1" or "0"
+            if self.cvars.cooldownViewerEnabled == value then
+                return
+            end
+            self.cvars.cooldownViewerEnabled = value
+            for _, viewer in ipairs(tracker.order) do
+                local was = viewer.shown
+                viewer.shown = on and viewer.laidOut or false
+                if viewer.shown and not was then
+                    viewer:RefreshLayout()
+                end
+            end
+            if self.options.settingEvents ~= false then
+                self:fire("CVAR_UPDATE", "cooldownViewerEnabled", value)
+            end
+        end
+
+        --- The game's own code sets how see-through a viewer is: the slider
+        --- in its layout editor, or its frames fading back in.
+        function world:trackerAlpha(key, alpha)
+            for _, viewer in ipairs(tracker.order) do
+                if key == nil or viewer.kind.key == key then
+                    viewer.alpha = alpha
+                end
+            end
+        end
+
+        --- The player opens or closes the Cooldown Manager's settings window.
+        function world:trackerWindow(open)
+            tracker.window = open and true or false
+        end
+
+        --- Every field in a viewer or an item that the game's own code does
+        --- not keep there, sorted: what an addon wrote into the game's frames.
+        function world:trackerStrays()
+            local KEPT = {
+                kind = true, items = true, entries = true, cooldownViewerCategory = true, alpha = true,
+                alphaSets = true, tooltipsShown = true, laidOut = true, shown = true, editing = true,
+                itemFramePool = true, viewer = true, entry = true, needsRangeCheck = true, mouse = true,
+                mouseSets = true, auraDataUnit = true, expires = true, isActive = true, listed = true,
+            }
+            local strays = {}
+            local function Look(object)
+                for field in pairs(object) do
+                    if not KEPT[field] then
+                        strays[#strays + 1] = tostring(field)
+                    end
+                end
+            end
+            for _, viewer in ipairs(tracker.order) do
+                Look(viewer)
+                for i = 1, #viewer.items do
+                    Look(viewer.items[i])
+                end
+            end
+            table.sort(strays)
+            return table.concat(strays, ", ")
         end
 
         if setup.api ~= false then

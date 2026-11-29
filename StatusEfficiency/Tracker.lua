@@ -135,7 +135,6 @@ Tracker.GRACE = GRACE
 --               the end of the timer the cast started over
 --     had       how many times over it is on the unit if that cast left
 --               nothing, for an effect that stacks
---     shown     when the game's own tracker last showed it on the unit
 --     unbound   known from the game's own tracker alone: when it got there,
 --               and so when it ends, is not known. It is there for as long
 --               as the tracker shows it, and is taken to stay for as long
@@ -2310,7 +2309,6 @@ function Tracker:Shown(key, name, there, now, lasts, shared)
     rec.weak = nil
     rec.fresh = nil
     rec.theirs = nil -- the tracker only shows your own
-    rec.shown = now
     if rec.unbound and lasts and rec.expires < now + lasts then
         -- From here on it can last no longer than a whole one does.
         rec.expires = now + lasts
