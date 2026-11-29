@@ -9318,7 +9318,7 @@ test("settings: the panel is added to the game's Options window", function()
     for _ in pairs(canvas.view.tabs) do
         tabs = tabs + 1
     end
-    eq(tabs, 3, "three tabs: Display, Icons and Spells")
+    eq(tabs, 4, "four tabs: Display, Icons, Skills and Advanced")
     Clean(w)
 end)
 
@@ -9596,7 +9596,7 @@ test("settings: if the panel breaks while it is built with the game's controls, 
 end)
 
 --- Brings everything the panel can say on screen at least once, in both
---- copies: all three tabs, the note for two results on one icon, the box for a
+--- copies: all four tabs, the note for two results on one icon, the box for a
 --- texture of your own, each spell in the pane, and the question before a reset.
 local function Tour(w)
     local canvas = w:openSettings()
@@ -9630,6 +9630,16 @@ local function Tour(w)
         end
         w:click(view.defaults)
         w:click(view.confirm.no)
+        -- The Advanced tab, with each of its three questions up once.
+        w:click(view.tabs.advanced)
+        w:click(view.defaults)
+        w:click(view.confirm.no)
+        w:click(view.wipe)
+        w:click(view.confirm.no)
+        if view.immuneAll:IsEnabled() then
+            w:click(view.immuneAll)
+            w:click(view.confirm.no)
+        end
     end
     return canvas.view, window.view
 end
@@ -9975,7 +9985,7 @@ panel("picking on which skills the icons appear", function(options)
 end)
 
 --------------------------------------------------------------------------------
--- The settings panel: what the addon does when enemy nameplates are off
+-- The settings panel, Advanced tab: what the addon does when enemy nameplates are off
 --------------------------------------------------------------------------------
 
 local PLATES_READ = "The addon reads the enemies near you from their nameplates."
@@ -9983,12 +9993,14 @@ local PLATES_NEEDED = "Without enemy nameplates, the icons see fewer enemies."
 local PLATES_MISSED = "Enemy nameplates are off, so the icons see fewer enemies."
 local PLATES_LATER = "The addon turns enemy nameplates on when your fight ends."
 
-panel("If nameplates are off: three choices, the same setting as /se nameplates, and a line that says what is so now",
+panel("Advanced tab, enemy nameplates: three choices, the same setting as /se nameplates, and a line that says what is so now",
     function(options)
         local w, ns = Simple(options)
         local view = w:openSettings().view
         w:slash("options")
         local window = w.env.StatusEfficiencyOptions.view
+        w:click(view.tabs.advanced)
+        w:click(window.tabs.advanced)
         eq(ns.db.nameplates, "on", "a new install turns them back on and says so")
         eq(view.plates.picked, "on")
         eq(view.plates.buttons.on.picked, true)
@@ -10027,23 +10039,12 @@ panel("If nameplates are off: three choices, the same setting as /se nameplates,
 
         -- The row stands in the column of the other settings, its line under it, all inside the page.
         local row, note = view.plates.frame, view.platesNote
-        eq(row.point[4], view.appear.frame.point[4], "the choices start where the lists above them do")
+        eq(row.point[4], view.appear.frame.point[4], "the choices start where the controls of the other tabs do")
         check(row.point[4] + row:GetWidth() <= 624.01, "and end inside the page")
         eq(note.point[4], row.point[4], "the line starts under the choices")
         check(note.point[5] <= row.point[5] - 20, "below them")
         check(note.point[4] + note.fitRoom <= 624.01, "and ends inside the page")
-
-        -- The tab is full. From the row down nothing lies on what stands above it, and the
-        -- pretend buttons, which close the tab, end above its foot.
-        local heading, grid, slider = view.sizeHeading, view.grid.frame, view.size.slider.frame
-        local slot, page = view.previews.none.slot, view.pages.display
-        eq(heading:GetText(), "Position and size")
-        check(heading.point[5] <= note.point[5] - 13 - 6, "the next heading stands clear of the line")
-        check(grid.point[5] <= heading.point[5] - 16 - 6, "the nine squares stand clear of the heading")
-        check(slider.point[5] <= grid.point[5] - grid:GetHeight() - 6, "the slider stands clear of the squares")
-        check(view.sizeNote.point[5] <= slider.point[5] - 20, "its line is under the slider")
-        check(slot.point[5] <= view.sizeNote.point[5] - 13 - 6, "the pretend buttons stand clear of that line")
-        check(slot.point[5] - slot:GetHeight() >= -page:GetHeight() + 6, "and end above the foot of the tab")
+        check(view.problemHeading.point[5] <= note.point[5] - 13 - 6, "the next heading stands clear of the line")
 
         -- "Do nothing" leaves the game's setting as it finds it.
         w:click(view.plates.buttons.off)
@@ -10096,22 +10097,27 @@ panel("If nameplates are off: three choices, the same setting as /se nameplates,
             "/se nameplates alone says which choice is set, in the same words")
 
         -- With the icons turned off the addon does nothing by itself, so the row is greyed and says why.
+        w:click(view.tabs.display)
         w:click(view.enable.frame)
         eq(ns.db.enabled, false)
-        eq(view.plates.enabled, false, "greyed while the icons are off, like the two rows above it")
+        w:click(view.tabs.advanced)
+        eq(view.plates.enabled, false, "greyed while the icons are off, like the rows of the Display tab")
         eq(view.platesNote:GetText(), "While the icons are off, the addon leaves nameplates alone.")
         w:click(view.plates.buttons.off)
         eq(ns.db.nameplates, "on", "and it takes no clicks")
+        w:click(view.tabs.display)
         w:click(view.enable.frame)
+        w:click(view.tabs.advanced)
         eq(view.plates.enabled, true)
         eq(view.platesNote:GetText(), PLATES_READ)
         w:drain()
         Clean(w)
     end)
 
-panel("If nameplates are off: in a fight the row says that they come back when it ends", function(options)
+panel("Advanced tab, enemy nameplates: in a fight the row says that they come back when it ends", function(options)
     local w, ns = Simple(options)
     local view = w:openSettings().view
+    w:click(view.tabs.advanced)
     w:enterCombat()
     w:setPlates(false) -- a slip of the finger in the middle of a fight
     w:advance(0.6)
@@ -10135,12 +10141,13 @@ panel("If nameplates are off: in a fight the row says that they come back when i
     Clean(w)
 end)
 
-panel("If nameplates are off: where the game will not let the addon turn them on, the row says so", function(options)
+panel("Advanced tab, enemy nameplates: where the game will not let the addon turn them on, the row says so", function(options)
     options.plates = false
     options.platesLocked = true
     local w, ns = Simple(options)
     w:advance(2.5)
     local view = w:openSettings().view
+    w:click(view.tabs.advanced)
     eq(w:platesShown(), false)
     eq(view.plates.picked, "on", "the choice is still what you asked for")
     eq(view.platesNote:GetText(), "The game did not let the addon turn enemy nameplates on.")
@@ -10150,11 +10157,12 @@ panel("If nameplates are off: where the game will not let the addon turn them on
     Clean(w)
 end)
 
-panel("If nameplates are off: in a game that does not announce the change, the row says that they come back in a moment",
+panel("Advanced tab, enemy nameplates: in a game that does not announce the change, the row says that they come back in a moment",
     function(options)
         options.settingEvents = false
         local w = Simple(options)
         local view = w:openSettings().view
+        w:click(view.tabs.advanced)
         w:setPlates(false)
         w:advance(0.6)
         eq(w:platesShown(), false, "the addon has not looked at the game's setting yet")
@@ -10166,11 +10174,12 @@ panel("If nameplates are off: in a game that does not announce the change, the r
         Clean(w)
     end)
 
-panel("If nameplates are off: where the game's setting cannot be read, the row still says what the choice does",
+panel("Advanced tab, enemy nameplates: where the game's setting cannot be read, the row still says what the choice does",
     function(options)
         options.noCVars = true
         local w, ns = Simple(options)
         local view = w:openSettings().view
+        w:click(view.tabs.advanced)
         eq(ns.EnemyPlates(), nil, "the addon cannot tell whether they are on")
         eq(view.plates.picked, "on")
         eq(view.platesNote:GetText(), PLATES_READ)
@@ -10204,8 +10213,10 @@ panel("sample icons show on the real buttons while the Display or the Icons tab 
     w:advance(0.2)
     eq(w:icon("ActionButton2"), "partial", "the Icons tab is about how they look too")
     check(view.footer:GetText():find("sample icons", 1, true), "and says so")
-    w:click(view.tabs.spells)
+    w:click(view.tabs.advanced)
     w:advance(0.2)
+    eq(w:icon("ActionButton2"), nil, "not while the Advanced tab is up, which is not about how they look")
+    check(not view.footer:GetText():find("sample icons", 1, true), "and nothing is said of them there")
     w:click(view.tabs.display)
     w:advance(0.2)
     eq(w:icon("ActionButton2"), "partial")
@@ -10800,18 +10811,25 @@ panel("Defaults asks first, and puts back the tab that is open and nothing else"
     check(ns.db.spells["Heroic Strike"] ~= nil, "and so are the spells")
 
     -- On the Display tab it is about everything on that tab.
-    w:click(view.tabs.display)
+    w:click(view.tabs.advanced)
     w:click(view.plates.buttons.off)
     eq(ns.db.nameplates, "off")
     w:setPlates(false)
+    w:click(view.log.frame)
+    eq(ns.db.log, true)
+    w:click(view.tabs.display)
+    w:click(view.early.buttons[2])
+    eq(ns.db.early, 2)
     w:click(view.enable.frame)
     eq(ns.db.enabled, false)
     w:click(view.defaults)
-    eq(view.question:GetText(), "Put everything on the Display tab back to how it started?")
+    eq(view.question:GetText(), "Put the Display tab back to how it started?")
     w:click(view.confirm.yes)
-    eq(ns.db.nameplates, "on", "the addon turns the nameplates on again")
-    eq(view.plates.picked, "on")
-    eq(w:platesShown(), true, "and they are back at once")
+    eq(ns.db.early, 0, "an effect counts until it has run out again")
+    eq(view.early.picked, 0)
+    eq(ns.db.nameplates, "off", "the Advanced tab is left alone")
+    eq(ns.db.log, true)
+    eq(w:platesShown(), false)
     eq(ns.db.corner, "TOPLEFT")
     eq(ns.db.size, 0)
     eq(ns.db.appear, "group")
@@ -10823,6 +10841,23 @@ panel("Defaults asks first, and puts back the tab that is open and nothing else"
     eq(view.usable.picked, "usable")
     eq(view.zones.TOPLEFT.picked, true)
     check(ns.db.spells["Heroic Strike"] ~= nil, "spell choices are still left alone")
+
+    -- And on the Advanced tab about that one: its settings, not what the addon has learned.
+    w:click(view.zones.CENTER)
+    w:click(view.tabs.advanced)
+    w:click(view.defaults)
+    eq(view.question:GetText(), "Put the Advanced tab back to how it started?")
+    eq(ns.db.nameplates, "off", "it has changed nothing yet")
+    w:click(view.confirm.yes)
+    eq(ns.db.nameplates, "on", "the addon turns the nameplates on again")
+    eq(view.plates.picked, "on")
+    eq(w:platesShown(), true, "and they are back at once")
+    eq(ns.db.log, false, "the log is off again")
+    eq(view.log.ticked, false)
+    eq(ns.db.plain, false)
+    eq(ns.db.corner, "CENTER", "the Display tab is left alone this time")
+    check(ns.db.spells["Heroic Strike"] ~= nil, "and so are the skills")
+    w:click(view.tabs.display)
 
     -- A question that is left unanswered goes away.
     w:click(view.zones.RIGHT)
@@ -10840,7 +10875,7 @@ panel("Defaults asks first, and puts back the tab that is open and nothing else"
     Clean(w)
 end)
 
-test("settings: what Defaults puts back on the Display tab is what a new install starts with", function()
+test("settings: what Defaults puts back on the Display and Advanced tabs is what a new install starts with", function()
     local w = World()
     w:addButton("ActionButton1", 1, REND)
     local ns = w:install()
@@ -10849,7 +10884,8 @@ test("settings: what Defaults puts back on the Display tab is what a new install
         count = count + 1
         eq(ns.db[key], value, "a new install's " .. key)
     end
-    eq(count, 6, "whether, when, on which skills, the nameplates, where and how large")
+    eq(count, 9, "whether, when, on which skills, how early, where and how large, and on the Advanced tab the "
+        .. "nameplates, the log and the plain controls")
     Clean(w)
 end)
 
@@ -10953,6 +10989,12 @@ test("/se options opens a window of its own, on a tab if one is named", function
     w:slash("options appearance")
     eq(window:IsShown(), true)
     eq(window.view.tab, "display", "the name the first tab had before there were three still opens it")
+    w:slash("options advanced")
+    eq(window.view.tab, "advanced", "the fourth tab by the name on it")
+    eq(window.view.pages.advanced:IsVisible(), true)
+    eq(window.view.pages.display:IsVisible(), false)
+    eq(window.view.platesNote:GetText(), "The addon reads the enemies near you from their nameplates.",
+        "and the tab is filled in")
     w:click(window.view.tabs.spells)
     eq(window.view.tabs.spells.picked, true)
     eq(window.view.tabs.display.picked, false)
@@ -11582,7 +11624,8 @@ panel("Skills tab: Reset this skill forgets your own choices for one skill", fun
     eq(pane.resetNote:GetText(), "You have changed this skill.")
     local title, says = Says(w, pane.reset)
     eq(title, "Reset this skill")
-    check(says:find("What the addon has learned about the skill in your fights is kept.", 1, true), says)
+    check(says:find("What the addon has learned about the skill in your fights is kept: once nothing of yours "
+        .. "is left, this button can clear that as well.", 1, true), says)
     w:slash("track heroic strike")
 
     w:click(pane.reset)
@@ -13359,6 +13402,718 @@ test("settings: the question mark stands in only while the client has no picture
     eq(ns.db.panel.pictures.Rend, "late", "the notes are saved with the settings")
     Clean(w)
 end)
+
+--------------------------------------------------------------------------------
+-- The settings panel, Skills tab: forgetting what the addon learned about one skill
+--------------------------------------------------------------------------------
+
+panel("Skills tab: with no change of yours left, the button at the foot forgets what the addon saw of the skill, and asks first",
+    function(options)
+        options.saved = Proven()
+        options.saved.learned = { Rend = { exact = true, casts = 3, hits = 3, duration = 15 },
+            ["Battle Shout"] = { buff = true, buffCasts = 2, buffHits = 2 } }
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        local seen = "The addon has seen you use this skill."
+        local pane = Pane(w, view, "Rend")
+        eq(pane.lasts:GetText(), "15 s", "the addon saw Rend last 15 seconds, whatever its tooltip says")
+        eq(pane.lastsNote:GetText(), "The addon saw the effect last this long.")
+
+        -- Nothing of yours to undo, but something the addon has learned: the button offers to forget that.
+        eq(Words(pane.reset), "Forget what it saw")
+        eq(pane.reset:IsEnabled(), true)
+        eq(pane.resetNote:GetText(), seen, "the line beside it says what there is to forget")
+        local title, says = Says(w, pane.reset)
+        eq(title, "Forget what it saw")
+        eq(says, "Makes the addon forget what it has learned about this skill from seeing you use it: whether your "
+            .. "casts leave an effect, how long the effect lasts and how high it stacks. It learns all of that again "
+            .. "as you play. You are asked to confirm first.")
+
+        -- A skill the addon has learned nothing about has nothing to forget.
+        pane = Pane(w, view, "Heroic Strike")
+        eq(ns.db.learned["Heroic Strike"], nil)
+        eq(Words(pane.reset), "Reset this skill")
+        eq(pane.reset:IsEnabled(), false)
+        eq(pane.resetNote:GetText(), "You have not changed this skill.")
+
+        -- With a change of yours, the button undoes that first, and keeps what was learned.
+        pane = Pane(w, view, "Rend")
+        w:click(pane.on.buttons.all)
+        eq(Words(pane.reset), "Reset this skill")
+        eq(pane.resetNote:GetText(), "You have changed this skill.")
+        title, says = Says(w, pane.reset)
+        eq(title, "Reset this skill")
+        eq(says, "Undoes every change you made to this skill, so that the addon decides everything about it again. "
+            .. "What the addon has learned about the skill in your fights is kept: once nothing of yours is left, "
+            .. "this button can clear that as well.")
+        w:click(pane.reset)
+        eq(ns.db.spells.Rend, nil)
+        eq(view.confirm.frame:IsShown(), false, "undoing your own change asks nothing")
+        eq(ns.db.learned.Rend.duration, 15, "and what the addon learned is kept")
+        eq(Words(pane.reset), "Forget what it saw", "which the button now offers to forget")
+
+        -- It asks first, and Cancel leaves everything alone.
+        w:click(pane.reset)
+        eq(view.confirm.frame:IsShown(), true, "it asks first")
+        eq(view.question:GetText(), "Forget what the addon saw of Rend?")
+        eq(Words(view.confirm.yes), "Forget")
+        eq(pane.resetNote:GetText(), "Answer the question below.")
+        check(Waiting(pane.resetNote), "the line says that it is waiting")
+        eq(ns.db.learned.Rend.duration, 15, "and nothing is forgotten yet")
+        w:click(view.confirm.no)
+        eq(view.confirm.frame:IsShown(), false)
+        eq(pane.resetNote:GetText(), seen)
+        check(not Waiting(pane.resetNote))
+        eq(ns.db.learned.Rend.duration, 15, "Cancel leaves it alone")
+
+        -- The question does not wait at another skill, and not for a skill you have changed since.
+        w:click(pane.reset)
+        Pane(w, view, "Heroic Strike")
+        eq(view.confirm.frame:IsShown(), false, "picking another skill puts the question away")
+        pane = Pane(w, view, "Rend")
+        eq(pane.resetNote:GetText(), seen)
+        w:click(pane.reset)
+        pane = Pane(w, view, "Battle Shout")
+        eq(view.confirm.frame:IsShown(), false, "also a skill the addon has learned about as well")
+        eq(Words(pane.reset), "Forget what it saw")
+        eq(pane.resetNote:GetText(), seen, "whose line is not waiting for an answer about Rend")
+        eq(ns.db.learned.Rend.duration, 15)
+        pane = Pane(w, view, "Rend")
+        w:click(pane.reset)
+        w:slash("duration rend 40")
+        eq(view.confirm.frame:IsShown(), false, "a change of yours puts it away as well")
+        eq(Words(pane.reset), "Reset this skill", "since the button now undoes that change")
+        eq(pane.resetNote:GetText(), "You have changed this skill.")
+        w:click(pane.reset)
+        eq(ns.db.spells.Rend, nil)
+        eq(ns.db.learned.Rend.duration, 15)
+        w:drain()
+
+        -- Yes forgets it: the addon goes by the tooltip again, and the button has nothing left to do.
+        w:click(pane.reset)
+        w:click(view.confirm.yes)
+        eq(ns.db.learned.Rend, nil, "what the addon learned about Rend is gone")
+        eq(view.confirm.frame:IsShown(), false)
+        eq(pane.lasts:GetText(), "21 s", "so it goes by the tooltip again")
+        eq(pane.lastsNote:GetText(), "The addon read this from the skill's tooltip.")
+        eq(Words(pane.reset), "Reset this skill")
+        eq(pane.reset:IsEnabled(), false)
+        eq(pane.resetNote:GetText(), "You have not changed this skill.")
+        eq(w:drain(), "", "the panel says nothing in chat")
+        Clean(w)
+    end)
+
+panel("Skills tab: the two clicks on the button at the foot leave a skill as /se auto does", function(options)
+    local function Changed()
+        local saved = Proven()
+        saved.learned = { Rend = { exact = true, casts = 3, hits = 3, duration = 15 },
+            ["Heroic Strike"] = { casts = 2, hits = 0 } }
+        saved.spells = { Rend = { duration = 40 } }
+        options.saved = saved
+        return Simple(options)
+    end
+    local w, ns = Changed()
+    local view = w:openSettings().view
+    local pane = Pane(w, view, "Rend")
+    eq(pane.lasts:GetText(), "40 s")
+    w:click(pane.reset)
+    w:click(pane.reset)
+    w:click(view.confirm.yes)
+    local byPanel = { spells = ns.db.spells.Rend, learned = ns.db.learned.Rend, lasts = pane.lasts:GetText() }
+    check(ns.db.learned["Heroic Strike"] ~= nil, "what the addon learned about the other skills is kept")
+    Clean(w)
+
+    w, ns = Changed()
+    view = w:openSettings().view
+    pane = Pane(w, view, "Rend")
+    check(Answer(w, "auto rend"):find("Rend is back on Auto", 1, true), "/se auto says what it did")
+    eq(ns.db.spells.Rend, byPanel.spells, "your own choices are gone either way")
+    eq(ns.db.learned.Rend, byPanel.learned, "and so is what the addon learned")
+    eq(byPanel.learned, nil)
+    check(ns.db.learned["Heroic Strike"] ~= nil)
+    w:advance(0.6)
+    Pane(w, view, "Heroic Strike")
+    pane = Pane(w, view, "Rend")
+    eq(pane.lasts:GetText(), byPanel.lasts, "the pane shows the same")
+    eq(pane.lasts:GetText(), "21 s")
+    Clean(w)
+end)
+
+test("settings, Skills tab: whatever the button at the foot of a skill's pane says fits it, also in wider letters",
+    function()
+        for _, wider in ipairs({ 1, 1.2, 1.35 }) do
+            for _, own in ipairs({ false, true }) do
+                local what = "letters " .. wider .. " times as wide" .. (own and ", drawn by the addon" or "")
+                local w, ns = Simple({ fontWidth = wider, noTemplates = own })
+                local view = w:openSettings().view
+                local pane = Pane(w, view, "Rend")
+                local function Whole(label, text)
+                    eq(label:GetText(), text)
+                    eq(label.textScale or 1, 1, "\"" .. text .. "\" is drawn at full size, with " .. what)
+                    check(not label.fitCut, "\"" .. text .. "\" is whole, with " .. what)
+                    if label.fitLines then
+                        eq(label.maxLines, label.fitLines, "lines \"" .. text .. "\" may take, with " .. what)
+                    else
+                        check(label:GetStringWidth() <= label.fitRoom + 0.5,
+                            "\"" .. text .. "\" is inside its room, with " .. what)
+                    end
+                end
+                local states = 0
+                for _, says in pairs(ns.Options.RESET_SAYS) do
+                    pane.reset.SetLabel(says.label)
+                    Whole(pane.reset.label, says.label)
+                    pane.resetNote.Tell(says.note)
+                    Whole(pane.resetNote, says.note)
+                    states = states + 1
+                end
+                eq(states, 3, "changes of yours, only what the addon learned, and neither")
+                pane.resetNote.Tell("Answer the question below.")
+                Whole(pane.resetNote, "Answer the question below.")
+                view.Refresh()
+                Clean(w)
+            end
+        end
+    end)
+
+--------------------------------------------------------------------------------
+-- The settings panel, Display tab: an effect can count as gone a little early
+--------------------------------------------------------------------------------
+
+local EARLY_OFF = "An effect counts until it has run out."
+
+panel("Recast early: Off or a number of seconds, the same setting as /se early, and a line that says what is so now",
+    function(options)
+    local w, ns = Simple(options)
+    local view = w:openSettings().view
+    w:slash("options")
+    local window = w.env.StatusEfficiencyOptions.view
+    eq(ns.db.early, 0, "a new install waits until an effect has run out")
+    eq(view.early.picked, 0)
+    eq(view.early.buttons[0].picked, true)
+    eq(view.earlyNote:GetText(), EARLY_OFF, "under the choices: what is so now")
+    local title, says = Says(w, view.earlyLabel)
+    eq(title, "Recast early")
+    eq(says, "The icon of a skill can tell you to cast the skill again a little before its effect runs out, so that "
+        .. "you can renew the effect in time. Choose how long before. For a short effect that is at most its second "
+        .. "half: 2 seconds for an effect that lasts 4. An effect whose end the addon does not know counts until it is "
+        .. "gone.")
+
+    -- Off, and one choice for every second the addon allows: each says what it does.
+    local choices = ns.Options.EARLY_CHOICES
+    eq(#choices, ns.EARLY_MAX + 1, "Off and as many seconds as the addon takes")
+    eq(choices[1].key, 0)
+    eq(view.early.buttons[0].label:GetText(), "Off")
+    title, says = Says(w, view.early.buttons[0])
+    eq(title, "Off")
+    eq(says, "An effect counts until it has run out. Only then does its skill's icon tell you to cast the skill again.")
+    for seconds = 1, ns.EARLY_MAX do
+        local label = seconds == 1 and "1 second" or (seconds .. " seconds")
+        local button = view.early.buttons[seconds]
+        eq(choices[seconds + 1].key, seconds, "choice " .. seconds + 1)
+        check(ns.EarlyFits(seconds), "the addon takes " .. label)
+        eq(button.label:GetText(), label)
+        title, says = Says(w, button)
+        eq(title, label)
+        eq(says, "An effect counts as gone " .. label .. " before it runs out, so its skill's icon tells you that "
+            .. "much sooner to cast the skill again.")
+        w:click(button)
+        eq(ns.db.early, seconds, "a click on \"" .. label .. "\" sets it")
+        eq(view.early.picked, seconds)
+        eq(view.early.buttons[0].picked, false)
+        eq(window.early.picked, seconds, "the other copy follows")
+        eq(view.earlyNote:GetText(), "An effect counts as gone " .. label .. " before it runs out.")
+        eq(window.earlyNote:GetText(), view.earlyNote:GetText())
+    end
+    check(not ns.EarlyFits(ns.EARLY_MAX + 1), "and no more than that")
+    w:click(window.early.buttons[0])
+    eq(ns.db.early, 0)
+    eq(view.early.picked, 0, "Off, clicked in the window, shows in the game's settings too")
+    eq(view.earlyNote:GetText(), EARLY_OFF)
+
+    -- The row stands in the column of the other settings, its line under it, all inside the page.
+    local row, note = view.early.frame, view.earlyNote
+    eq(row.point[4], view.appear.frame.point[4], "the choices start where the lists above them do")
+    check(row.point[4] + row:GetWidth() <= 624.01, "and end inside the page")
+    eq(note.point[4], row.point[4], "the line starts under the choices")
+    check(note.point[5] <= row.point[5] - 20, "below them")
+    check(note.point[4] + note.fitRoom <= 624.01, "and ends inside the page")
+    check(row.point[5] <= view.usableNote.point[5] - 26 - 6, "the row stands clear of the two lines above it")
+
+    -- The tab is full. From the row down nothing lies on what stands above it, and the
+    -- pretend buttons, which close the tab, end above its foot.
+    local heading, grid, slider = view.sizeHeading, view.grid.frame, view.size.slider.frame
+    local slot, page = view.previews.none.slot, view.pages.display
+    eq(heading:GetText(), "Position and size")
+    check(heading.point[5] <= note.point[5] - 13 - 6, "the next heading stands clear of the line")
+    check(grid.point[5] <= heading.point[5] - 16 - 6, "the nine squares stand clear of the heading")
+    check(slider.point[5] <= grid.point[5] - grid:GetHeight() - 6, "the slider stands clear of the squares")
+    check(view.sizeNote.point[5] <= slider.point[5] - 20, "its line is under the slider")
+    check(slot.point[5] <= view.sizeNote.point[5] - 13 - 6, "the pretend buttons stand clear of that line")
+    check(slot.point[5] - slot:GetHeight() >= -page:GetHeight() + 6, "and end above the foot of the tab")
+
+    -- The chat command and the row are one setting.
+    for _, seconds in ipairs({ 2, 0, 3, 1 }) do
+        local word = seconds == 0 and "off" or tostring(seconds)
+        Answer(w, "early " .. word)
+        eq(ns.db.early, seconds)
+        eq(view.early.picked, seconds, "/se early " .. word .. " moves the row")
+        eq(window.early.picked, seconds, "in both copies")
+        eq(view.earlyNote:GetText(), seconds == 0 and EARLY_OFF or ("An effect counts as gone " .. seconds
+            .. (seconds == 1 and " second" or " seconds") .. " before it runs out."), "and the line under it")
+    end
+    w:click(view.early.buttons[0])
+    check(Answer(w, "early"):find("An effect counts until it has run out.", 1, true),
+        "and /se early alone says what a click on the row set")
+
+    -- With the icons turned off no icon says anything, so the row is greyed like the two above it.
+    w:click(view.early.buttons[2])
+    w:click(view.enable.frame)
+    eq(ns.db.enabled, false)
+    eq(view.early.enabled, false, "greyed while the icons are off")
+    eq(view.early.picked, 2, "and still showing what is set")
+    w:click(view.early.buttons[0])
+    eq(ns.db.early, 2, "it takes no clicks")
+    w:click(view.enable.frame)
+    eq(view.early.enabled, true)
+    w:click(view.early.buttons[0])
+    eq(ns.db.early, 0)
+
+    -- A click does what the row says. Rend lasts 21 seconds: with less than two of them left, "2 seconds"
+    -- has the icon ask for the skill again, and "1 second" and "Off" do not yet.
+    w:cast(REND)
+    w:advance(19.2)
+    eq(w:icon("ActionButton1"), "cross", "Rend is on the boar for nearly two seconds more, and nothing is asked for")
+    w:click(view.early.buttons[2])
+    w:advance(0.2)
+    eq(w:icon("ActionButton1"), "check", "two seconds early: it is time to cast Rend again")
+    w:click(view.early.buttons[1])
+    w:advance(0.2)
+    eq(w:icon("ActionButton1"), "cross", "one second early: not yet")
+    w:click(window.early.buttons[3])
+    w:advance(0.2)
+    eq(w:icon("ActionButton1"), "check", "three seconds early, clicked in the window")
+    w:click(view.early.buttons[0])
+    w:advance(0.2)
+    eq(w:icon("ActionButton1"), "cross", "and Off waits until Rend has run out")
+    w:drain()
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- The settings panel, Advanced tab: finding a problem, and starting over
+--------------------------------------------------------------------------------
+
+--- A world with Rend and Sunder Armor on the bar and a boar targeted, the
+--- panel open on the Advanced tab in the game's settings and in the window.
+local function Advanced(options)
+    local w = World(options)
+    w:addButton("ActionButton1", 1, REND)
+    w:addButton("ActionButton2", 2, SUNDER)
+    local ns = w:load(options and options.saved)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    local view = w:openSettings().view
+    w:slash("options")
+    local window = w.env.StatusEfficiencyOptions.view
+    w:click(view.tabs.advanced)
+    w:click(window.tabs.advanced)
+    w:drain()
+    return w, ns, view, window, boar
+end
+
+panel("Advanced tab: three headings, and every setting that used to be a chat command only", function(options)
+    local w, ns, view = Advanced(options)
+    eq(view.tabs.advanced.label:GetText(), "Advanced")
+    eq(view.footer:GetText(), "Each of these also has a chat command. Type /se for the list.")
+    eq(view.problemHeading:GetText(), "Finding a problem")
+    eq(view.overHeading:GetText(), "Starting over")
+
+    -- Every row starts in the column of the other tabs and ends inside the page,
+    -- and no row lies on the one above it.
+    local left = view.plates.frame.point[4]
+    local page = view.pages.advanced
+    local rows = {
+        { view.platesLabel, view.plates.frame, view.platesNote, 13 },
+        { view.logLabel, view.log.frame, view.logNote, 0 },
+        { view.plainLabel, view.plain.frame, view.plainNote, 0 },
+        { view.immuneLabel, view.immuneAll, view.immuneAllNote, 13 },
+        { view.wipeLabel, view.wipe, view.wipeNote, 13 },
+    }
+    local floor
+    for i, row in ipairs(rows) do
+        local label, control, note, lines = row[1], row[2], row[3], row[4]
+        local what = "\"" .. label.label:GetText() .. "\""
+        eq(control.point[4], left, what .. " starts in the column of the controls")
+        check(note.point[4] + note.fitRoom <= 624.01, what .. ": its line ends inside the page")
+        local top = control.point[1] == "LEFT" and control.point[5] + 10 or control.point[5]
+        if floor then
+            check(top <= floor - 6, what .. " stands clear of the row above it")
+        end
+        if lines > 0 then
+            eq(note.point[4], left, what .. ": its line starts under the control")
+            check(note.point[5] <= top - 20, "below it")
+            floor = note.point[5] - lines
+        else
+            check(note.point[4] >= left + 26, what .. ": its line stands beside the tick box")
+            floor = top - 20
+        end
+    end
+    check(floor >= -page:GetHeight() + 6, "the last line ends above the foot of the tab")
+    check(view.problemHeading.point[5] <= view.platesNote.point[5] - 13 - 6, "the second heading stands clear")
+    check(view.log.frame.point[5] + 10 <= view.problemHeading.point[5] - 16 - 6, "and so does the row under it")
+    check(view.overHeading.point[5] <= view.plain.frame.point[5] + 10 - 20 - 6, "the third heading stands clear")
+    check(view.immuneAll.point[5] <= view.overHeading.point[5] - 16 - 6, "and so does the row under it")
+    Clean(w)
+end)
+
+panel("Advanced tab, Log in chat: a tick box for the same setting as /se log", function(options)
+    local w, ns, view, window = Advanced(options)
+    local title, says = Says(w, view.logLabel)
+    eq(title, "Log in chat")
+    eq(says, "For tracking down a problem. While this is ticked, the addon says in chat what it notices as it "
+        .. "happens: your casts, the effects it sees come and go, and what it makes of them.")
+    eq(view.log.ticked, false, "a new install keeps quiet")
+    eq(view.logNote:GetText(), "The log is off.")
+
+    w:click(view.log.frame)
+    eq(ns.db.log, true)
+    eq(view.log.ticked, true)
+    eq(window.log.ticked, true, "the other copy follows")
+    eq(view.logNote:GetText(), "The addon says in chat what it notices.")
+    eq(w:drain(), "", "the tick itself says nothing in chat")
+    ns.Log("a line of the %s", "log")
+    check(w:drain():find("a line of the log", 1, true), "and from now on the log is written to chat")
+
+    -- /se log is the same setting, and the tick box follows it within a moment.
+    check(Answer(w, "log"):find("The log is off.", 1, true), "/se log turns it off again")
+    eq(ns.db.log, false)
+    w:advance(0.6)
+    eq(view.log.ticked, false, "the tick box follows the chat command")
+    eq(window.log.ticked, false, "in both copies")
+    eq(view.logNote:GetText(), "The log is off.")
+    ns.Log("a line of the %s", "log")
+    eq(w:drain(), "", "nothing is written any more")
+    w:slash("log")
+    w:advance(0.6)
+    eq(view.log.ticked, true)
+    w:click(window.log.frame)
+    eq(ns.db.log, false, "and a click in the window unticks it")
+    eq(view.log.ticked, false)
+    w:drain()
+    Clean(w)
+end)
+
+test("settings, Advanced tab, Plain controls: a tick box for the same setting as /se plain, and it says when to reload",
+    function()
+        local w, ns, view, window = Advanced()
+        local title, says = Says(w, view.plainLabel)
+        eq(title, "Plain controls")
+        eq(says, "This window uses the game's own buttons, tick boxes and sliders. Tick this to have it draw its own "
+            .. "instead, which it also does by itself where the game's are missing or do not work. A change shows "
+            .. "after you type /reload.")
+        eq(view.plain.ticked, false)
+        eq(view.plain.native, true, "this panel was built from the game's own controls")
+        eq(view.plainNote:GetText(), "This window uses the game's own buttons and sliders.")
+
+        -- Ticked: the setting is kept, and the window says that it shows after a reload.
+        w:click(view.plain.frame)
+        eq(ns.db.plain, true)
+        eq(view.plain.ticked, true)
+        eq(window.plain.ticked, true, "the other copy follows")
+        eq(view.plainNote:GetText(), "Type /reload to get this window's own controls.")
+        check(Waiting(view.plainNote), "in the colour of something that waits for you")
+        w:click(view.plain.frame)
+        eq(ns.db.plain, false)
+        eq(view.plainNote:GetText(), "This window uses the game's own buttons and sliders.")
+        check(not Waiting(view.plainNote))
+
+        -- /se plain is the same setting.
+        check(Answer(w, "plain"):find("/reload", 1, true), "/se plain says that a reload is needed")
+        eq(ns.db.plain, true)
+        w:advance(0.6)
+        eq(view.plain.ticked, true, "the tick box follows the chat command")
+        eq(window.plainNote:GetText(), "Type /reload to get this window's own controls.")
+        Clean(w)
+
+        -- After the reload the window draws its own, and the row says so.
+        w, ns, view = Advanced({ saved = { plain = true } })
+        eq(view.plain.ticked, true)
+        eq(view.plain.native, nil, "the tick box is one of the window's own")
+        eq(view.plainNote:GetText(), "This window draws its own buttons and sliders.")
+        check(not Waiting(view.plainNote))
+        w:click(view.plain.frame)
+        eq(ns.db.plain, false)
+        eq(view.plainNote:GetText(), "Type /reload to get the game's own controls back.")
+        check(Waiting(view.plainNote))
+        w:click(view.plain.frame)
+        eq(view.plainNote:GetText(), "This window draws its own buttons and sliders.")
+        Clean(w)
+
+        -- Where the game's controls are missing, the window draws its own without being asked.
+        w, ns, view = Advanced({ noTemplates = true })
+        eq(view.plain.ticked, false)
+        eq(view.plain.native, nil)
+        eq(view.plainNote:GetText(), "The game's controls fail here, so it draws its own.")
+        w:click(view.plain.frame)
+        eq(ns.db.plain, true)
+        eq(view.plainNote:GetText(), "This window draws its own buttons and sliders.")
+        Clean(w)
+    end)
+
+panel("Advanced tab, Immune enemies: one button clears the list of every skill, like /se immune forget, and asks first",
+    function(options)
+        local w, ns, view, window, boar = Advanced(options)
+        local nobody = "No kind of enemy is listed as immune to a skill."
+        local title, says = Says(w, view.immuneLabel)
+        eq(title, "Immune enemies")
+        eq(says, "The addon keeps a list of the kinds of enemy each skill does nothing to, so that an icon never "
+            .. "tells you to use the skill on one of them. This clears the list of every skill at once. The Skills tab "
+            .. "shows the list of one skill and can clear only that.")
+        eq(Words(view.immuneAll), "Clear every list")
+        title, says = Says(w, view.immuneAll)
+        eq(title, "Clear every list")
+        eq(says, "Empties the list of immune enemies for every skill, including the enemies you added yourself. You "
+            .. "are asked to confirm first.")
+
+        -- With nothing listed there is nothing to clear: the button is greyed and the line says why.
+        eq(view.immuneAllNote:GetText(), nobody)
+        eq(view.immuneAll:IsEnabled(), false)
+        w:click(view.immuneAll)
+        eq(view.confirm.frame:IsShown(), false, "a greyed button asks nothing")
+
+        -- The line counts what is listed, and follows /se immune within a moment.
+        w:slash("immune rend")
+        w:advance(0.6)
+        eq(view.immuneAllNote:GetText(), "1 kind of enemy is listed as immune, for 1 skill.")
+        eq(window.immuneAllNote:GetText(), "1 kind of enemy is listed as immune, for 1 skill.")
+        eq(view.immuneAll:IsEnabled(), true)
+        w:slash("immune sunder armor")
+        w:advance(0.6)
+        eq(view.immuneAllNote:GetText(), "2 kinds of enemy are listed as immune, for 2 skills.")
+        -- It counts kinds of enemy, each once for every skill that lists it.
+        local wolf = w:addMob("Wolf")
+        w:showPlate(wolf)
+        w:target(wolf)
+        w:advance(0.3)
+        w:slash("immune rend")
+        w:advance(0.6)
+        eq(view.immuneAllNote:GetText(), "3 kinds of enemy are listed as immune, for 2 skills.")
+        eq(#ns.Spells:ImmuneKinds("Rend"), 2, "a boar and a wolf for Rend")
+        w:target(boar)
+        w:advance(0.3)
+        w:drain()
+
+        -- A click asks first, and Cancel leaves the lists alone.
+        w:click(view.immuneAll)
+        eq(view.confirm.frame:IsShown(), true, "it asks first")
+        eq(view.question:GetText(), "Clear the list of immune enemies for every skill?")
+        eq(Words(view.confirm.yes), "Clear")
+        eq(view.footer:IsShown(), false, "in place of the line at the bottom")
+        eq(view.immuneAllNote:GetText(), "Answer the question below.")
+        check(Waiting(view.immuneAllNote), "the row says that it is waiting")
+        eq(#ns.Spells:ImmuneKinds("Rend"), 2, "and has cleared nothing yet")
+        w:click(view.confirm.no)
+        eq(view.confirm.frame:IsShown(), false)
+        eq(view.footer:IsShown(), true)
+        eq(view.immuneAllNote:GetText(), "3 kinds of enemy are listed as immune, for 2 skills.")
+        eq(#ns.Spells:ImmuneKinds("Rend"), 2, "Cancel leaves the lists alone")
+        eq(#ns.Spells:ImmuneKinds("Sunder Armor"), 1)
+
+        -- Yes clears them all, and the icons count on the boar again.
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", "Rend is not worth casting at an immune boar")
+        w:click(view.immuneAll)
+        w:click(view.confirm.yes)
+        eq(view.confirm.frame:IsShown(), false)
+        eq(next(ns.db.immune), nil, "every list is empty")
+        eq(#ns.Spells:ImmuneKinds("Rend"), 0)
+        eq(#ns.Spells:ImmuneKinds("Sunder Armor"), 0)
+        eq(view.immuneAllNote:GetText(), nobody)
+        eq(window.immuneAllNote:GetText(), nobody, "in both copies")
+        eq(view.immuneAll:IsEnabled(), false)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "check", "and Rend is worth casting at the boar again")
+        eq(w:drain(), "", "the panel says nothing in chat")
+
+        -- The Skills tab shows the same lists, one skill at a time.
+        w:slash("immune rend")
+        w:drain()
+        local pane = Pane(w, view, "Rend")
+        eq(pane.immuneNote:GetText(), "Immune: Boar.")
+        w:click(view.tabs.advanced)
+        eq(view.immuneAllNote:GetText(), "1 kind of enemy is listed as immune, for 1 skill.")
+        w:click(view.immuneAll)
+        w:click(view.confirm.yes)
+        w:click(view.tabs.spells)
+        eq(view.pane.immuneNote:GetText(), "The addon has not found an enemy that is immune to this skill.")
+        Clean(w)
+    end)
+
+panel("Advanced tab, The whole addon: one button does what /se reset does, and asks first", function(options)
+    local w, ns, view, window = Advanced(options)
+    local says = "Clears every setting and everything the addon has learned."
+    local title, body = Says(w, view.wipeLabel)
+    eq(title, "The whole addon")
+    eq(body, "Puts every setting on every tab back to how it started, and clears everything the addon has learned "
+        .. "about your skills and about immune enemies.")
+    eq(Words(view.wipe), "Reset everything")
+    title, body = Says(w, view.wipe)
+    eq(title, "Reset everything")
+    eq(body, "Puts every setting back to how it started and clears everything the addon has learned. You are asked "
+        .. "to confirm first.")
+    eq(view.wipeNote:GetText(), says)
+
+    -- Something of every kind: settings of three tabs, a skill of your own, an immune enemy, the window moved.
+    w:slash("when combat")
+    w:slash("corner center")
+    w:slash("ignore rend")
+    w:slash("track rend")
+    w:slash("immune sunder armor")
+    w:slash("nameplates off")
+    w:click(view.log.frame)
+    w:drain()
+    eq(ns.db.appear, "combat")
+    eq(ns.db.log, true)
+    check(next(ns.db.spells) ~= nil, "a skill is set by hand")
+    check(next(ns.db.immune) ~= nil, "an enemy is listed as immune")
+
+    -- A click asks first, and Cancel leaves everything alone.
+    w:click(view.wipe)
+    eq(view.confirm.frame:IsShown(), true, "it asks first")
+    eq(view.question:GetText(), "Reset every setting and all the addon has learned?")
+    eq(Words(view.confirm.yes), "Reset")
+    eq(view.wipeNote:GetText(), "Answer the question below.")
+    check(Waiting(view.wipeNote), "the row says that it is waiting")
+    eq(ns.db.appear, "combat", "and has changed nothing yet")
+    w:click(view.confirm.no)
+    eq(view.confirm.frame:IsShown(), false)
+    eq(view.wipeNote:GetText(), says)
+    check(not Waiting(view.wipeNote))
+    eq(ns.db.appear, "combat", "Cancel leaves everything alone")
+    eq(ns.db.log, true)
+    check(next(ns.db.immune) ~= nil)
+
+    -- One question at a time: the other button's question takes this one's place.
+    w:click(view.wipe)
+    w:click(view.immuneAll)
+    eq(view.question:GetText(), "Clear the list of immune enemies for every skill?")
+    eq(view.wipeNote:GetText(), says, "the row that was waiting no longer is")
+    eq(view.immuneAllNote:GetText(), "Answer the question below.")
+    w:click(view.defaults)
+    eq(view.question:GetText(), "Put the Advanced tab back to how it started?")
+    check(view.immuneAllNote:GetText() ~= "Answer the question below.", "and the same for Defaults")
+    w:click(view.confirm.no)
+
+    -- Yes puts everything back, on every tab.
+    w:click(view.wipe)
+    w:click(view.confirm.yes)
+    eq(view.confirm.frame:IsShown(), false)
+    eq(ns.db.appear, "group")
+    eq(ns.db.corner, "TOPLEFT")
+    eq(ns.db.nameplates, "on")
+    eq(ns.db.log, false)
+    eq(next(ns.db.spells), nil, "no skill is set by hand any more")
+    eq(next(ns.db.immune), nil, "and no enemy is listed as immune")
+    eq(view.log.ticked, false, "the tab shows it")
+    eq(window.log.ticked, false, "in both copies")
+    eq(view.plates.picked, "on")
+    eq(view.immuneAllNote:GetText(), "No kind of enemy is listed as immune to a skill.")
+    eq(view.wipeNote:GetText(), says)
+    eq(w:drain(), "", "the panel says nothing in chat")
+    w:click(view.tabs.display)
+    eq(view.appear.picked, "group")
+    eq(view.zones.TOPLEFT.picked, true)
+    Clean(w)
+end)
+
+test("settings, Advanced tab: every sentence a row can say fits its room, also in letters a third wider", function()
+    for _, wider in ipairs({ 1, 1.2, 1.35 }) do
+        local what = "letters " .. wider .. " times as wide"
+        local w, ns, view = Advanced({ fontWidth = wider })
+        local function Whole(note, text)
+            note.Tell(text)
+            eq(note.textScale or 1, 1, "\"" .. text .. "\" is drawn at full size, with " .. what)
+            check(not note.fitCut, "\"" .. text .. "\" is whole, with " .. what)
+            if note.fitLines then
+                eq(note.maxLines, note.fitLines, "lines \"" .. text .. "\" may take, with " .. what)
+            else
+                check(note:GetStringWidth() <= note.fitRoom + 0.5, "\"" .. text .. "\" is inside its room, with " .. what)
+            end
+        end
+        for _, text in ipairs({
+            "While the icons are off, the addon leaves nameplates alone.",
+            "The addon turns enemy nameplates on when your fight ends.",
+            "The addon turns enemy nameplates on in a moment.",
+            "The game did not let the addon turn enemy nameplates on.",
+            "Enemy nameplates are off, so the icons see fewer enemies.",
+            "The addon reads the enemies near you from their nameplates.",
+            "Without enemy nameplates, the icons see fewer enemies.",
+        }) do
+            Whole(view.platesNote, text)
+        end
+        Whole(view.logNote, "The addon says in chat what it notices.")
+        Whole(view.logNote, "The log is off.")
+        for _, text in ipairs({
+            "This window draws its own buttons and sliders.",
+            "Type /reload to get this window's own controls.",
+            "This window uses the game's own buttons and sliders.",
+            "Type /reload to get the game's own controls back.",
+            "The game's controls fail here, so it draws its own.",
+        }) do
+            Whole(view.plainNote, text)
+        end
+        for _, text in ipairs({
+            "Answer the question below.",
+            "No kind of enemy is listed as immune to a skill.",
+            "1 kind of enemy is listed as immune, for 1 skill.",
+            "888 kinds of enemy are listed as immune, for 88 skills.",
+        }) do
+            Whole(view.immuneAllNote, text)
+        end
+        Whole(view.wipeNote, "Clears every setting and everything the addon has learned.")
+        for _, choice in ipairs(ns.Options.EARLY_CHOICES) do
+            w:click(view.tabs.display)
+            Whole(view.earlyNote, choice.key == 0 and "An effect counts until it has run out."
+                or ("An effect counts as gone " .. choice.label .. " before it runs out."))
+        end
+        view.Refresh()
+        Clean(w)
+    end
+end)
+
+test("settings: every question about a whole tab, a whole list or the whole addon fits its room, also in wider letters",
+    function()
+        for _, wider in ipairs({ 1, 1.2, 1.35 }) do
+            local what = "letters " .. wider .. " times as wide"
+            local w, _, view = Advanced({ fontWidth = wider })
+            w:slash("immune rend")
+            w:advance(0.6)
+            w:drain()
+            local asked = 0
+            local function Asked(button)
+                w:click(button)
+                eq(view.confirm.frame:IsShown(), true, "a question is up")
+                local question = view.question
+                local text = "\"" .. question:GetText() .. "\""
+                eq(question.textScale or 1, 1, text .. " is drawn at full size, with " .. what)
+                check(not question.fitCut, text .. " is whole, with " .. what)
+                check(question:GetStringWidth() <= question.fitRoom + 0.5, text .. " is inside its room, with " .. what)
+                w:click(view.confirm.no)
+                asked = asked + 1
+            end
+            Asked(view.immuneAll)
+            Asked(view.wipe)
+            for _, tab in ipairs({ "advanced", "display", "icons", "spells" }) do
+                w:click(view.tabs[tab])
+                Asked(view.defaults)
+            end
+            eq(asked, 6, "two buttons of the Advanced tab, and Defaults on each of the four tabs")
+            Clean(w)
+        end
+    end)
+
 
 --------------------------------------------------------------------------------
 -- The settings panel: commands, saved choices and things going wrong

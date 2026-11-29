@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.22 is an early draft. It loads and draws its icons in the real
+Version 0.5.23 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.22."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.23."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -149,10 +149,11 @@ addon sees its buff on you out of combat. `/se buff <skill>` does the same by
 hand.
 
 An icon goes back to the green check when its effect has run out. To be told a
-little sooner, so that you can renew the effect before it lapses, type
+little sooner, so that you can renew the effect before it lapses, choose 1, 2
+or 3 seconds under **Recast early** on the Display tab of the settings, or type
 `/se early 1`, `/se early 2` or `/se early 3` (since 0.5.22): an effect then
-counts as gone that many seconds before it runs out. `/se early off` puts that
-back, and off is how the addon starts. See
+counts as gone that many seconds before it runs out. **Off** there, or
+`/se early off`, puts that back, and off is how the addon starts. See
 [An effect that is about to run out](#an-effect-that-is-about-to-run-out).
 
 ### Settings
@@ -161,11 +162,12 @@ Open **Options > AddOns > Status Efficiency**, or type `/se options` for the sam
 panel in a window of its own. The window can be dragged by its title bar and
 opens where you left it. Changes apply straight away and are saved per account.
 
-The panel has three tabs. Every setting is a row of its own: what it is called
+The panel has four tabs. Every setting is a row of its own: what it is called
 on the left, its control on the right, and under them a sentence in plain words
 that says what the setting is doing now. Hover a row's name or its control for
 more. **Defaults**, at the top right, puts the tab that is open back to how it
-started, and asks first.
+started, and asks first. Whatever a chat command can change has a place in the
+panel as well.
 
 The **Display** tab is about whether the icons show, and where:
 
@@ -189,21 +191,12 @@ The **Display** tab is about whether the icons show, and where:
   (the default), which leaves a skill bare while you cannot use it: too close
   or too far, in the wrong stance and the like. Being short of rage, mana or
   energy does not count, and neither does a cooldown.
-- **If nameplates are off**: what the addon does when it finds enemy nameplates
-  switched off, the same setting as `/se nameplates`. It reads the enemies
-  around you from them
-  (see [Without enemy nameplates](#without-enemy-nameplates)).
-  - **Turn them on and tell me** (the default): the addon switches them back
-    on and says so in chat. The game does not allow that during a fight, so
-    then the addon does it when the fight ends.
-  - **Only tell me**: the addon says in chat that they are off, and leaves
-    them off.
-  - **Do nothing**: the addon leaves them off and says nothing.
-
-  The line under the three says what is so right now: that the addon reads the
-  enemies near you from their nameplates, that it turns them on when your
-  fight ends, that the game did not let it, or that they are off and the icons
-  see fewer enemies.
+- **Recast early**: an effect can count as gone a little before it runs out,
+  so that the icon tells you in time to cast the skill again. **Off** (the
+  default) waits until the effect has run out; the other choices are 1, 2 and
+  3 seconds. For a short effect that is at most its second half: 2 seconds for
+  an effect that lasts 4. An effect whose end the addon does not know counts
+  until it is gone. The same setting as `/se early`.
 - **Position.** Nine squares laid out like a button: the four corners, the four
   edges and the middle. Click one to put the icon there.
 - **Size.** A slider from 8 to 48. **Auto** sizes the icon from the button it
@@ -264,6 +257,11 @@ skill's tooltip, the game, what the addon saw in your fights, or you.
   works it out by itself again. What it learned about the skill in your fights
   stays, and so do the enemies found immune to it. **Defaults** on this tab
   does the same for every skill at once.
+- **Forget what it saw** is what the same button reads once none of your
+  changes are left, for a skill the addon has learned something about. It
+  makes the addon forget that (whether your casts leave an effect, how long
+  the effect lasts, how high it stacks) and learn it again as you play, and it
+  asks first. The two clicks together are what `/se auto <skill>` does.
 
 Pressing Enter in a box you did not change leaves the addon's figure the
 addon's own.
@@ -292,6 +290,37 @@ A skill is shown with its own picture, the one on its action button. Where the
 game gives none for the skill, the panel takes the picture of the action slot
 the skill sits in, and shows a question mark only while the game has neither.
 
+The **Advanced** tab holds what is seldom needed. Each of its rows used to be
+a chat command only, and still is one as well:
+
+- **If nameplates are off**: what the addon does when it finds enemy nameplates
+  switched off, the same setting as `/se nameplates`. It reads the enemies
+  around you from them
+  (see [Without enemy nameplates](#without-enemy-nameplates)).
+  - **Turn them on and tell me** (the default): the addon switches them back
+    on and says so in chat. The game does not allow that during a fight, so
+    then the addon does it when the fight ends.
+  - **Only tell me**: the addon says in chat that they are off, and leaves
+    them off.
+  - **Do nothing**: the addon leaves them off and says nothing.
+
+  The line under the three says what is so right now: that the addon reads the
+  enemies near you from their nameplates, that it turns them on when your
+  fight ends, that the game did not let it, or that they are off and the icons
+  see fewer enemies. While the icons are turned off the row is greyed out,
+  since the addon then leaves nameplates alone.
+- **Log in chat**: while this is ticked, the addon says in chat what it
+  notices as it happens, for tracking down a problem. The same as `/se log`.
+- **Plain controls**: tick this to have the panel draw its own buttons, tick
+  boxes and sliders in place of the game's. The same as `/se plain`. The
+  change shows after you type `/reload`, and the row says so until then.
+- **Immune enemies**: **Clear every list** empties the list of immune enemies
+  for every skill at once, like `/se immune forget`. The line under it says
+  how many kinds of enemy are listed, and for how many skills. It asks first.
+- **The whole addon**: **Reset everything** puts every setting on every tab
+  back to how it started and clears everything the addon has learned, like
+  `/se reset`. It asks first.
+
 The panel uses the game's own buttons, tick boxes and slider where they work.
 It looks after the rest by itself:
 
@@ -308,7 +337,8 @@ It looks after the rest by itself:
 - If this client cannot make a box to type in, the panel shows the number as
   plain words and says which chat command changes it.
 
-To have the plainer controls anyway, type `/se plain` and then `/reload`.
+To have the plainer controls anyway, tick **Plain controls** on the Advanced
+tab or type `/se plain`, and then type `/reload`.
 
 ### Commands
 
@@ -321,7 +351,7 @@ line saying so (since 0.5.17; it used to print the whole list of commands).
 | Command | What it does |
 | --- | --- |
 | `/se` | Lists the commands. The first line gives the version of the addon. |
-| `/se options` | Opens or closes the settings window. `/se options display`, `/se options icons` and `/se options skills` open it on that tab. |
+| `/se options` | Opens or closes the settings window. `/se options display`, `/se options icons`, `/se options skills` and `/se options advanced` open it on that tab. |
 | `/se on`, `/se off` | Turns the icons on or off. |
 | `/se when <always\|combat\|group>` | When the icons appear: always, only while you are in combat, or while you or someone in your group close by is in combat (the default). `party` and `raid` work for `group`. |
 | `/se usable <on\|off>` | `on` (the default) shows an icon only on a skill you can use right now. `off` shows it on every skill. |

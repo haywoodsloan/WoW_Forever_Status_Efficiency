@@ -148,6 +148,27 @@ local USABLE_CHOICES = {
 }
 Options.USABLE_CHOICES = USABLE_CHOICES
 
+--- "1 kind of enemy is", "3 skills".
+local function Many(count, one, more)
+    return count .. " " .. (count == 1 and one or more)
+end
+
+-- How long before an effect runs out it counts as gone already, so that its
+-- skill's icon says in time that the skill is worth casting again: whole
+-- seconds, 0 for not at all, the same setting as /se early.
+local EARLY_CHOICES = {
+    { key = 0, label = "Off", width = 57, tip = "Off",
+        body = "An effect counts until it has run out. Only then does its skill's icon tell you to cast the skill "
+            .. "again." },
+}
+for seconds = 1, ns.EARLY_MAX do
+    local label = Many(seconds, "second", "seconds")
+    EARLY_CHOICES[#EARLY_CHOICES + 1] = { key = seconds, label = label, width = floor(288 / ns.EARLY_MAX),
+        tip = label, body = "An effect counts as gone " .. label .. " before it runs out, so its skill's icon tells "
+            .. "you that much sooner to cast the skill again." }
+end
+Options.EARLY_CHOICES = EARLY_CHOICES
+
 -- What the addon does when it finds enemy nameplates switched off, which it
 -- reads the enemies around you from: the three of ns.NAMEPLATE_CHOICES.
 -- `words` ends the sentence "When enemy nameplates are off, the addon ...",
@@ -1037,7 +1058,7 @@ function Options.UpdateSampling()
         local view = views[i]
         if view.pages[view.tab]:IsVisible() then
             open = true
-            sampling = sampling or view.tab ~= "spells"
+            sampling = sampling or view.tab == "display" or view.tab == "icons"
         end
     end
     ns.SetWatching(open)
@@ -1404,24 +1425,25 @@ local function BuildDisplay(view, page)
     usableNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control + 24, -189)
     view.usableNote = usableNote
 
-    -- Enemy nameplates: the addon reads the enemies around you from them. One
-    -- setting says what it does when they are off, the same as /se nameplates,
-    -- and the sentence under it says what is so right now.
-    view.platesLabel = RowLabel(page, "If nameplates are off", L.label, -224, labelRoom,
-        "The addon reads the enemies around you from their nameplates. While enemy nameplates are off, a skill "
-            .. "that hits every enemy around you is only checked on your target, your focus, the enemy under your "
-            .. "mouse, the enemy the game picks for you and your party's targets. Choose what the addon does when it "
-            .. "finds them off.")
-    local plates = Segmented(page, PLATES_CHOICES)
-    plates.frame:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, -224)
-    plates.onPick = function(key)
-        ns.SetNameplates(key)
-        Options.RefreshAll()
+    -- An effect can count as gone a little before it runs out, so that the
+    -- icon says in time to renew it: the same setting as /se early. The
+    -- sentence under it says what is so right now.
+    view.earlyLabel = RowLabel(page, "Recast early", L.label, -224, labelRoom,
+        "The icon of a skill can tell you to cast the skill again a little before its effect runs out, so that you "
+            .. "can renew the effect in time. Choose how long before. For a short effect that is at most its second "
+            .. "half: 2 seconds for an effect that lasts 4. An effect whose end the addon does not know counts until "
+            .. "it is gone.")
+    local early = Segmented(page, EARLY_CHOICES)
+    early.frame:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, -224)
+    early.onPick = function(seconds)
+        Change(function()
+            ns.SetEarly(seconds)
+        end)
     end
-    view.plates = plates
-    local platesNote = Note(page, wide)
-    platesNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, -224 - NOTE_DROP)
-    view.platesNote = platesNote
+    view.early = early
+    local earlyNote = Note(page, wide)
+    earlyNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, -224 - NOTE_DROP)
+    view.earlyNote = earlyNote
 
     view.sizeHeading = Heading(page, "Position and size", -270)
 
@@ -1483,47 +1505,13 @@ local function BuildDisplay(view, page)
         end
     end
 
-    --- The row for enemy nameplates: the choice, and what is so right now. With
-    --- `again` it only speaks when something changed since it last did.
-    local platesSeen
-    local function RefreshPlates(again)
-        local choice, state, shown = ns.db.nameplates, ns.KeepsNameplates(), ns.EnemyPlates()
-        local on, fighting = ns.db.enabled and true or false, ns.InCombat() and true or false
-        local seen = concat({ tostring(choice), tostring(state), tostring(shown), tostring(on),
-            tostring(fighting) }, "/")
-        if again and seen == platesSeen then
-            return
-        end
-        platesSeen = seen
-        plates.Set(choice)
-        plates.Enable(on)
-        if not on then
-            -- With the icons turned off the addon does nothing by itself.
-            platesNote.Tell("While the icons are off, the addon leaves nameplates alone.")
-        elseif state == "later" then
-            -- The game lets no addon change this in a fight.
-            platesNote.Tell("The addon turns enemy nameplates on "
-                .. (fighting and "when your fight ends." or "in a moment."), WARN)
-        elseif state == "refused" then
-            platesNote.Tell("The game did not let the addon turn enemy nameplates on.", WARN)
-        elseif shown == false then
-            platesNote.Tell("Enemy nameplates are off, so the icons see fewer enemies.", WARN)
-        elseif state == "on" then
-            platesNote.Tell("The addon reads the enemies near you from their nameplates.")
-        else
-            platesNote.Tell("Without enemy nameplates, the icons see fewer enemies.")
-        end
-    end
-
-    -- The bars may only have been read a moment after the panel opened, and the
-    -- game's setting for nameplates can change behind it: a key, a fight ending.
+    -- The bars may only have been read a moment after the panel opened.
     local waited = 0
     page:SetScript("OnUpdate", function(_, elapsed)
         waited = waited + (type(elapsed) == "number" and elapsed or 0)
         if waited >= 0.5 then
             waited = 0
             ns.Guard(RefreshFaces)
-            ns.Guard(RefreshPlates, true)
         end
     end)
 
@@ -1533,13 +1521,18 @@ local function BuildDisplay(view, page)
         off.Tell(on and "" or "The icons are turned off.")
         appear.Set(ns.db.appear)
         usable.Set(ns.db.usableOnly and "usable" or "always")
-        -- Neither changes anything while the icons are off.
+        -- None of them changes anything while the icons are off.
         appear.Enable(on)
         usable.Enable(on)
         usableNote.Tell(ns.db.usableOnly
             and "A skill that is only waiting for rage, mana, energy or its cooldown keeps its icon." or "")
         Dim(usableNote, not on)
-        RefreshPlates()
+        local seconds = ns.db.early
+        early.Set(seconds)
+        early.Enable(on)
+        earlyNote.Tell(seconds == 0 and "An effect counts until it has run out."
+            or ("An effect counts as gone " .. Many(seconds, "second", "seconds") .. " before it runs out."))
+        Dim(earlyNote, not on)
 
         local corner = ns.db.corner
         grid.Set(corner)
@@ -2376,6 +2369,23 @@ local function Headline(info)
     return group.word .. ": " .. ON_BY_KEY[Skill.On(info)].words .. ", " .. Short(duration)
 end
 
+-- The button at the foot of a skill's pane, and the line beside it: with
+-- changes of yours to the skill, with none but something the addon has
+-- learned about it, and with neither.
+local RESET_SAYS = {
+    yours = { label = "Reset this skill", note = "You have changed this skill.",
+        body = "Undoes every change you made to this skill, so that the addon decides everything about it again. "
+            .. "What the addon has learned about the skill in your fights is kept: once nothing of yours is left, "
+            .. "this button can clear that as well." },
+    learned = { label = "Forget what it saw", note = "The addon has seen you use this skill.",
+        body = "Makes the addon forget what it has learned about this skill from seeing you use it: whether your "
+            .. "casts leave an effect, how long the effect lasts and how high it stacks. It learns all of that "
+            .. "again as you play. You are asked to confirm first." },
+}
+RESET_SAYS.none = { label = RESET_SAYS.yours.label, note = "You have not changed this skill.",
+    body = RESET_SAYS.yours.body }
+Options.RESET_SAYS = RESET_SAYS
+
 --- Takes your own choices for a skill away again. What the addon is following
 --- of its effect stays, like what it learned in play, except another player's
 --- effect that only counted because of those choices. `info` is nil for a skill
@@ -2841,20 +2851,32 @@ local function BuildPane(view, page)
     Tip(forget, "Clear list", "Empties the list of enemies that are immune to this skill, including the ones you "
         .. "added yourself. You are asked to confirm first.")
 
-    -- Back to what the addon works out by itself.
-    local reset = PushButton(pane, RESET_WIDTH, 22, "Reset this skill")
+    -- Back to what the addon works out by itself: first your own changes
+    -- go. With none of those left, the same button makes the addon forget
+    -- what it has learned about the skill, which it asks about first. The
+    -- two together are what /se auto does.
+    local reset = PushButton(pane, RESET_WIDTH, 22, RESET_SAYS.yours.label)
     reset:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", 0, 4)
     OnClick(reset, function()
         local info = pane.info
-        if info and ns.db.spells[info.name] then
+        if not info then
+            return
+        end
+        local skill = info.name
+        if ns.db.spells[skill] then
             Settled()
-            Unchoose(info.name, info)
+            Unchoose(skill, info)
             SpellChanged()
+        elseif ns.db.learned[skill] then
+            view.Ask("learned", "Forget what the addon saw of " .. skill .. "?", "Forget", function()
+                Settled()
+                ns.db.learned[skill] = nil
+                SpellChanged()
+            end)
+            view.Refresh() -- the line beside the button says that it is waiting for the answer
         end
     end)
-    Tip(reset, "Reset this skill",
-        "Undoes every change you made to this skill, so that the addon decides everything about it again. What the "
-            .. "addon has learned about the skill in your fights is kept.")
+    Tip(reset, RESET_SAYS.yours.label, RESET_SAYS.yours.body)
     local resetNote = Note(pane, width - RESET_WIDTH - 12, 2)
     resetNote:SetJustifyV("MIDDLE")
     resetNote:SetPoint("LEFT", pane, "BOTTOMLEFT", 0, 15)
@@ -2865,6 +2887,7 @@ local function BuildPane(view, page)
         if name1 ~= name2 then
             Settled()
             view.Unask("immune") -- a question about the skill that was picked
+            view.Unask("learned")
             if lasts and lasts:HasFocus() then
                 lasts:ClearFocus()
             end
@@ -2984,9 +3007,20 @@ local function BuildPane(view, page)
         immuneArea.tipTitle = #kinds > 0 and ("Immune to " .. info.name) or nil
         immuneArea.tipLines = ImmuneLines(kinds)
 
-        local yours = user ~= nil
-        Able(reset, yours)
-        resetNote.Tell(yours and "You have changed this skill." or "You have not changed this skill.")
+        -- The button undoes your changes while there are any, and then offers to
+        -- forget what the addon has learned, while there is anything of that.
+        local says = RESET_SAYS[user ~= nil and "yours" or (ns.db.learned[info.name] ~= nil and "learned" or "none")]
+        if view.asking == "learned" and says ~= RESET_SAYS.learned then
+            view.Unask("learned") -- nothing is left to ask about
+        end
+        reset.SetLabel(says.label)
+        reset.tipTitle, reset.tipBody = says.label, says.body
+        Able(reset, says ~= RESET_SAYS.none)
+        if view.asking == "learned" then
+            resetNote.Tell("Answer the question below.", WARN)
+        else
+            resetNote.Tell(says.note)
+        end
     end
 
     pane.icon, pane.name, pane.summary = icon, name, summary
@@ -3519,29 +3553,247 @@ local function BuildSpells(view, page)
 end
 
 --------------------------------------------------------------------------------
+-- The Advanced tab: what the addon does about the game's own settings, help
+-- with a problem, and starting over. Whatever a chat command can change has
+-- a place in the panel, and these are the ones that are seldom needed.
+--------------------------------------------------------------------------------
+
+--- True when some control of the panel is one of the game's own.
+local function GameDrawn()
+    for _, how in pairs(notes.controls) do
+        if how == "game" then
+            return true
+        end
+    end
+    return false
+end
+
+-- Where the rows of the tab start, from the top of the page.
+local ADVANCED_ROWS = { plates = -40, log = -126, plain = -156, immune = -226, wipe = -274 }
+
+local function BuildAdvanced(view, page)
+    local labelRoom = L.control - L.label - 10
+    local wide = L.right - L.control
+    local rows = ADVANCED_ROWS
+
+    Heading(page, "Enemy nameplates", -12)
+
+    -- Enemy nameplates: the addon reads the enemies around you from them. One
+    -- setting says what it does when they are off, the same as /se nameplates,
+    -- and the sentence under it says what is so right now.
+    view.platesLabel = RowLabel(page, "If nameplates are off", L.label, rows.plates, labelRoom,
+        "The addon reads the enemies around you from their nameplates. While enemy nameplates are off, a skill "
+            .. "that hits every enemy around you is only checked on your target, your focus, the enemy under your "
+            .. "mouse, the enemy the game picks for you and your party's targets. Choose what the addon does when it "
+            .. "finds them off.")
+    local plates = Segmented(page, PLATES_CHOICES)
+    plates.frame:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.plates)
+    plates.onPick = function(key)
+        ns.SetNameplates(key)
+        Options.RefreshAll()
+    end
+    view.plates = plates
+    local platesNote = Note(page, wide)
+    platesNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.plates - NOTE_DROP)
+    view.platesNote = platesNote
+
+    view.problemHeading = Heading(page, "Finding a problem", -98)
+
+    -- A running log in chat, the same as /se log.
+    view.logLabel = RowLabel(page, "Log in chat", L.label, rows.log, labelRoom,
+        "For tracking down a problem. While this is ticked, the addon says in chat what it notices as it happens: "
+            .. "your casts, the effects it sees come and go, and what it makes of them.")
+    local log = TickBox(page, "")
+    log.frame:SetPoint("LEFT", page, "TOPLEFT", L.control, rows.log - 10)
+    log.onChange = function(ticked)
+        ns.db.log = ticked
+        Options.RefreshAll()
+    end
+    Tip(log.frame, "Log in chat")
+    view.log = log
+    local logNote = Note(page, wide - 40)
+    logNote:SetPoint("LEFT", page, "TOPLEFT", L.control + 40, rows.log - 10)
+    view.logNote = logNote
+
+    -- This window's own buttons in place of the game's, the same as /se plain.
+    view.plainLabel = RowLabel(page, "Plain controls", L.label, rows.plain, labelRoom,
+        "This window uses the game's own buttons, tick boxes and sliders. Tick this to have it draw its own "
+            .. "instead, which it also does by itself where the game's are missing or do not work. A change shows "
+            .. "after you type /reload.")
+    local plain = TickBox(page, "")
+    plain.frame:SetPoint("LEFT", page, "TOPLEFT", L.control, rows.plain - 10)
+    plain.onChange = function(ticked)
+        ns.db.plain = ticked
+        Options.RefreshAll()
+    end
+    Tip(plain.frame, "Plain controls")
+    view.plain = plain
+    local plainNote = Note(page, wide - 40)
+    plainNote:SetPoint("LEFT", page, "TOPLEFT", L.control + 40, rows.plain - 10)
+    view.plainNote = plainNote
+
+    view.overHeading = Heading(page, "Starting over", -198)
+
+    -- The lists of immune enemies, for every skill at once: /se immune forget.
+    view.immuneLabel = RowLabel(page, "Immune enemies", L.label, rows.immune, labelRoom,
+        "The addon keeps a list of the kinds of enemy each skill does nothing to, so that an icon never tells you "
+            .. "to use the skill on one of them. This clears the list of every skill at once. The Skills tab shows "
+            .. "the list of one skill and can clear only that.")
+    local immune = PushButton(page, RESET_WIDTH, 22, "Clear every list")
+    immune:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.immune)
+    OnClick(immune, function()
+        view.Ask("immuneAll", "Clear the list of immune enemies for every skill?", "Clear", function()
+            ns.ForgetImmune()
+            Options.RefreshAll()
+        end)
+        view.Refresh() -- the row says that it is waiting for the answer
+    end)
+    Tip(immune, "Clear every list", "Empties the list of immune enemies for every skill, including the enemies you "
+        .. "added yourself. You are asked to confirm first.")
+    view.immuneAll = immune
+    local immuneNote = Note(page, wide)
+    immuneNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.immune - NOTE_DROP - 2)
+    view.immuneAllNote = immuneNote
+
+    -- Everything at once, the same as /se reset.
+    view.wipeLabel = RowLabel(page, "The whole addon", L.label, rows.wipe, labelRoom,
+        "Puts every setting on every tab back to how it started, and clears everything the addon has learned "
+            .. "about your skills and about immune enemies.")
+    local wipe = PushButton(page, RESET_WIDTH, 22, "Reset everything")
+    wipe:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.wipe)
+    OnClick(wipe, function()
+        view.Ask("everything", "Reset every setting and all the addon has learned?", "Reset", function()
+            view.editing = nil
+            ns.ResetSettings()
+            Options.PlaceWindow()
+            Options.RefreshAll()
+        end)
+        view.Refresh()
+    end)
+    Tip(wipe, "Reset everything", "Puts every setting back to how it started and clears everything the addon has "
+        .. "learned. You are asked to confirm first.")
+    view.wipe = wipe
+    local wipeNote = Note(page, wide)
+    wipeNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.wipe - NOTE_DROP - 2)
+    view.wipeNote = wipeNote
+
+    --- Brings the tab up to date. With `again` it only does so when something
+    --- it shows has changed since it last did: the game's settings can change
+    --- behind the panel (a key, a fight ending), and so can the addon's (a
+    --- chat command).
+    local shown
+    function view.RefreshAdvanced(again)
+        local on, fighting = ns.db.enabled and true or false, ns.InCombat() and true or false
+        local choice, keeps, plated = ns.db.nameplates, ns.KeepsNameplates(), ns.EnemyPlates()
+        local logging, wants = ns.db.log == true, ns.db.plain == true
+        local names = Spells:ImmuneSpells()
+        local kinds = 0
+        for i = 1, #names do
+            kinds = kinds + #Spells:ImmuneKinds(names[i])
+        end
+        local now = concat({ tostring(on), tostring(fighting), tostring(choice), tostring(keeps), tostring(plated),
+            tostring(logging), tostring(wants), kinds, #names, tostring(view.asking) }, "/")
+        if again and now == shown then
+            return
+        end
+        shown = now
+
+        plates.Set(choice)
+        plates.Enable(on)
+        if not on then
+            -- With the icons turned off the addon does nothing by itself.
+            platesNote.Tell("While the icons are off, the addon leaves nameplates alone.")
+        elseif keeps == "later" then
+            -- The game lets no addon change this in a fight.
+            platesNote.Tell("The addon turns enemy nameplates on "
+                .. (fighting and "when your fight ends." or "in a moment."), WARN)
+        elseif keeps == "refused" then
+            platesNote.Tell("The game did not let the addon turn enemy nameplates on.", WARN)
+        elseif plated == false then
+            platesNote.Tell("Enemy nameplates are off, so the icons see fewer enemies.", WARN)
+        elseif keeps == "on" then
+            platesNote.Tell("The addon reads the enemies near you from their nameplates.")
+        else
+            platesNote.Tell("Without enemy nameplates, the icons see fewer enemies.")
+        end
+
+        log.Set(logging)
+        logNote.Tell(logging and "The addon says in chat what it notices." or "The log is off.")
+
+        -- The window is built once, so a change only shows after a reload.
+        local game = GameDrawn()
+        plain.Set(wants)
+        if wants and not game then
+            plainNote.Tell("This window draws its own buttons and sliders.")
+        elseif wants then
+            plainNote.Tell("Type /reload to get this window's own controls.", WARN)
+        elseif game then
+            plainNote.Tell("This window uses the game's own buttons and sliders.")
+        elseif view.builtPlain then
+            plainNote.Tell("Type /reload to get the game's own controls back.", WARN)
+        else
+            plainNote.Tell("The game's controls fail here, so it draws its own.")
+        end
+
+        Able(immune, kinds > 0)
+        if view.asking == "immuneAll" then
+            immuneNote.Tell("Answer the question below.", WARN)
+        elseif kinds == 0 then
+            immuneNote.Tell("No kind of enemy is listed as immune to a skill.")
+        else
+            immuneNote.Tell(Many(kinds, "kind of enemy is", "kinds of enemy are") .. " listed as immune, for "
+                .. Many(#names, "skill", "skills") .. ".")
+        end
+
+        if view.asking == "everything" then
+            wipeNote.Tell("Answer the question below.", WARN)
+        else
+            wipeNote.Tell("Clears every setting and everything the addon has learned.")
+        end
+
+        view.Foot("Each of these also has a chat command. Type /se for the list.")
+    end
+
+    local waited = 0
+    page:SetScript("OnUpdate", function(_, elapsed)
+        waited = waited + (type(elapsed) == "number" and elapsed or 0)
+        if waited >= 0.5 then
+            waited = 0
+            ns.Guard(view.RefreshAdvanced, true)
+        end
+    end)
+end
+
+--------------------------------------------------------------------------------
 -- The panel: tabs, a page under each, and a strip along the bottom
 --------------------------------------------------------------------------------
 
 -- `ask` is the question before a tab is put back to how it started.
 local TABS = {
-    { key = "display", label = "Display", ask = "Put everything on the Display tab back to how it started?" },
+    { key = "display", label = "Display", ask = "Put the Display tab back to how it started?" },
     { key = "icons", label = "Icons", ask = "Put the three icons back to how they started?" },
     { key = "spells", label = "Skills", ask = "Undo every change you made to your skills?" },
+    { key = "advanced", label = "Advanced", ask = "Put the Advanced tab back to how it started?" },
 }
 local TAB_WIDTH = 84
 
 -- The names a tab goes by: its own, and the ones from before there were three.
-local TAB_KEYS = { display = "display", appearance = "display", icons = "icons", spells = "spells", skills = "spells" }
+local TAB_KEYS = { display = "display", appearance = "display", icons = "icons", spells = "spells", skills = "spells",
+    advanced = "advanced" }
 Options.TAB_KEYS = TAB_KEYS
 
--- How the Display tab starts out. (The same values as a new player's settings.)
+-- How the Display and Advanced tabs start out. (The same values as a new
+-- player's settings.)
 local DEFAULTS = {
     enabled = true,
     appear = "group",
     usableOnly = true,
-    nameplates = "on",
+    early = 0,
     corner = "TOPLEFT",
     size = 0,
+    nameplates = "on",
+    log = false,
+    plain = false,
 }
 Options.DEFAULTS = DEFAULTS
 
@@ -3551,7 +3803,7 @@ local RESETS = {
         ns.SetEnabled(DEFAULTS.enabled)
         ns.SetAppear(DEFAULTS.appear)
         ns.SetUsableOnly(DEFAULTS.usableOnly)
-        ns.SetNameplates(DEFAULTS.nameplates)
+        ns.SetEarly(DEFAULTS.early)
         ns.db.corner = DEFAULTS.corner
         ns.db.size = DEFAULTS.size
     end,
@@ -3573,13 +3825,19 @@ local RESETS = {
         end
         ns.MarkBarsDirty()
     end,
+    -- The lists of immune enemies and what the addon learned are not settings: they stay.
+    advanced = function()
+        ns.SetNameplates(DEFAULTS.nameplates)
+        ns.db.log = DEFAULTS.log
+        ns.db.plain = DEFAULTS.plain
+    end,
 }
 
 --- Fills `host` with the panel and returns a view. `chrome` says where things
 --- go: { tabsOn, tabsX, tabsY, lineAt, backed, pageTop, defaultsX, defaultsY,
 --- defaultsHeight }.
 local function Build(host, chrome)
-    local view = { host = host, tab = "display", tabs = {}, pages = {} }
+    local view = { host = host, tab = "display", tabs = {}, pages = {}, builtPlain = ns.db.plain == true }
     local asks = {}
 
     for index = 1, #TABS do
@@ -3707,6 +3965,7 @@ local function Build(host, chrome)
     BuildDisplay(view, view.pages.display)
     BuildIcons(view, view.pages.icons)
     BuildSpells(view, view.pages.spells)
+    BuildAdvanced(view, view.pages.advanced)
 
     --- Puts away whatever was half done when the panel closes or the tab changes.
     function view.Settle()
@@ -3743,6 +4002,8 @@ local function Build(host, chrome)
             view.RefreshSpells(false)
         elseif view.tab == "icons" then
             view.RefreshIcons()
+        elseif view.tab == "advanced" then
+            view.RefreshAdvanced()
         else
             view.RefreshDisplay()
         end
