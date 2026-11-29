@@ -55,6 +55,11 @@
 --     is put in the books as one that is in doubt, with the likelier of the
 --     two as the best guess, which is what the icon shows until something
 --     settles it (see "Two answers at once").
+--   * A game that says such words would have said one of a cast it turned
+--     away. So a cast it said nothing of, and showed nothing of in the frame
+--     it was announced in, has not been answered yet: a change on the unit
+--     a little later that could be its effect arriving is the cast landing
+--     late (see "Landing late").
 --
 -- The books do not care whether a unit is an enemy carrying your debuffs or
 -- you carrying your buffs: Core.lua decides which unit a spell is judged on.
@@ -137,9 +142,9 @@ local pending = {} -- casts inside their grace period, oldest first
 local guests = {} -- casts by people in your group that could leave an effect of one of your spells
 -- Casts of yours that are held to the frame they were announced in, kept a
 -- little longer than their wait: { cast, till }. A change that comes too late
--- for one is no longer its landing. It is noted in the saved report all the
--- same, so that it can be checked there that the game does not show landings
--- that late.
+-- for one is noted in the saved report, so that it can be read there how
+-- often the game shows a landing that late. Whether it is taken for the
+-- landing is told under "Landing late".
 local echoes = {}
 local sent = {} -- cast id -> snapshot taken when the cast was sent
 local lastSent -- newest snapshot, for casts whose id cannot be matched
@@ -154,6 +159,8 @@ local holders = {} -- unit key -> the cast it was put down to
 -- were heard under that name }
 local endings = {}
 local heard = {} -- kind of unit token -> true once it has reported a change while details were hidden
+local voiced = false -- the game has been heard to say what an attack did to a unit: it would have said so of a cast it turned away
+local told = false -- a change was reported with its kind (effects added, or renewed) while details were hidden: see Tracker:Tells
 -- What the game has said of a unit and a spell of yours (see "Immune units").
 -- immune[unit key][spell name] = { till, times, since, ... }: it said
 --     "immune" as that spell was cast at the unit, which is taken to be
@@ -931,8 +938,81 @@ local function Witness(cast, key, unit, when, fresh)
     ns.Log("%s: the unit's effects changed %.2fs after the cast, so it landed", name, when - cast.time)
 end
 
+--------------------------------------------------------------------------------
+-- Landing late
+--
+-- A skill whose landings show in the frame of its cast is held to that frame
+-- (see Spells:Wait), because a change a moment after a cast that missed used
+-- to pass for the cast landing. That was the rule of a game that said nothing
+-- of a miss. One that says "miss", "dodge", "parry" or "immune" of the unit
+-- has answered such a cast in a word. So where the game is heard to say what
+-- attacks do, a cast that got no word and showed nothing in its frame has not
+-- been answered at all: the game's answer is late, as it now and then is. In
+-- the fights this was read from it came a tenth of a second to half a second
+-- behind, about once in four hundred casts, and in a session that lagged ten
+-- times over in three minutes.
+--
+-- Such a cast is given until its echo is over (see ECHO). The first change on
+-- one of its units within that time that could be its effect arriving is the
+-- cast landing:
+--
+--   * a report that only renewed effects, or
+--   * a report that only added effects, on a unit that did not carry the
+--     effect when the cast went off.
+--
+-- A report that does not tell which it was is not taken for it. On a client
+-- that has never told the kinds apart no cast is given the time: nothing it
+-- reports could be taken for the landing. Nor is a change taken for it that
+-- comes after the game turned something else away on the unit in the
+-- meantime: its word may be the cast's answer, as late as the change is.
+--
+-- This is for a cast at one enemy, and for one at every enemy near you while
+-- you fight alone (Core.lua says which it is: `patient`). The first went off
+-- within reach of its target, so with no word against it it landed. The
+-- second need not have reached anybody, and in a group the effects on an
+-- enemy change all the time for reasons that are not yours. And once a cast
+-- showed in its frame on one of its units, the game's answer was on time:
+-- what did not show then was not reached.
+--------------------------------------------------------------------------------
+
+--- True while a unit a cast went to could still show the cast landing late:
+--- its reports are all there is to go by (its effects cannot be counted),
+--- they can be relied on and it is still in sight, the game has neither
+--- shown nor said anything of the cast there, and nothing has been turned
+--- away there since.
+local function Belated(unit)
+    return unit.watched == true and unit.trusted == true and not unit.counts and not unit.lost and not unit.far
+        and not unit.signal and not unit.settled and not unit.words and not unit.shut
+end
+
+--- True while a cast that nothing answered in its frame is given a little
+--- longer, at `when`: see "Landing late".
+local function Lingers(cast, when)
+    if not cast.till or cast.over or when > cast.till or not voiced or not told then
+        return false
+    end
+    local open = false
+    for _, unit in pairs(cast.units) do
+        if unit.settled or (unit.signal and unit.signal <= cast.ends) then
+            return false -- the game's answer was on time
+        end
+        open = open or Belated(unit)
+    end
+    return open
+end
+
+--- True when a change reported on a unit at `when`, after the wait of the
+--- cast was over, is taken for the cast landing there late. `fresh` is the
+--- kind of change the report told.
+local function LandsLate(cast, unit, when, fresh)
+    if not Lingers(cast, when) or not Belated(unit) then
+        return false
+    end
+    return fresh == false or (fresh == true and not unit.had)
+end
+
 --- A cast went off.
---- spell = { name, info, tracked, area, duration, forced, wait, sharp, loose, atOnce, learning, most }
+--- spell = { name, info, tracked, area, duration, forced, wait, sharp, loose, atOnce, learning, most, patient }
 ---   info      what Spells:Get gave for the spell
 ---   most      how many times over its effect can be on one unit, for one
 ---             that stacks
@@ -949,6 +1029,8 @@ end
 ---             unit, said in that moment, can be about the cast
 ---   learning  it has no icon, but is listened for all the same: that is how
 ---             a spell earns one, or earns back the one it lost
+---   patient   a cast of it that nothing answers in its frame may still land
+---             a little later (see "Landing late")
 function Tracker:Succeeded(snapshot, spell, now)
     local name = spell.name
     local cast = {
@@ -1030,6 +1112,9 @@ function Tracker:Succeeded(snapshot, spell, now)
             cast.from = max(cast.from, now - spell.wait - SLACK)
             if spell.tracked then
                 echoes[#echoes + 1] = { cast = cast, till = now + ECHO }
+                if spell.patient then
+                    cast.till = now + ECHO -- see "Landing late"
+                end
             end
         end
     end
@@ -1222,21 +1307,31 @@ function Tracker:Changed(key, when, fresh)
             return
         end
     end
-    local cast = newest or spare
-    if cast then
-        Witness(cast, key, cast.units[key], when, fresh)
-    end
-    -- Too late for a cast that is held to its frame, and showed nothing there?
+    -- A cast that is held to its frame and showed nothing there comes next:
+    -- before one that only gets what nobody else is waiting for. Where the
+    -- cast is still given time and the change could be its effect arriving,
+    -- the change is its landing (see "Landing late"). Otherwise it came too
+    -- late for the cast, and the first such change is kept in the saved
+    -- report and no more.
+    local landed
     for i = #echoes, 1, -1 do
         local echo = echoes[i]
         local late = echo.cast
         local unit = late.units[key]
         if unit and when > late.ends and when <= echo.till then
-            remove(echoes, i)
-            if not late.shown and not late.hit and not unit.settled and not unit.refused then
+            if not newest and not landed and LandsLate(late, unit, when, fresh) then
+                landed = late
+                Witness(late, key, unit, when, fresh)
+                ns.NoteLate(late, when - late.time, fresh, true)
+            elseif not echo.noted and not late.shown and not late.hit and not unit.settled and not unit.refused then
+                echo.noted = true
                 ns.NoteLate(late, when - late.time, fresh)
             end
         end
+    end
+    local cast = newest or (not landed and spare)
+    if cast then
+        Witness(cast, key, cast.units[key], when, fresh)
     end
 end
 
@@ -1309,10 +1404,16 @@ function Tracker:Said(key, when, word)
             missedAt[key] = when
         end
     end
+    voiced = true
     local found, two
     for i = #pending, 1, -1 do
         local cast = pending[i]
         local unit = cast.kind == "debuff" and cast.units[key]
+        if unit and cast.till and when - cast.time > MOMENT and when <= cast.till then
+            -- Something was turned away there while the cast is still given
+            -- time to show: that may be the cast's answer, come late.
+            unit.shut = true
+        end
         if unit and when - cast.time <= MOMENT and cast.time - when <= MOMENT then
             Word(unit, word)
             if not refusal then
@@ -1352,6 +1453,7 @@ end
 --- (see "Immune units"). It is held against the unit's marks once the moment
 --- of it is over, when everything else said in that moment has been taken in.
 function Tracker:Hit(key, when)
+    voiced = true
     local said = Spoken(key)
     said.hit = when
     if not said.fresh then
@@ -1548,6 +1650,13 @@ end
 --- nothing after a cast is known to have gained nothing.
 function Tracker:Heard(kind)
     heard[kind] = true
+end
+
+--- The client has been seen to say what kind of change it reported, effects
+--- added or effects renewed, while effect details were hidden. Only such a
+--- client can show a cast landing late (see "Landing late").
+function Tracker:Tells()
+    told = true
 end
 
 --- True while a cast is waiting to be judged: one of this kind ("debuff" or
@@ -2002,9 +2111,15 @@ function Tracker:Update(now, seen, engaged, direct)
             local sample = seen[key]
             if not unit.lost and (sample == nil or (unit.watched and not ns.InSight(key, unit.via))) then
                 unit.lost = true
-                Lose(cast, key, unit)
+                if not cast.lingered then
+                    -- (A cast that is only still here to hear of a late
+                    -- landing is owed no more than it was when its frame
+                    -- was over.)
+                    Lose(cast, key, unit)
+                end
             end
             local countable = unit.pre ~= nil and sample ~= nil and sample ~= false
+            unit.counts = countable or nil
             if not unit.settled and countable then
                 local gained = Gained(unit.pre, sample, key)
                 if gained then
@@ -2033,8 +2148,13 @@ function Tracker:Update(now, seen, engaged, direct)
                 waiting = true
             end
         end
+        if not held and finishing and Lingers(cast, now) then
+            held = true -- nothing has answered it yet: see "Landing late"
+            cast.lingered = true
+        end
         if not held and (finishing or not waiting) then
             Finish(cast, now, engaged)
+            cast.over = true
             remove(pending, i)
         else
             i = i + 1
@@ -2457,6 +2577,8 @@ function Tracker:Reset()
         end
     end
     sweepAt = 0
+    voiced = false
+    told = false
 end
 
 --- Live records, for /se debug: { { key, name, left, how, stacks } ... }.

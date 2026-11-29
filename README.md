@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.23 is an early draft. It loads and draws its icons in the real
+Version 0.5.24 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.23."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.24."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -877,6 +877,32 @@ client still allows, best first:
    in the record (see below), so that it can be checked afterwards that no
    landing was turned away.
 
+   Since 0.5.24 there is one case in which a later change is the cast after
+   all. Now and then the game shows a landing a split second late: in the
+   fights this was read from, a tenth of a second to half a second after the
+   cast, about once in four hundred casts, and far more often while the game
+   lagged. Such a cast used to be taken for a miss, and the button stayed
+   green over an effect that was there. A game that says "Miss", "Dodge" or
+   "Parry" of an enemy says so when it turns a cast away. So where it has
+   been heard to say what attacks do, a cast that got no such word and showed
+   nothing in its moment has not been answered yet. It is given 0.6 seconds,
+   and the first change on the enemy in that time that could be its effect
+   arriving is the cast landing: a report that only renewed effects, or one
+   that only added effects on an enemy that did not carry the effect yet. The
+   effect's time runs from that change. This is not done
+
+   - once the game has turned something away on that enemy in the meantime
+     (that word may be the cast's answer, as late as the change);
+   - for a skill that hits every enemy around you while you are in a group,
+     where the effects on an enemy change all the time for reasons that are
+     not yours (it is done for such a skill while you fight alone);
+   - once the cast showed in its moment on another enemy;
+   - on a client that does not say what kind of change it reported, or sends
+     no words about what attacks did.
+
+   A stack is not counted for a landing that showed late, as before: the
+   count is what is sure.
+
    Only a change that could be the cast's effect arriving counts. The client
    this was checked against (build 71139) hides what is in a report but not
    what kind of change it was: an effect added, one renewed, or one taken
@@ -932,7 +958,8 @@ said which spell it was and for how many it kept that back, how many were of a
 spell of yours that another player's copy counts for, how many of those were
 seen to land, how often another player's copy was read for how long it lasts,
 and how often the game said with it who had put it there. And the last 20
-changes that came too late for a cast held to its moment (`late`). And what
+changes that came too late for a cast held to its moment (`late`), each with
+whether it was taken for the cast landing late after all. And what
 the game said attacks did to enemies (`combat`): through how many unit names
 the addon could listen for it, how often it heard something and how often the
 word was kept from it, each word with how often it came, a line for each of
@@ -1045,9 +1072,12 @@ window gave the page, and which skills the game had no picture for.
     been read off a unit.
 - **A very slow landing can be taken for a miss.** An effect that shows up more
   than three seconds after its cast (a slow missile from far away) is not put
-  down to that cast, and the button stays green. The same goes for a skill used
-  at arm's length that has always shown in the moment of its cast and for once
-  shows later: the record keeps a line about each such change (`late`).
+  down to that cast, and the button stays green. A skill used at arm's length
+  that has always shown in the moment of its cast and for once shows later is
+  taken to have landed if that is within 0.6 seconds (since 0.5.24, see
+  [How it knows what is there](#how-it-knows-what-is-there)); later than
+  that, or where one of the exceptions listed there holds, the button stays
+  green as well. The record keeps a line about each such change (`late`).
 - **In a fight, another player's effect is only seen through their cast.**
   The game hides what is on a unit, so their copy is followed by the cast that
   put it there (see [Other players' effects](#other-players-effects)). That

@@ -17367,4 +17367,531 @@ test("early: /se help names /se early", function()
     Clean(w)
 end)
 
+--------------------------------------------------------------------------------
+-- Landing late
+--
+-- A skill held to the frame of its cast used to lose a landing the game
+-- showed a moment later: nothing in its frame was a miss. Where the game is
+-- heard to say what attacks do, a miss has its word, and a cast with neither
+-- word nor change has not been answered yet (see "Landing late" in
+-- Tracker.lua).
+--------------------------------------------------------------------------------
+
+--- Rend, Sunder Armor and Thunder Clap on the first three buttons, each known
+--- to show in the frame of its cast, a boar targeted with its nameplate
+--- showing, a fight on in which the client has reported a change (somebody
+--- else's curse arriving on the boar: where it tells the kinds of change
+--- apart, it has now been seen to), and the game heard to say what an attack
+--- did (a hit on the boar).
+local function Spoken(options, ...)
+    options = options or {}
+    options.saved = options.saved or Framed()
+    local w, ns
+    if select("#", ...) > 0 then
+        w, ns = Bar(options, ...)
+    else
+        w, ns = Bar(options, REND, SUNDER, CLAP)
+    end
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    if options.told ~= false then
+        w:enterCombat()
+        w:applyAura(boar, "Curse of Weakness", 600, false)
+        w:advance(0.3)
+    else
+        -- The one change it has reported in the fight took an effect away:
+        -- of that it is never told whether anything was added or renewed.
+        w:applyAura(boar, "Curse of Weakness", 600, false)
+        w:advance(0.3)
+        w:enterCombat()
+        w:removeAura(boar, "Curse of Weakness")
+        w:advance(0.3)
+    end
+    if options.words ~= false then
+        w:said(boar, "WOUND")
+        w:advance(0.3)
+    end
+    return w, ns, boar
+end
+
+test("late: a cast the game says nothing of, that shows a moment after its frame, has landed", function()
+    for _, delay in ipairs({ 0.1, 0.3, 0.5 }) do
+        local w, ns = Spoken()
+        check(Sharp(ns, REND), "Rend is held to the frame of its cast")
+        w:cast(REND, { travel = delay })
+        w:advance(0.06)
+        eq(w:icon("ActionButton1"), "check", "nothing has shown yet")
+        w:advance(delay + 0.3)
+        eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", delay .. "s after the cast")
+        local late = ns.db.report.late
+        eq(#late, 1)
+        -- (The pretend client shows it in the frame after the delay is over.)
+        local shown = late[1]:match("Rend: nothing in the moment of the cast, then a change (%d%.%d%d)s after it")
+        check(shown and tonumber(shown) >= delay and tonumber(shown) <= delay + 0.06, late[1])
+        if KindsTold() then
+            check(late[1]:find("(an effect added): taken for the cast landing late", 1, true), late[1])
+            check(Last(ns.db.report.casts):find("changed, " .. shown .. "s after the cast", 1, true),
+                Last(ns.db.report.casts))
+            eq(ns.db.report.verdicts.changed, 1)
+            eq(ns.db.report.verdicts.silent, nil)
+            eq(ns.db.learned.Rend.casts, 13)
+            eq(ns.db.learned.Rend.hits, 13, "it counts for the skill like any landing")
+            -- And it lasts as long as a Rend does, 21 seconds, from when it
+            -- showed.
+            w:advance(20.5 + tonumber(shown) - (delay + 0.36))
+            eq(w:icon("ActionButton1"), "cross", "20.5 seconds after it showed")
+            w:advance(0.8)
+            eq(w:icon("ActionButton1"), "check", "21.3 seconds after it showed")
+        else
+            -- A client that does not tell an effect arriving from one going
+            -- says too little of the change for it to be taken for the cast.
+            -- There the cast is not given the time either: it was judged
+            -- when its frame was over, as it always was.
+            check(not late[1]:find("taken for", 1, true), late[1])
+            eq(ns.db.report.verdicts.silent, 1)
+        end
+        Clean(w)
+    end
+end)
+
+test("late: after the echo of the cast is over, a change is something else", function()
+    local w, ns = Spoken()
+    w:cast(REND, { travel = 0.7 })
+    w:advance(1.2)
+    eq(w:icon("ActionButton1"), "check", "seven tenths of a second after the cast")
+    eq(#ns.db.report.late, 0)
+    eq(ns.db.report.verdicts.silent, 1)
+    eq(Booked(ns, "Rend"), nil)
+    Clean(w)
+end)
+
+test("late: where the game has never been heard to say what an attack did, nothing in the frame is a miss as before", function()
+    local w, ns, boar = Spoken({ words = false })
+    w:cast(REND, { travel = 0.1 })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "a miss has no word here, so silence is one")
+    eq(ns.db.report.verdicts.silent, 1)
+    check(not ns.db.report.late[1]:find("taken for", 1, true), ns.db.report.late[1])
+    Clean(w)
+
+    -- A word that an attack was turned away tells as much as a hit does.
+    w, ns, boar = Spoken({ words = false })
+    w:said(boar, "DODGE")
+    w:advance(2)
+    w:cast(REND, { travel = 0.1 })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+    Clean(w)
+
+    -- And what it has said is forgotten with everything else.
+    w, ns, boar = Spoken()
+    w:slash("reset")
+    w:advance(0.3)
+    ns.db.appear = "always"
+    ns.db.learned = Framed().learned
+    ns.db.proof = Framed().proof
+    w:applyAura(boar, "Thorns", 30, false) -- (the client is seen to tell the kind of a change again)
+    w:advance(0.3)
+    w:cast(REND, { travel = 0.1 })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "after /se reset the game has yet to be heard")
+    Clean(w)
+end)
+
+test("late: a client that has yet to tell what kind of change it reported gives no cast the time", function()
+    local w, ns = Spoken({ told = false })
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.3)
+    eq(ns.db.report.verdicts.silent, 1, "judged when its frame was over, as before")
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+
+    -- One that has been seen to tell keeps the cast until its echo is over.
+    w, ns = Spoken()
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.3)
+    if KindsTold() then
+        eq(ns.db.report.verdicts.silent, nil, "not judged yet")
+    else
+        eq(ns.db.report.verdicts.silent, 1)
+    end
+    eq(w:icon("ActionButton1"), "check", "and the icon says what it said before the cast meanwhile")
+    w:advance(0.6)
+    eq(ns.db.report.verdicts.silent, 1, "nothing came: it left nothing")
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+
+    -- That it tells is forgotten with everything else.
+    local boar
+    w, ns, boar = Spoken()
+    w:slash("reset")
+    w:advance(0.3)
+    ns.db.appear = "always"
+    ns.db.learned = Framed().learned
+    ns.db.proof = Framed().proof
+    w:said(boar, "WOUND")
+    w:advance(0.3)
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.3)
+    eq(ns.db.report.verdicts.silent, 1, "after /se reset the client has yet to be seen to tell")
+    Clean(w)
+end)
+
+test("late: a cast the game called a miss stays a miss, whatever changes afterwards", function()
+    for _, word in ipairs({ "MISS", "DODGE", "PARRY" }) do
+        local w, ns, boar = Spoken()
+        w:cast(REND, { miss = true, word = word })
+        w:advance(0.2)
+        w:applyAura(boar, "Thorns", 30, false)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "check", word)
+        eq(ns.db.report.verdicts.missed, 1, word)
+        check(not ns.db.report.late[1]:find("taken for", 1, true), ns.db.report.late[1])
+        Clean(w)
+    end
+    -- The same for an enemy the game called immune.
+    local w, ns, boar = Spoken()
+    boar.immune = { Rend = true }
+    w:cast(REND)
+    w:advance(0.2)
+    w:applyAura(boar, "Thorns", 30, false)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "immune: the X, as for every enemy that cannot take the effect")
+    eq(Booked(ns, "Rend"), nil, "and not because a Rend is in the books")
+    eq(ns.db.report.verdicts.immune, 1)
+    Clean(w)
+end)
+
+test("late: something turned away on the enemy in the meantime may be the cast's answer, so the cast is not given the change", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.1)
+    w:said(boar, "PARRY") -- the game's word, as late as the change will be
+    w:advance(0.1)
+    w:applyAura(boar, "Thorns", 30, false)
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "check")
+    eq(Booked(ns, "Rend"), nil)
+    eq(ns.db.report.verdicts.silent, 1)
+    check(not ns.db.report.late[1]:find("taken for", 1, true), ns.db.report.late[1])
+    Clean(w)
+
+    -- A hit that lands in the meantime turns nothing away.
+    w, ns, boar = Spoken()
+    w:cast(REND, { travel = 0.2 })
+    w:advance(0.1)
+    w:said(boar, "WOUND")
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+    Clean(w)
+end)
+
+test("late: a renewal that shows late starts the effect's time over", function()
+    local w, ns = Spoken()
+    w:cast(REND)
+    w:advance(15)
+    eq(w:icon("ActionButton1"), "cross")
+    w:cast(REND, { travel = 0.2 })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    if KindsTold() then
+        check(ns.db.report.late[1]:find("s after it (an effect renewed): taken for the cast landing late", 1, true),
+            ns.db.report.late[1])
+    end
+    w:advance(6.5) -- the first Rend would have run out a second ago
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "22 seconds after the first cast")
+    w:advance(14)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "20.8 seconds after the second showed")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "and it has run out")
+    Clean(w)
+end)
+
+test("late: on an enemy that carries the effect, something new that is added afterwards is not the cast", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND)
+    w:advance(15)
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.2)
+    w:applyAura(boar, "Thorns", 30, false)
+    w:advance(0.2)
+    w:applyAura(boar, "Faerie Fire", 30, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the first Rend is still running")
+    eq(#ns.db.report.late, 1, "one line for the cast, about the first of the two")
+    check(not ns.db.report.late[1]:find("taken for", 1, true), ns.db.report.late[1])
+    w:advance(5.5)
+    eq(w:icon("ActionButton1"), "check", "and runs out when it was going to: the second cast renewed nothing")
+    Clean(w)
+end)
+
+test("late: only the first change after the cast is its landing, and a second cast is judged by itself", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND, { travel = 0.1 })
+    w:advance(0.2)
+    w:applyAura(boar, "Thorns", 30, false)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+    eq(#ns.db.report.late, 1, "one line for one cast")
+    eq(ns.db.report.verdicts[KindsTold() and "changed" or "silent"], 1)
+    -- A cast of another skill a second and a half later has its own frame.
+    w:advance(1)
+    w:cast(SUNDER)
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "check", "one Sunder Armor of five")
+    eq(Stacks(ns, "Sunder Armor"), 1)
+    eq(#ns.db.report.late, 1)
+    Clean(w)
+end)
+
+test("late: a landing that shows late is not counted as a stack, so the count never runs ahead", function()
+    local w, ns = Spoken()
+    w:cast(SUNDER)
+    w:advance(2)
+    w:cast(SUNDER)
+    w:advance(2)
+    eq(Stacks(ns, "Sunder Armor"), 2)
+    w:cast(SUNDER, { travel = 0.2 })
+    w:advance(0.6)
+    eq(w:icon("ActionButton2"), "check")
+    eq(Stacks(ns, "Sunder Armor"), 2, "a third may be on the boar: the count is what is sure")
+    if KindsTold() then
+        check(ns.db.report.late[1]:find("taken for the cast landing late", 1, true), ns.db.report.late[1])
+        -- Its time did start over.
+        w:advance(27)
+        eq(Stacks(ns, "Sunder Armor"), 2, "30 seconds after the second cast, kept by the third")
+    end
+    Clean(w)
+end)
+
+test("late: alone, a skill for every enemy near you lands late on each enemy that shows it", function()
+    local w, ns, boar = Spoken()
+    local wolf = w:addMob("Wolf")
+    w:showPlate(wolf)
+    wolf.engaged = true
+    w:advance(0.3)
+    w:cast(CLAP, { travel = 0.15 })
+    w:advance(0.1)
+    eq(w:icon("ActionButton3"), "check", "nothing has shown yet")
+    w:advance(0.6)
+    eq(w:icon("ActionButton3"), KindsTold() and "cross" or "check", "both carry it")
+    if KindsTold() then
+        eq(#ns.db.report.late, 2, "a line for each enemy")
+        eq(ns.db.report.verdicts.changed, 2)
+    end
+    Clean(w)
+
+    -- One it did not reach shows nothing, and is not taken to carry it.
+    w, ns, boar = Spoken()
+    wolf = w:addMob("Wolf")
+    w:showPlate(wolf)
+    wolf.engaged = true
+    w:advance(0.3)
+    w:cast(CLAP, { travel = 0.15, hits = { boar } })
+    w:advance(0.7)
+    eq(w:icon("ActionButton3"), KindsTold() and "partial" or "check", "the boar carries it, the wolf does not")
+    Clean(w)
+end)
+
+test("late: once the cast showed in its frame on one enemy, a later change on another is not its landing", function()
+    local w, ns, boar = Spoken()
+    local wolf = w:addMob("Wolf")
+    w:showPlate(wolf)
+    wolf.engaged = true
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { boar } })
+    w:advance(0.2)
+    w:applyAura(wolf, "Thorns", 30, false)
+    w:advance(0.6)
+    eq(w:icon("ActionButton3"), "partial", "the game's answer was on time: the wolf was not reached")
+    eq(#ns.db.report.late, 0, "and nothing came too late for a cast that showed")
+    Clean(w)
+end)
+
+test("late: in a group, a skill for every enemy near you is not given the time, and a skill for one enemy is", function()
+    local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER, CLAP)
+    w:said(boar, "WOUND")
+    w:advance(0.3)
+    check(Sharp(ns, CLAP))
+    -- Thunder Clap that reaches nobody, and then somebody else's curse.
+    w:cast(CLAP, { hits = {} })
+    w:advance(0.2)
+    w:applyAura(boar, "Curse of Recklessness", 120, false)
+    w:advance(0.6)
+    eq(w:icon("ActionButton3"), "check", "in a group an enemy's effects change for reasons that are not yours")
+    eq(Booked(ns, "Thunder Clap"), nil)
+    check(not Last(ns.db.report.late):find("taken for", 1, true), Last(ns.db.report.late))
+    -- Rend went off within reach of the boar, and the game said nothing against it.
+    w:advance(2)
+    w:cast(REND, { travel = 0.2 })
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+    Clean(w)
+end)
+
+test("late: a skill that keeps landing late is no longer held to its frame", function()
+    local w, ns = Spoken()
+    if not KindsTold() then
+        Clean(w)
+        return
+    end
+    for _ = 1, 2 do
+        w:cast(REND, { travel = 0.1 })
+        w:advance(22)
+    end
+    check(not Sharp(ns, REND), "twelve landings of fourteen in the frame: fewer than nine in ten")
+    eq(Wait(ns, REND), 0.25, "it is given a quarter of a second, as a skill that shows at once is")
+    Clean(w)
+end)
+
+test("late: a change within the wait of a newer cast is that cast's, and no older one's landing", function()
+    -- Sunder Armor has not been seen to show in the frame of its cast: it is
+    -- waited for a second and a half.
+    local saved = Framed()
+    saved.learned["Sunder Armor"] = { casts = 12, hits = 12 }
+    local w, ns = Spoken({ saved = saved })
+    check(Sharp(ns, REND) and not Sharp(ns, SUNDER))
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.2)
+    w:cast(SUNDER, { travel = 0.1 })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "the change came for Sunder Armor")
+    eq(Booked(ns, "Rend"), nil)
+    check(Booked(ns, "Sunder Armor"), "and Sunder Armor has it")
+    if KindsTold() then
+        eq(#ns.db.report.late, 1)
+        check(not ns.db.report.late[1]:find("taken for", 1, true), ns.db.report.late[1])
+    end
+    Clean(w)
+end)
+
+test("late: one change is the landing of one cast, the newest that is still given the time", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.2)
+    w:cast(CLAP, SILENT_MISS)
+    w:advance(0.2)
+    w:applyAura(boar, "Thorns", 30, false)
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "check", "Rend is not taken to have landed as well")
+    eq(Booked(ns, "Rend"), nil)
+    eq(w:icon("ActionButton3"), KindsTold() and "cross" or "check", "Thunder Clap, the newer cast")
+    Clean(w)
+end)
+
+test("late: a change that is not the landing leaves the cast its time, and the landing can still come", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND)
+    w:advance(15)
+    w:cast(REND, { travel = 0.4 })
+    w:advance(0.2)
+    w:applyAura(boar, "Thorns", 30, false) -- something added on an enemy that carries Rend: not the cast
+    w:advance(0.6)
+    if KindsTold() then
+        eq(#ns.db.report.late, 2, "a line for the change that was not the cast, and one for the landing")
+        check(ns.db.report.late[1]:find("(an effect added)", 1, true) and not ns.db.report.late[1]:find("taken for", 1, true),
+            ns.db.report.late[1])
+        check(ns.db.report.late[2]:find("(an effect renewed): taken for the cast landing late", 1, true),
+            ns.db.report.late[2])
+    end
+    w:advance(5.8) -- the first Rend would have run out six tenths of a second ago
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "21.6 seconds after the first cast")
+    Clean(w)
+end)
+
+test("late: a cast that was judged before the game was first heard is not judged again", function()
+    local w, ns, boar = Spoken({ words = false })
+    w:cast(REND, { travel = 0.4 })
+    w:advance(0.3)
+    eq(ns.db.report.verdicts.silent, 1, "nothing in its frame, where a miss has no word as far as is known")
+    w:said(boar, "WOUND") -- only now is the game heard to say what an attack did
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "the change that follows is not put down to a cast that is over")
+    eq(#ns.db.report.late, 1)
+    check(not ns.db.report.late[1]:find("taken for", 1, true), ns.db.report.late[1])
+    eq(ns.db.report.verdicts.silent, 1)
+    eq(ns.db.report.verdicts.changed, nil)
+    Clean(w)
+end)
+
+test("late: an enemy that goes out of sight while the cast is given the time is owed no more than before", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.3)
+    w:hidePlate(boar)
+    w:target(nil)
+    w:advance(0.2)
+    -- Nobody is left who could show it, so the cast is not kept any longer.
+    -- What it did is not known: the game's answer was still awaited. (Where
+    -- no cast is given the time, it was judged when its frame was over.)
+    eq(ns.db.report.verdicts[KindsTold() and "unknown" or "silent"], 1)
+    w:advance(0.5)
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nothing had shown when its frame was over, with the boar in sight")
+    eq(Booked(ns, "Rend"), nil)
+    Clean(w)
+end)
+
+test("late: an enemy beyond the reach of a skill for every enemy near you cannot show it landing late", function()
+    local w, ns, bandit, mage = Skirmish({ saved = Framed() })
+    w:applyAura(bandit, "Curse of Weakness", 600, false)
+    w:said(bandit, "WOUND")
+    w:advance(0.3)
+    check(Sharp(ns, CLAP), "Thunder Clap is held to the frame of its cast")
+    w:cast(CLAP, SILENT_MISS)
+    w:advance(0.2)
+    w:applyAura(mage, "Thorns", 30, false) -- twenty yards off
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "check", "Thunder Clap is on nobody")
+    eq(Booked(ns, "Thunder Clap"), nil, "not on the mage either")
+    Clean(w)
+
+    -- The same change on the bandit, three yards off, is the cast landing.
+    w, ns, bandit, mage = Skirmish({ saved = Framed() })
+    w:applyAura(bandit, "Curse of Weakness", 600, false)
+    w:said(bandit, "WOUND")
+    w:advance(0.3)
+    w:cast(CLAP, SILENT_MISS)
+    w:advance(0.2)
+    w:applyAura(bandit, "Thorns", 30, false)
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+    Clean(w)
+end)
+
+test("late: a report that both added and renewed effects tells too little to be the landing", function()
+    local w, ns, boar = Spoken()
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.2)
+    w:auraChanged(boar, { "added", "updated" })
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "check")
+    eq(Booked(ns, "Rend"), nil)
+    eq(#ns.db.report.late, 1)
+    check(not ns.db.report.late[1]:find("taken for", 1, true) and not ns.db.report.late[1]:find("(an effect", 1, true),
+        ns.db.report.late[1])
+    eq(ns.db.report.verdicts.silent, 1)
+    Clean(w)
+end)
+
+test("late: a landing that shows late is not put down to a skill that is only being learned about as well", function()
+    local w, ns = Spoken(nil, REND, HEROIC)
+    w:cast(REND, { travel = 0.4 })
+    w:advance(0.2)
+    w:cast(HEROIC) -- it leaves nothing, and takes the changes nobody else is waiting for
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+    w:advance(3)
+    local learned = ns.db.learned["Heroic Strike"]
+    eq(learned.casts, 1, "its wait is over")
+    if KindsTold() then
+        eq(learned.hits, 0, "the change was Rend landing")
+    end
+    Clean(w)
+end)
+
 return tests

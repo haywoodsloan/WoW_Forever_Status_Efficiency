@@ -1364,9 +1364,13 @@ end
 --
 -- Whatever shows inside the shorter wait and not in the frame itself counts
 -- against it, so a spell that stops showing that fast gets its time back. What
--- comes later than that is no longer taken for the cast. Core.lua keeps a few
--- lines about it in the saved report, so that it can be checked afterwards
--- that nothing was turned away that was a cast landing after all.
+-- comes later than that is no longer taken for the cast, with one exception:
+-- where the game says in a word what an attack did, a cast that got neither
+-- a word nor a change in its frame was not answered yet, and the first
+-- fitting change in the next half second or so is its landing (see "Landing
+-- late" in Tracker.lua). Core.lua keeps a few lines about every change that
+-- came after the frame in the saved report, taken for the cast or not, so
+-- that it can be checked afterwards that this went the right way.
 --------------------------------------------------------------------------------
 
 local WAIT_MIN, WAIT_MAX = 0.5, 3.0 -- seconds

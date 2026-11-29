@@ -956,6 +956,9 @@ local function OnAuraChange(token, shape, came, went, fresh)
             Kept("doubt")[kind] = nil
             ns.Log("the client reports changes through \"%s\" in combat: casts are judged by them", kind)
         end
+        if fresh ~= nil then
+            Tracker:Tells() -- it says which kind of change it was, too
+        end
         local kinds = counts.kinds
         if kinds then
             local said = (came == nil and "unsaid") or (not came and "went") or (went and "both") or "came"
@@ -1244,21 +1247,23 @@ function ns.Note(cast, tally, delay, unheard, said)
 end
 
 --- A change came on a unit shortly after a cast of yours that is held to the
---- frame it was announced in, and that had shown nothing there. It is not
---- taken for the cast landing. What is kept is when it came and what kind of
---- change it was, so that it can be read afterwards whether the game ever
---- shows a landing that late: these would then come at about the same delay
---- each time, and add an effect or renew one as the cast would have.
-function ns.NoteLate(cast, delay, fresh)
+--- frame it was announced in, and that had shown nothing there. `taken` says
+--- whether it was taken for the cast landing late (see "Landing late" in
+--- Tracker.lua). What is kept is when it came and what kind of change it
+--- was, so that it can be read afterwards how often the game shows a landing
+--- that late: these come at about the same delay each time, and add an
+--- effect or renew one as the cast would have.
+function ns.NoteLate(cast, delay, fresh, taken)
     local journal = Journal()
     local late = journal.late
     if type(late) ~= "table" then
         late = {}
         journal.late = late
     end
-    late[#late + 1] = format("%s %s: nothing in the moment of the cast, then a change %.2fs after it%s",
+    late[#late + 1] = format("%s %s: nothing in the moment of the cast, then a change %.2fs after it%s%s",
         Stamp(cast.time), cast.name, delay,
-        (fresh == true and " (an effect added)") or (fresh == false and " (an effect renewed)") or "")
+        (fresh == true and " (an effect added)") or (fresh == false and " (an effect renewed)") or "",
+        taken and ": taken for the cast landing late" or "")
     if #late > REPORT_NOTES then
         table.remove(late, 1)
     end
@@ -3038,6 +3043,11 @@ local function Landed(unit, castID, spellID, mustBeSent)
         sharp = sharp,
         loose = Spells:ShowsLate(info.name),
         atOnce = Spells:AtOnce(info),
+        -- A cast the game neither shows nor says anything of in its frame
+        -- may still land a little later: one at a single enemy, which went
+        -- off within reach of it, and one at every enemy near you while
+        -- nobody fights alongside you (see "Landing late" in Tracker.lua).
+        patient = not area or ns.GroupState() == "alone",
         -- A spell with no icon is listened for all the same. Only a debuff:
         -- reports say too little about your own effects to learn a buff from.
         learning = not tracked and kind == "debuff",
