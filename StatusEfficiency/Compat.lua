@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.19"
+ns.VERSION = "0.5.20"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1111,10 +1111,11 @@ end
 --- How many times over a spell's effect can be on one unit, as the game's
 --- own data has it: 0 or 1 for an effect that does not stack. Nil when the
 --- client will not say, which its documentation allows for while effect
---- details are hidden, and when it cannot be asked at all.
+--- details are hidden, and when it cannot be asked at all. The second answer
+--- is true when this client can be asked.
 function ns.SpellMaxStacks(spellID)
-    local most = Call(C_Spell and C_Spell.GetSpellMaxCumulativeAuraApplications, spellID)
-    return PlainNumber(most)
+    local ask = C_Spell and C_Spell.GetSpellMaxCumulativeAuraApplications
+    return PlainNumber(Call(ask, spellID)), type(ask) == "function"
 end
 
 --- How far a spell reaches, in yards: little or nothing for one used at arm's

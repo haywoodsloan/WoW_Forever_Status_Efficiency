@@ -3186,6 +3186,10 @@ function Mock.new(options)
     ---                   Without it every caster has an effect of their own.
     ---   stacks = n      it can be on the unit up to n times over, and each
     ---                   application adds one
+    ---   charges = n     it does not stack, and shows n where an effect that
+    ---                   stacks shows how many times over it is there: what
+    ---                   is left of it (see world:spendCharge). Applied
+    ---                   again it has all n anew.
     ---   caster = name   which of the other players put it there, for an
     ---                   effect that is not yours: two of them each have one
     ---                   of their own
@@ -3214,6 +3218,8 @@ function Mock.new(options)
                 aura.source = source
                 if most then
                     aura.stacks = math.min(most, (aura.stacks or 1) + 1)
+                elseif how and how.charges then
+                    aura.stacks = how.charges -- cast again: all its charges anew
                 end
                 if replaced == "twice" then
                     -- Two reports of one moment: the old effect going, the new one coming.
@@ -3232,12 +3238,27 @@ function Mock.new(options)
             name = name, spellId = spellId or 0, duration = duration,
             expirationTime = duration > 0 and self.clock + duration or 0,
             auraInstanceID = self.nextAura, harmful = harmful, fromPlayer = mine,
-            stacks = most and 1 or nil, caster = caster, source = source,
+            -- An effect with charges shows how many are left where one
+            -- that stacks shows how many times over it is there.
+            stacks = (most and 1) or (how and how.charges) or nil, caster = caster, source = source,
         }
         self.nextAura = self.nextAura + 1
         mob.auras[#mob.auras + 1] = aura
         self:auraChanged(mob, "added")
         return aura
+    end
+
+    --- One charge of an effect is used up (or `by` of them): the number on
+    --- it goes down, and nothing else about it changes.
+    function world:spendCharge(mob, name, by)
+        for _, aura in ipairs(mob.auras) do
+            if aura.name == name and aura.stacks then
+                aura.stacks = aura.stacks - (by or 1)
+                self:auraChanged(mob, "updated")
+                return aura
+            end
+        end
+        error("no effect with charges called " .. tostring(name), 2)
     end
 
     --- Puts a buff on a unit: world.player unless one is given.

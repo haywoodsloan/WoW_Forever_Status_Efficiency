@@ -657,14 +657,22 @@ end
 --- hidden, so it is asked again until it has answered, or has had nothing to
 --- say with the details open: then this client cannot be asked. Once it has
 --- answered it is not asked again.
+---
+--- `info.gameOnce` is set where a game that can be asked has the effect as
+--- going on once: it answered with less than two, or with nothing while the
+--- details were open. That is more than a client that cannot be asked at all
+--- has to say (see Spells:Stacking).
 function Spells:GameStacks(info)
     local most = info.gameStacks
     if most == nil then
-        most = ns.SpellMaxStacks(info.id)
+        local asked
+        most, asked = ns.SpellMaxStacks(info.id)
         if most ~= nil then
+            info.gameOnce = most < STACKS_MIN or nil
             most = most >= STACKS_MIN and most <= STACKS_MAX and most
         elseif not ns.AurasSecret() then
             most = false
+            info.gameOnce = asked or nil
         end
         info.gameStacks = most
     end
@@ -675,17 +683,25 @@ end
 --- once: what you said with /se stacks, or else the largest of what the game
 --- says of the spell, what its tooltip says, and what has been read off a
 --- unit. Nil for an effect that does not stack.
+---
+--- A number read off a unit is not always a number of stacks. An effect with
+--- charges (it works so many times and is then used up, like a buff that
+--- answers the next thirty blows) shows what is left of them in the same
+--- place. So what was read does not count once the number was seen to go
+--- down while the effect stayed (Spells:LearnCharges). Nor where the game's
+--- own data has the effect as going on once, unless the number was seen to
+--- go up on a unit: that is a stack being added, whatever the data says.
 function Spells:Stacking(info)
     local user = ns.db.spells[info.name]
     local most = user and user.stacks
     if type(most) ~= "number" then
+        local game = self:GameStacks(info)
         local learned = ns.db.learned[info.name]
-        local seen = learned and learned.stacks
+        local seen = learned and (learned.stacked or not info.gameOnce) and learned.stacks
         most = info.tooltipStacks
         if type(seen) == "number" and (not most or seen > most) then
             most = seen
         end
-        local game = self:GameStacks(info)
         if game and (not most or game > most) then
             most = game
         end
@@ -858,16 +874,52 @@ end
 
 --- Records how many times over an effect with the spell's own name was read
 --- on a unit. That is how a spell whose tooltip does not say so in words this
---- file knows is found to stack: to at least that many.
-function Spells:LearnStacks(name, stacks)
+--- file knows is found to stack: to at least that many. `grew` is true when
+--- the number was seen to go up on an effect that stayed on the unit.
+function Spells:LearnStacks(name, stacks, grew)
     if type(stacks) ~= "number" or stacks < STACKS_MIN or stacks > STACKS_MAX then
         return
     end
     local learned = Learned(name)
+    if learned.charges then
+        return -- that number is of its charges
+    end
+    if grew and not learned.stacked then
+        learned.stacked = true
+        ns.MarkDirty()
+    end
     if type(learned.stacks) ~= "number" or stacks > learned.stacks then
         learned.stacks = stacks
         ns.Log("%s: read %d times over on a unit, so its effect stacks", name, stacks)
         ns.MarkDirty()
+    end
+end
+
+--- Records that the number read on a spell's effect went down while the
+--- effect stayed on the unit as it was. Stacks do not do that: the number
+--- counts what is left of the effect (its charges), not how many times over
+--- it is there. What was taken for its stacks is dropped, and no number read
+--- off a unit is taken for them again.
+function Spells:LearnCharges(name)
+    local learned = Learned(name)
+    if learned.charges ~= true then
+        learned.charges = true
+        learned.stacks, learned.stacked = nil, nil
+        ns.Log("%s: the number on its effect went down while the effect stayed, so it counts charges, not stacks", name)
+        ns.MarkDirty()
+    end
+end
+
+--- Drops every number of stacks that versions before 0.5.20 read off a unit,
+--- once, when their saved settings are first loaded: until then the charges
+--- of an effect were taken for stacks, and a buff with charges showed the
+--- green check for as long as it was on. A real number of stacks is read
+--- again the next time the effect is seen.
+function Spells.ForgetStacksRead(learned)
+    for _, record in pairs(learned) do
+        if type(record) == "table" then
+            record.stacks = nil
+        end
     end
 end
 

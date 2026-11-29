@@ -135,6 +135,10 @@ Tracker.GRACE = GRACE
 --               the end of the timer the cast started over
 --     had       how many times over it is on the unit if that cast left
 --               nothing, for an effect that stacks
+--     read      the number last read on it off the unit, and the id of the
+--     readOf    effect it was read on: a number that goes down on the same
+--               effect is of charges, and one that goes up is a stack added
+--               (see Spells:LearnCharges)
 --     unbound   known from the game's own tracker alone: when it got there,
 --               and so when it ends, is not known. It is there for as long
 --               as the tracker shows it, and is taken to stay for as long
@@ -2179,6 +2183,18 @@ function Tracker:Observe(key, name, aura, now)
         rec.id = aura.id or rec.id
     end
     rec.theirs = aura.theirs or nil
+    local read, readOf = aura.stacks, aura.id
+    if read and readOf ~= nil and readOf == rec.readOf then
+        -- The number on an effect that stayed on the unit: one that went
+        -- down counts what is left of the effect (its charges), not how many
+        -- times over it is there, and one that went up is a stack added.
+        if read < rec.read then
+            ns.Spells:LearnCharges(name)
+        elseif read > rec.read then
+            ns.Spells:LearnStacks(name, read, true)
+        end
+    end
+    rec.read, rec.readOf = read, read and readOf or nil
     if aura.stacks then
         rec.stacks = max(1, aura.stacks)
         rec.counted, rec.before, rec.sure = nil, nil, nil -- what was read stands

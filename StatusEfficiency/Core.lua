@@ -88,8 +88,9 @@ ns.APPEAR_DEFAULT = APPEAR_DEFAULT
 local APPEAR_BEFORE = { target = "group" }
 
 -- The layout of what is saved. 2 (0.3.6): the cast counts under `learned` no
--- longer take an enemy's death for a skill leaving something.
-local SETTINGS_VERSION = 2
+-- longer take an enemy's death for a skill leaving something. 3 (0.5.20): the
+-- stacks under `learned` no longer take an effect's charges for stacks.
+local SETTINGS_VERSION = 3
 
 local function Defaults()
     return {
@@ -165,6 +166,9 @@ local function LoadSettings()
     end
     if version < 2 then
         Spells.DiscountEarlier(saved.learned)
+    end
+    if version < 3 then
+        Spells.ForgetStacksRead(saved.learned)
     end
     saved.version = SETTINGS_VERSION
     ns.db = saved
@@ -1119,6 +1123,8 @@ local function NoteSpell(info, kind, source)
         -- What the game's own data says of its stacks: false for an effect
         -- that goes on once, and nothing while the client keeps it back.
         entry.gameStacks = Spells:GameStacks(info)
+        -- And whether "false" is the game's own word for it.
+        entry.gameOnce = info.gameOnce
     end
 end
 

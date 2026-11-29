@@ -138,6 +138,17 @@ not, so the two ways of writing that test are one) and "tracker: when it last
 showed an effect is not kept" (nothing read that time any more, and the line
 went). The eight others that run had not caught each got a scenario that
 does.
+"charges:" came with 0.5.20: the number on an effect is not always a number
+of stacks. One that goes down while the effect stays counts what is left of
+the effect (its charges), and from then on no number read on it is taken for
+stacks. Where a game that can be asked has the effect as going on once (an
+answer below two, or none with the details open), a number read counts as
+stacks only once it was seen to go up on an effect that stayed. The numbers
+versions before it read are dropped once when their settings are loaded, and
+the saved report says where the game had an effect as going on once. Not
+among them: the order in which the game is asked and what was read is
+weighed, and the redraw asked for when something was learned (either shows
+for one look at the most).
 
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
@@ -1136,8 +1147,8 @@ MUTATIONS = [
      ''),
 
     ('stacks: the game is not asked how often an effect stacks', 'Spells.lua',
-     '        most = ns.SpellMaxStacks(info.id)\n',
-     '        most = nil\n'),
+     '        most, asked = ns.SpellMaxStacks(info.id)\n',
+     '        most, asked = nil, nil\n'),
     ("stacks: the game's word is taken for a count whatever it is", 'Spells.lua',
      '            most = most >= STACKS_MIN and most <= STACKS_MAX and most\n',
      '            most = most <= STACKS_MAX and most\n'),
@@ -1148,7 +1159,7 @@ MUTATIONS = [
      '        elseif not ns.AurasSecret() then\n            most = false\n',
      '        else\n            most = false\n'),
     ('stacks: a client that cannot be asked is asked for ever', 'Spells.lua',
-     '        elseif not ns.AurasSecret() then\n            most = false\n        end\n',
+     '        elseif not ns.AurasSecret() then\n            most = false\n            info.gameOnce = asked or nil\n        end\n',
      '        end\n'),
     ("stacks: the game's answer is not kept", 'Spells.lua',
      '        info.gameStacks = most\n    end\n    return most\n',
@@ -1176,8 +1187,8 @@ MUTATIONS = [
      ''),
 
     ('stacks: an answer from the game that is no number is let through', 'Compat.lua',
-     '    local most = Call(C_Spell and C_Spell.GetSpellMaxCumulativeAuraApplications, spellID)\n    return PlainNumber(most)\n',
-     '    local most = Call(C_Spell and C_Spell.GetSpellMaxCumulativeAuraApplications, spellID)\n    return most\n'),
+     '    return PlainNumber(Call(ask, spellID)), type(ask) == "function"\n',
+     '    return Call(ask, spellID), type(ask) == "function"\n'),
 
     ("stacks: what the game said of a spell's stacks is not saved", 'Core.lua',
      '        entry.gameStacks = Spells:GameStacks(info)\n',
@@ -4464,6 +4475,81 @@ MUTATIONS = [
     ('chat: /se help does not name /se tracker on and off', 'Commands.lua',
      '    "  /se tracker <on | off> - while the Cooldown Manager is switched off, switches it on and keeps it out of",\n    "    sight, or leaves it alone. In a fight nothing else can read the effects on your target",\n',
      ''),
+    ("charges: the game's answer that an effect goes on once is not kept", 'Spells.lua',
+     '            info.gameOnce = most < STACKS_MIN or nil\n',
+     ''),
+    ('charges: a number of stacks from the game counts as its word that the effect goes on once', 'Spells.lua',
+     '            info.gameOnce = most < STACKS_MIN or nil\n',
+     '            info.gameOnce = true\n'),
+    ('charges: a game that was asked and named no number has said nothing of the effect', 'Spells.lua',
+     '            most = false\n            info.gameOnce = asked or nil\n',
+     '            most = false\n'),
+    ('charges: a client that cannot be asked counts as having the effect go on once', 'Spells.lua',
+     '            info.gameOnce = asked or nil\n',
+     '            info.gameOnce = true\n'),
+    ('charges: a client without the call is taken for one that was asked', 'Compat.lua',
+     '    return PlainNumber(Call(ask, spellID)), type(ask) == "function"\n',
+     '    return PlainNumber(Call(ask, spellID)), true\n'),
+    ('charges: a number read counts as stacks where the game has the effect as going on once', 'Spells.lua',
+     '        local seen = learned and (learned.stacked or not info.gameOnce) and learned.stacks\n',
+     '        local seen = learned and learned.stacks\n'),
+    ('charges: a number seen to go up does not count where the game has the effect as going on once', 'Spells.lua',
+     '        local seen = learned and (learned.stacked or not info.gameOnce) and learned.stacks\n',
+     '        local seen = learned and not info.gameOnce and learned.stacks\n'),
+    ('charges: a number read only counts once it was seen to go up, also where the game cannot be asked', 'Spells.lua',
+     '        local seen = learned and (learned.stacked or not info.gameOnce) and learned.stacks\n',
+     '        local seen = learned and learned.stacked and learned.stacks\n'),
+    ('charges: a number read on an effect that counts charges is taken for stacks again', 'Spells.lua',
+     '    if learned.charges then\n        return -- that number is of its charges\n    end\n',
+     ''),
+    ('charges: a number seen to go up is not written down as a stack added', 'Spells.lua',
+     '    if grew and not learned.stacked then\n        learned.stacked = true\n        ns.MarkDirty()\n    end\n',
+     ''),
+    ('charges: every number read is written down as seen to go up', 'Spells.lua',
+     '    if grew and not learned.stacked then\n        learned.stacked = true\n        ns.MarkDirty()\n    end\n',
+     '    if not learned.stacked then\n        learned.stacked = true\n        ns.MarkDirty()\n    end\n'),
+    ('charges: a number going down while the effect stays teaches nothing', 'Spells.lua',
+     '    if learned.charges ~= true then\n        learned.charges = true\n        learned.stacks, learned.stacked = nil, nil\n',
+     '    if false then\n        learned.charges = true\n        learned.stacks, learned.stacked = nil, nil\n'),
+    ('charges: what was taken for stacks stays when the number is found to count charges', 'Spells.lua',
+     '    if learned.charges ~= true then\n        learned.charges = true\n        learned.stacks, learned.stacked = nil, nil\n',
+     '    if learned.charges ~= true then\n        learned.charges = true\n        learned.stacked = nil\n'),
+    ('charges: that the number went up once stays written down when it is found to count charges', 'Spells.lua',
+     '    if learned.charges ~= true then\n        learned.charges = true\n        learned.stacks, learned.stacked = nil, nil\n',
+     '    if learned.charges ~= true then\n        learned.charges = true\n        learned.stacks = nil\n'),
+    ('charges: the numbers earlier versions read are dropped with all else that was learned of the skill', 'Spells.lua',
+     '            record.stacks = nil\n',
+     '            for field in pairs(record) do\n                record[field] = nil\n            end\n'),
+    ('charges: the numbers earlier versions took for stacks are kept', 'Core.lua',
+     '    if version < 3 then\n        Spells.ForgetStacksRead(saved.learned)\n    end\n',
+     ''),
+    ('charges: the numbers read are dropped every time the settings are loaded', 'Core.lua',
+     '    if version < 3 then\n        Spells.ForgetStacksRead(saved.learned)\n    end\n',
+     '    Spells.ForgetStacksRead(saved.learned)\n'),
+    ('charges: the saved report does not say that the game has an effect as going on once', 'Core.lua',
+     '        entry.gameOnce = info.gameOnce\n',
+     ''),
+    ('charges: a number going down on an effect that stays is not taken for charges', 'Tracker.lua',
+     '        if read < rec.read then\n            ns.Spells:LearnCharges(name)\n        elseif read > rec.read then\n',
+     '        if read > rec.read then\n'),
+    ('charges: a number going up on an effect that stays is not taken for a stack added', 'Tracker.lua',
+     '        elseif read > rec.read then\n            ns.Spells:LearnStacks(name, read, true)\n        end\n',
+     '        end\n'),
+    ('charges: a number on another effect of the same name is held against the one before it', 'Tracker.lua',
+     '    if read and readOf ~= nil and readOf == rec.readOf then\n',
+     '    if read and rec.read then\n'),
+    ('charges: a number that stayed as it was counts as gone down', 'Tracker.lua',
+     '        if read < rec.read then\n            ns.Spells:LearnCharges(name)\n        elseif read > rec.read then\n',
+     '        if read <= rec.read then\n            ns.Spells:LearnCharges(name)\n        elseif read > rec.read then\n'),
+    ('charges: a number that stayed as it was counts as gone up', 'Tracker.lua',
+     '        if read < rec.read then\n            ns.Spells:LearnCharges(name)\n        elseif read > rec.read then\n',
+     '        if read < rec.read then\n            ns.Spells:LearnCharges(name)\n        elseif read >= rec.read then\n'),
+    ('charges: the number read on an effect is not kept for the next reading', 'Tracker.lua',
+     '    rec.read, rec.readOf = read, read and readOf or nil\n',
+     '    rec.read, rec.readOf = nil, nil\n'),
+    ('charges: which effect a number was read on is not kept for the next reading', 'Tracker.lua',
+     '    rec.read, rec.readOf = read, read and readOf or nil\n',
+     '    rec.read, rec.readOf = read, nil\n'),
 ]
 
 

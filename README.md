@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.19 is an early draft. It loads and draws its icons in the real
+Version 0.5.20 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.19."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.20."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -416,10 +416,26 @@ the largest of them counts:
   "up to 5 stacks";
 - what has been read off a unit: an effect seen there three times over stacks
   at least that far. This is the weakest of the three, because the effect may
-  go higher than it has been seen to.
+  go higher than it has been seen to. Where the game's data has the effect as
+  going on once, a number read only counts once it was seen to go up while the
+  effect stayed on the unit.
 
 `/se stacks` overrules all of them. `/se list` shows the number for each spell
 and where it comes from.
+
+Not every number on an effect is a number of stacks. A buff with charges, like
+Retaliation, which answers the next 30 blows, shows how many charges it has
+left in the same place. Such a number is not taken for stacks: the game's data
+has these effects as going on once, and a number that goes down while the
+effect stays on the unit counts charges, whatever else is known. A buff with
+charges is there or it is not, so its skill shows the red X for as long as the
+buff is on.
+
+Before 0.5.20 this went wrong. Retaliation read with 29 charges left was taken
+for an effect that stacks 29 times, and its button kept the green check while
+the buff was on. The numbers that earlier versions read off units are dropped
+once, when 0.5.20 first loads your saved settings, and real stacks are read
+again the next time they are seen.
 
 Out of a fight the stacks are read off the unit. In a fight the game hides
 them, so they are counted: one for each cast that is seen to land, yours or
@@ -965,8 +981,9 @@ out, and for each spell you cast which words of its tooltip were read as an
 effect's length and which time was passed over, which words say how often its
 effect stacks (`stacks`), what the game's own data gave for that (`gameStacks`:
 a number, `false` for an effect that goes on once, and nothing where the game
-would not say), and which words show the effect to be each caster's own
-(`own`). It also holds what was heard of the casts of the people in your
+would not say; `gameOnce` is there where a game that can be asked had the
+effect as going on once), and which words show the effect to be each caster's
+own (`own`). It also holds what was heard of the casts of the people in your
 group (`others`): how many, for how many of those made in a fight the game
 said which spell it was and for how many it kept that back, how many were of a
 spell of yours that another player's copy counts for, how many of those were

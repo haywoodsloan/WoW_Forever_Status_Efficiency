@@ -1584,7 +1584,7 @@ test("reports: what an enemy's death taught an earlier version does not earn a s
     end
 
     local w, ns = Play(1)
-    eq(ns.db.version, 2, "the saved settings are brought up to date")
+    eq(ns.db.version, 3, "the saved settings are brought up to date")
     eq(w:icon("ActionButton1"), nil, "the finishing move is without its icon")
     eq(ns.db.learned["Finishing Blow"].casts, 15)
     eq(ns.db.learned["Finishing Blow"].hits, 11, "its count is taken down to short of earning one")
@@ -4495,7 +4495,7 @@ test("nothing is said in chat when the addon loads", function()
         ["Heroic Strike"] = { casts = 9, hits = 8 },
     } })
     w3:advance(2)
-    eq(ns3.db.version, 2, "the settings were brought up to date")
+    eq(ns3.db.version, 3, "the settings were brought up to date")
     eq(w3:drain(), "", "chat after the first login with a new version")
 
     -- The version is there for the asking.
@@ -5466,6 +5466,7 @@ test("stacks: a client that keeps how often an effect stacks to itself in a figh
     eq(w:icon("ActionButton1"), "check", "three of five, counted in the next fight")
     eq(Stacks(ns, "Corrode"), 3)
     eq(ns.db.report.spells["Corrode"].gameStacks, 5, "the answer is kept once it has come")
+    eq(ns.db.report.spells["Corrode"].gameOnce, nil, "and five is not the game's word for once")
     Clean(w)
 end)
 
@@ -11750,10 +11751,12 @@ test("settings: the box for an effect's stacks says where each number comes from
     -- And what was read off a unit, which the effect may yet outgrow.
     Pane(w, view, "Creeping Rot")
     eq(pane.stacks:GetText(), "-", "nothing says that it stacks")
+    -- The game's own data has it as an effect that goes on once, so the
+    -- number has to be seen going up before it counts as stacks.
     for _ = 1, 2 do
         w:applyAura(boar, "Creeping Rot", 12, true, nil, nil, { shared = true, stacks = 3 })
+        w:advance(0.75)
     end
-    w:advance(1.5)
     eq(ns.db.learned["Creeping Rot"].stacks, 2, "twice over on the boar")
     eq(pane.stacks:GetText(), "2", "what the addon sees shows up in the open panel by itself")
     eq(pane.stacksNote:GetText(), "The addon has seen this many. It may go higher.")
@@ -17703,6 +17706,243 @@ test("manager: logging out switches a borrowed Cooldown Manager off again, and t
     w:fire("PLAYER_LOGOUT")
     eq(w.cvars.cooldownViewerEnabled, "1")
     eq(ns.db.borrowed[ME], true, "still written down as the addon's doing")
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Charges are not stacks
+--------------------------------------------------------------------------------
+
+local RETALIATION, SHIELD, ROT = 20230, 324, 905
+
+--- A world with Retaliation on the first button: a buff on you with thirty
+--- charges, which shows how many of them are left where an effect that stacks
+--- shows how many times over it is on. Lightning Shield, three charges that
+--- casting it again fills up, is on the second, and Creeping Rot, which goes
+--- on a target up to three times though nothing says so, on the third. The
+--- game's own data has all three as effects that go on once.
+local function Retaliating(options, saved)
+    local w = World(options)
+    w:addSpell(RETALIATION, {
+        name = "Retaliation", selfOnly = true,
+        description = "Instantly counterattack any enemy that strikes you in melee for 15 sec. A maximum of 30 "
+            .. "attacks will cause retaliation.",
+        effect = { buff = true, duration = 15, charges = 30 },
+    })
+    w:addSpell(SHIELD, {
+        name = "Lightning Shield", selfOnly = true,
+        description = "The caster is surrounded by 3 balls of lightning. Lasts 10 min.",
+        effect = { buff = true, duration = 600, charges = 3 },
+    })
+    w:addSpell(ROT, {
+        name = "Creeping Rot", harmful = true,
+        description = "Rots the target for 12 sec.",
+        effect = { duration = 12, stacks = 3 },
+    })
+    w:addButton("ActionButton1", 1, RETALIATION)
+    w:addButton("ActionButton2", 2, SHIELD)
+    w:addButton("ActionButton3", 3, ROT)
+    local ns = w:load(saved or Proven())
+    w:advance(0.3)
+    return w, ns
+end
+
+--- The most times over the addon takes a spell's effect to go.
+local function Most(ns, spellID)
+    return ns.Spells:Stacking(ns.Spells:Get(spellID, ns.Now()))
+end
+
+test("charges: a buff with charges is there or not, however many of them are left", function()
+    for _, game in ipairs({ "the game says it goes on once", "the game says nothing" }) do
+        local w, ns = Retaliating(game == "the game says nothing" and { maxStacks = "none" } or nil)
+        eq(w:icon("ActionButton1"), "check", "not on yet")
+        w:cast(RETALIATION)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", game .. ": on, with all thirty")
+        w:spendCharge(w.player, "Retaliation")
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", game .. ": on, with twenty-nine left")
+        w:spendCharge(w.player, "Retaliation", 10)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", game .. ": and with nineteen")
+        local learned = ns.db.learned.Retaliation
+        eq(learned.charges, true, game .. ": the number went down while the buff stayed, so it counts charges")
+        eq(learned.stacks, nil, game .. ": and is no number of stacks")
+        eq(Most(ns, RETALIATION), nil, game .. ": the effect does not stack")
+        w:advance(15)
+        eq(w:icon("ActionButton1"), "check", game .. ": run out")
+        -- The next time, with three blows answered before the buff is read.
+        w:cast(RETALIATION)
+        w:spendCharge(w.player, "Retaliation", 3)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", game .. ": first read with twenty-seven left")
+        eq(ns.db.learned.Retaliation.stacks, nil, game .. ": no number read is taken for stacks again")
+        Clean(w)
+    end
+end)
+
+test("charges: the game's own word that an effect goes on once is enough, before any charge is seen to go", function()
+    -- An earlier session read thirty on it and never saw the number go down.
+    local function Before()
+        local saved = Proven()
+        saved.version = 3
+        saved.learned = { Retaliation = { buff = true, duration = 15, stacks = 30 } }
+        return saved
+    end
+    local w, ns = Retaliating(nil, Before())
+    eq(Most(ns, RETALIATION), nil, "the game has it as an effect that goes on once")
+    w:cast(RETALIATION)
+    w:spendCharge(w.player, "Retaliation", 3)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "twenty-seven of thirty is no three stacks short")
+    eq(ns.db.report.spells.Retaliation.gameOnce, true, "and the saved report says that the game said so")
+    Clean(w)
+
+    -- A game with nothing to say of it: the thirty stand until the number is
+    -- seen to go down, and that settles it.
+    w, ns = Retaliating({ maxStacks = "none" }, Before())
+    eq(Most(ns, RETALIATION), 30, "all there is to go by")
+    w:cast(RETALIATION)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "thirty of thirty")
+    eq(ns.db.report.spells.Retaliation.gameOnce, nil, "the saved report has no such word from the game")
+    eq(ns.db.report.spells.Retaliation.gameStacks, false, "only that it gave no number")
+    w:spendCharge(w.player, "Retaliation")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "one fewer on the same buff: charges")
+    eq(Most(ns, RETALIATION), nil)
+    Clean(w)
+
+    -- A game that can be asked and names no number for it has it as going on
+    -- once just the same.
+    w, ns = Retaliating({ maxStacks = "words" }, Before())
+    eq(Most(ns, RETALIATION), nil, "asked, and no stacks named")
+    w:cast(RETALIATION)
+    w:spendCharge(w.player, "Retaliation", 3)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "twenty-seven of thirty is no three stacks short here either")
+    eq(ns.db.report.spells.Retaliation.gameOnce, true)
+    eq(ns.db.report.spells.Retaliation.gameStacks, false)
+    Clean(w)
+end)
+
+test("charges: an effect the game has as going on once counts as stacking once it is seen to gain a stack", function()
+    local w, ns = Retaliating()
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    -- Twice over when it is first read: that could be two charges.
+    for _ = 1, 2 do
+        w:applyAura(boar, "Creeping Rot", 12, true, nil, nil, { stacks = 3 })
+    end
+    w:advance(0.5)
+    eq(ns.db.learned["Creeping Rot"].stacks, 2, "read twice over")
+    eq(Most(ns, ROT), nil, "which the game's data does not bear out")
+    eq(w:icon("ActionButton3"), "cross", "so it is there, and that is that")
+    -- A third goes on while it is watched: the number went up, so it stacks.
+    w:applyAura(boar, "Creeping Rot", 12, true, nil, nil, { stacks = 3 })
+    w:advance(0.5)
+    eq(ns.db.learned["Creeping Rot"].stacked, true)
+    eq(Most(ns, ROT), 3, "three times over, seen to get there")
+    eq(w:icon("ActionButton3"), "cross", "three of three")
+    w:advance(13)
+    w:cast(ROT)
+    w:advance(0.5)
+    eq(w:icon("ActionButton3"), "check", "one of three: another cast adds to it")
+    Clean(w)
+end)
+
+test("charges: a number on another effect of the same name says nothing of the one before it", function()
+    local w, ns = Retaliating()
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    for _ = 1, 3 do
+        w:applyAura(boar, "Creeping Rot", 12, true, nil, nil, { stacks = 3 })
+        w:advance(0.5)
+    end
+    eq(Most(ns, ROT), 3, "seen to go up to three")
+    -- Taken off the boar and put on afresh within one frame: once over, but
+    -- that is no three stacks running down to one.
+    w:removeAura(boar, "Creeping Rot")
+    w:applyAura(boar, "Creeping Rot", 12, true, nil, nil, { stacks = 3 })
+    w:advance(0.5)
+    eq(ns.db.learned["Creeping Rot"].charges, nil, "another effect: nothing went down")
+    eq(Most(ns, ROT), 3)
+    eq(w:icon("ActionButton3"), "check", "one of three")
+
+    -- Retaliation first read with twenty-seven left, then gone and cast again
+    -- within one frame: thirty on a new buff is no stack added to the old one.
+    w:cast(RETALIATION)
+    w:spendCharge(w.player, "Retaliation", 3)
+    w:advance(0.5)
+    w:removeAura(w.player, "Retaliation")
+    w:cast(RETALIATION)
+    w:advance(0.5)
+    eq(ns.db.learned.Retaliation.stacked, nil, "another effect: nothing went up")
+    eq(Most(ns, RETALIATION), nil)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("charges: a number that is filled up by casting again and then runs down counts charges all the same", function()
+    local w, ns = Retaliating({ maxStacks = "none" })
+    -- Two of the three are gone before the shield is first read.
+    w:cast(SHIELD)
+    w:spendCharge(w.player, "Lightning Shield", 2)
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross", "on, with one ball left")
+    -- Cast again, it has three: the number went up on the same buff.
+    w:cast(SHIELD)
+    w:advance(0.5)
+    eq(ns.db.learned["Lightning Shield"].stacked, true, "which looks like stacks")
+    eq(Most(ns, SHIELD), 3)
+    eq(w:icon("ActionButton2"), "cross", "three of three: right either way")
+    -- One goes: stacks do not do that.
+    w:spendCharge(w.player, "Lightning Shield")
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross", "still on")
+    eq(ns.db.learned["Lightning Shield"].charges, true)
+    eq(ns.db.learned["Lightning Shield"].stacked, nil)
+    eq(Most(ns, SHIELD), nil)
+    -- And from then on a number going up says nothing.
+    w:cast(SHIELD)
+    w:advance(0.5)
+    eq(Most(ns, SHIELD), nil)
+    eq(w:icon("ActionButton2"), "cross")
+    Clean(w)
+end)
+
+test("charges: the numbers an earlier version took for stacks are dropped when its settings are loaded", function()
+    local function Saved(version)
+        local saved = Proven()
+        saved.version = version
+        saved.learned = {
+            Retaliation = { buff = true, duration = 15, stacks = 29, casts = 0, hits = 0 },
+            ["Creeping Rot"] = { stacks = 3, casts = 5, hits = 5 },
+        }
+        return saved
+    end
+    -- Saved by 0.5.19: Retaliation read with twenty-nine charges left.
+    local w, ns = Retaliating({ maxStacks = "none" }, Saved(2))
+    eq(ns.db.version, 3)
+    eq(ns.db.learned.Retaliation.stacks, nil, "dropped")
+    eq(ns.db.learned.Retaliation.duration, 15, "what else was learned of the skill stays")
+    eq(ns.db.learned["Creeping Rot"].stacks, nil, "and so is every other number read: it is read again")
+    eq(ns.db.learned["Creeping Rot"].hits, 5)
+    eq(Most(ns, RETALIATION), nil)
+    w:cast(RETALIATION)
+    w:spendCharge(w.player, "Retaliation")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "on with twenty-nine left: the red X, not the green check it used to show")
+    Clean(w)
+
+    -- What this version saved is kept.
+    w, ns = Retaliating({ maxStacks = "none" }, Saved(3))
+    eq(ns.db.learned["Creeping Rot"].stacks, 3)
+    eq(Most(ns, ROT), 3)
     Clean(w)
 end)
 
