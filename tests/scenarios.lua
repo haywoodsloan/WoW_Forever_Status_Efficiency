@@ -1329,8 +1329,10 @@ test("kinds: a recast that misses in the very frame the old effect ends stays gr
     -- says an effect went, that is plain both times: once with the cast
     -- announced first, once with the report. Where it only says that
     -- something changed, the change and the game's word for the miss are two
-    -- answers to one cast, and neither a check nor an X would be honest.
-    for payload, icon in pairs({ lists = "check", sealed = "unsure" }) do
+    -- answers to one cast. The old Rend was due to run out in that very
+    -- moment, which is reason enough for the change: the best guess is that
+    -- the word was the cast's answer.
+    for _, payload in ipairs({ "lists", "sealed" }) do
         for _, first in ipairs({ "cast", "report" }) do
             local w, ns, boar = Simple({ saved = Timed(), auraPayload = payload })
             w:cast(REND)
@@ -1343,7 +1345,14 @@ test("kinds: a recast that misses in the very frame the old effect ends stays gr
                 w:removeAura(boar, "Rend")
             end
             w:advance(0.3)
-            eq(w:icon("ActionButton1"), icon, payload .. ", the " .. first .. " first: nothing took the old Rend's place")
+            eq(w:icon("ActionButton1"), "check", payload .. ", the " .. first .. " first: nothing took the old Rend's place")
+            if payload == "sealed" then
+                local guesses = ns.db.report.guesses
+                eq(guesses and guesses.by.due, 1, "the " .. first .. " first: a guess, by the old Rend being due")
+                eq(guesses and guesses.nothing, 1)
+            else
+                eq(ns.db.report.guesses, nil, "the " .. first .. " first: nothing to guess where the game says what went")
+            end
             w:advance(4)
             eq(ns.db.learned.Rend.hits, 5, payload .. ", the " .. first .. " first: not counted as a landing")
             if payload == "lists" then
@@ -6842,6 +6851,34 @@ local function Seasoned()
     return saved
 end
 
+--- The same, with those skills known to show on their target in the very
+--- frame of their cast, which is what a best guess about a cast of one goes
+--- by.
+local function Framed()
+    local saved = Seasoned()
+    for _, learned in pairs(saved.learned) do
+        learned.prompt, learned.tardy, learned.instant, learned.lag, learned.timed = 12, 0, 12, 0, 5
+    end
+    return saved
+end
+
+--- The effect is still in the books on a best guess, from a cast that is
+--- taken to have landed (`which` is "landed") or to have left nothing
+--- ("missed"): nothing has settled it since.
+local function Guessed(ns, name, which, why)
+    local booked = Booked(ns, name)
+    eq(booked and booked.how or "not in the books", "a best guess: the game said two things about the cast, which is "
+        .. "taken to have " .. (which == "missed" and "left nothing" or "landed"), why)
+end
+
+--- How the best guesses of the session went, from the saved report: how many
+--- casts were taken to have landed, how many to have left nothing, and how
+--- many went by `why`.
+local function Guesses(ns, why)
+    local guesses = ns.db.report.guesses or { landed = 0, nothing = 0, by = {} }
+    return guesses.landed, guesses.nothing, guesses.by[why] or 0
+end
+
 --- What the addon keeps of a kind of creature being immune to a spell.
 local function Kept(ns, spell, mob)
     local kinds = ns.db.immune[spell]
@@ -7339,7 +7376,7 @@ test("immune: the game's word counts only in the moment of a cast of yours at th
     Clean(w)
 end)
 
-test("immune: an enemy that changed in the moment it was called immune leaves open what your cast did", function()
+test("immune: an enemy that changed in the moment it was called immune gets the X either way, and nothing is learned from the word", function()
     for _, first in ipairs({ "cast", "word" }) do
         local w, ns, boar = Party(nil, REND, SUNDER)
         -- Your Rend lands in the very moment someone else's attack is called immune.
@@ -7351,8 +7388,9 @@ test("immune: an enemy that changed in the moment it was called immune leaves op
             w:said(boar, "IMMUNE")
         end
         w:advance(0.3)
-        eq(w:icon("ActionButton1"), "unsure", "neither a check nor an X, " .. first .. " first")
-        check(Booked(ns, "Rend"), "Rend is in the books, in doubt")
+        eq(w:icon("ActionButton1"), "cross", "it carries Rend or is immune to it, " .. first .. " first: the X either way")
+        Guessed(ns, "Rend", "landed", "Rend is in the books, as a guess")
+        eq(select(3, Guesses(ns, "immune")), 1, "by the icon being the same whichever it was")
         eq(next(ns.db.immune), nil, "and nothing is learned from the word")
         eq(#ns.Tracker:Immunities(ns.Now()), 0)
         local report = ns.db.report
@@ -7390,7 +7428,8 @@ test("immune: a change a frame after the cast still leaves it open, and one afte
     check(Last(report.combat.immune):find("in the moment of Rend, which was seen to land there just then: left open",
         1, true), Last(report.combat.immune))
     eq(next(ns.db.immune), nil, "nothing is learned")
-    eq(w:icon("ActionButton1"), "unsure", "and whether the change was the landing is not known")
+    eq(w:icon("ActionButton1"), "cross", "whether the change was the landing is not known: the X either way")
+    Guessed(ns, "Rend", "landed")
     Clean(w)
 
     -- Two frames after: the game's word was the answer, and this is something else.
@@ -7420,8 +7459,8 @@ test("immune: called immune a frame after its effects changed with your cast, an
     w:advance(0.04, 0.02)
     w:said(boar, "IMMUNE")
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "unsure", "neither a check nor an X")
-    check(Booked(ns, "Rend"), "Rend is in the books, in doubt")
+    eq(w:icon("ActionButton1"), "cross", "it carries Rend or is immune to it: the X either way")
+    Guessed(ns, "Rend", "landed", "Rend is in the books, as a guess")
     local report = ns.db.report
     check(Last(report.combat.immune):find("in the moment of Rend, which was seen to land there just then: left open",
         1, true), Last(report.combat.immune))
@@ -8152,13 +8191,14 @@ test("miss words: a change on the enemy after a cast the game called a miss is n
     Clean(w)
 end)
 
-test("miss words: a change in the very moment of the miss leaves the cast in doubt", function()
+test("miss words: a change in the very moment of the miss leaves the cast in doubt, and the icon on the best guess", function()
     for _, first in ipairs({ "cast", "word" }) do
         local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
         -- Your Rend lands in the very moment someone else's attack on the boar
         -- is dodged. The game does not say whose attack was dodged: this looks
         -- just like your Rend being dodged while something else changed on
-        -- the boar, so neither a check nor an X is shown.
+        -- the boar. The icon shows the likelier of the two. Nothing is known
+        -- here yet of when a Rend shows, and casts land more often than not.
         if first == "word" then
             w:said(boar, "DODGE")
         end
@@ -8167,9 +8207,9 @@ test("miss words: a change in the very moment of the miss leaves the cast in dou
             w:said(boar, "DODGE")
         end
         w:advance(0.3)
-        eq(w:icon("ActionButton1"), "unsure", "not known, " .. first .. " first")
-        check(Booked(ns, "Rend"), "Rend is in the books, in doubt")
-        eq(Booked(ns, "Rend").how, "in doubt: the game said two things about the cast", "and /se debug says so")
+        eq(w:icon("ActionButton1"), "cross", "the best guess, " .. first .. " first")
+        Guessed(ns, "Rend", "landed", "Rend is in the books as a guess, and /se debug says so")
+        eq(select(3, Guesses(ns, "untimed")), 1, "Rend is not known yet to show in the frame of its cast")
         local report = ns.db.report
         check(Last(report.casts):find("Rend (debuff, hidden, waited for a report): unsure, 0.00s after the cast; the "
             .. "game said DODGE", 1, true), Last(report.casts))
@@ -8179,7 +8219,7 @@ test("miss words: a change in the very moment of the miss leaves the cast in dou
         eq(ns.db.learned.Rend.casts, 12, "the cast is not counted against Rend, " .. first .. " first")
         eq(ns.db.learned.Rend.hits, 12, "nor for it")
         w:advance(20)
-        eq(w:icon("ActionButton1"), "unsure", "for as long as the Rend would run")
+        eq(w:icon("ActionButton1"), "cross", "for as long as the Rend would run")
         w:advance(1.5)
         eq(w:icon("ActionButton1"), "check", "after that there is none either way")
         Clean(w)
@@ -8192,7 +8232,10 @@ test("miss words: a change a frame after the miss leaves the cast in doubt, and 
     w:advance(0.05)
     w:applyAura(boar, "Mortal Wounds", 10, false)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "unsure", "the word and the change are two answers to one cast")
+    eq(w:icon("ActionButton1"), "cross", "two answers to one cast, and Rend is not known yet to show in the frame "
+        .. "of its cast: taken to have landed")
+    Guessed(ns, "Rend", "landed")
+    eq(select(3, Guesses(ns, "untimed")), 1)
     eq(ns.db.report.verdicts.missed, nil)
     eq(ns.db.report.verdicts.unsure, 1)
     Clean(w)
@@ -15316,39 +15359,157 @@ test("/se tracker says what the game's own Cooldown Manager can tell the addon, 
     Clean(w)
 end)
 
-test("/se help says that a button shows no icon while the addon cannot tell, and names /se tracker", function()
+test("/se help says that the icon shows the likelier answer where the game's signs contradict each other, and names /se tracker", function()
     local w = Talkative()
     local text = Answer(w, "help")
-    check(text:find("A button shows no icon while the addon cannot tell whether the effect is there, usually "
-        .. "because the\n    game's signs about your last cast contradict each other.", 1, true), text)
+    check(text:find("Where the game's signs about your last cast contradict each other, the icon shows the likelier "
+        .. "answer,\n    and is put right as soon as the game settles it.", 1, true), text)
     check(not text:lower():find("question mark", 1, true), "no mark for not knowing is spoken of: " .. text)
+    check(not text:find("shows no icon while", 1, true), "nor a button left bare for it: " .. text)
     check(text:find("/se tracker - says what the game's own Cooldown Manager can tell the addon about your skills", 1,
         true), text)
     Clean(w)
 end)
 
 --------------------------------------------------------------------------------
--- Not sure: the game said two things about one cast
+-- The best guess: the game said two things about one cast
 --------------------------------------------------------------------------------
 
-test("not sure: a later cast that lands with nothing said against it ends the doubt", function()
-    for _, truth in ipairs({ "landed", "missed" }) do
-        local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
+--- A cast of Rend (or of `spell`) at the boar that the game says two things
+--- about, so that the best guess is `guess`. For "landed", somebody's attack
+--- is dodged in the very frame the cast lands. For "missed", the cast is
+--- dodged, and somebody else's effect lands on the boar a frame later. Both
+--- go by the skill being known to show in the frame of its cast.
+local function Doubtful(w, boar, guess, spell)
+    if guess == "landed" then
         w:said(boar, "DODGE")
-        if truth == "landed" then
-            w:cast(REND)
-        else
-            -- Your Rend is dodged, and somebody else's effect lands in the same moment.
-            w:cast(REND, SILENT_MISS)
-            w:applyAura(boar, "Mortal Wounds", 10, false)
+        w:cast(spell or REND)
+    else
+        w:cast(spell or REND, { miss = true, word = "DODGE" })
+        w:advance(0.05)
+        w:applyAura(boar, "Mortal Wounds", 10, false)
+    end
+end
+
+test("best guess: a change in the very frame of the cast is taken for the landing", function()
+    for _, first in ipairs({ "word", "cast" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        eq(w:icon("ActionButton1"), "check")
+        -- Somebody's attack on the boar is dodged in the very frame your Rend
+        -- lands. The game does not say whose attack was dodged.
+        if first == "word" then
+            w:said(boar, "DODGE")
+        end
+        w:cast(REND)
+        if first == "cast" then
+            w:said(boar, "DODGE")
         end
         w:advance(0.3)
-        eq(w:icon("ActionButton1"), "unsure", "the two look the same: it " .. truth)
+        eq(w:icon("ActionButton1"), "cross", "the " .. first .. " first: the frame of the cast is where a landing shows")
+        eq(w:overlay("ActionButton1"):IsVisible(), true, "the button is not left bare for it")
         eq(w:icon("ActionButton2"), "check", "Sunder Armor has nothing to do with it")
+        Guessed(ns, "Rend", "landed", "and /se debug says that it is a guess")
+        local landed, nothing, frame = Guesses(ns, "frame")
+        eq(landed, 1)
+        eq(nothing, 0)
+        eq(frame, 1)
+        check(Last(ns.db.report.guesses.last):find("Rend: taken to have landed (the change came in the very frame of "
+            .. "the cast)", 1, true), Last(ns.db.report.guesses.last))
+        check(Last(ns.db.report.casts):find("Rend (debuff, hidden, waited for a report): unsure, 0.00s after the cast; "
+            .. "the game said DODGE", 1, true), Last(ns.db.report.casts))
+        eq(ns.db.report.verdicts.unsure, 1, "the cast itself stays one the game gave two answers about")
+        eq(ns.db.report.verdicts.changed, nil)
+        eq(ns.db.report.verdicts.missed, nil)
+        eq(ns.db.learned.Rend.casts, 12, "it is counted neither against Rend, the " .. first .. " first")
+        eq(ns.db.learned.Rend.hits, 12, "nor for it")
+        w:slash("debug")
+        local text = w:drain()
+        check(text:find("holding a spell: 2, showing an icon: 2. Enabled:", 1, true), text)
+        check(text:find("Best guesses about a cast the game said two things of: 1 taken to have landed, 0 to have left "
+            .. "nothing.", 1, true), text)
+        w:advance(20)
+        eq(w:icon("ActionButton1"), "cross", "for the 21 seconds of that Rend")
+        w:advance(1.5)
+        eq(w:icon("ActionButton1"), "check", "and no longer")
+        Clean(w)
+    end
+end)
+
+test("best guess: a change in another frame than the cast is taken for something else", function()
+    -- Your Rend is dodged, and a frame later somebody else's effect lands on
+    -- the boar. A Rend that lands shows in the frame of its cast.
+    local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    w:cast(REND, { miss = true, word = "DODGE" })
+    w:advance(0.05)
+    w:applyAura(boar, "Mortal Wounds", 10, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "the word was the cast's answer, by the best guess")
+    eq(w:overlay("ActionButton1"):IsVisible(), true, "the button is not left bare for it")
+    Guessed(ns, "Rend", "missed")
+    local landed, nothing, late = Guesses(ns, "late")
+    eq(landed, 0)
+    eq(nothing, 1)
+    eq(late, 1)
+    check(Last(ns.db.report.guesses.last):find("Rend: taken to have left nothing (the change came in another frame "
+        .. "than the cast)", 1, true), Last(ns.db.report.guesses.last))
+    eq(ns.db.report.verdicts.unsure, 1)
+    eq(ns.db.report.verdicts.missed, nil, "no plain miss either: nothing is learned from the cast")
+    eq(ns.db.learned.Rend.casts, 12)
+    eq(ns.db.learned.Rend.hits, 12)
+    w:slash("debug")
+    local text = w:drain()
+    check(text:find("Best guesses about a cast the game said two things of: 0 taken to have landed, 1 to have left "
+        .. "nothing.", 1, true), text)
+    w:advance(20)
+    eq(w:icon("ActionButton1"), "check")
+    Guessed(ns, "Rend", "missed", "a guess for as long as the Rend would run")
+    w:advance(1.5)
+    eq(Booked(ns, "Rend"), nil, "and after that there is none either way")
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+
+    -- The landing itself can come a frame late, once in a long while, and
+    -- then the guess is the wrong one. It is put right by what settles it:
+    -- here the next cast, which plainly lands on top.
+    w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    w:said(boar, "DODGE")
+    w:cast(REND, { travel = 0.05 })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    Guessed(ns, "Rend", "missed")
+    w:advance(1.5)
+    w:cast(REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    check(not Booked(ns, "Rend").how:find("guess", 1, true), Booked(ns, "Rend").how)
+    Clean(w)
+
+    -- Two frames after the cast its moment is over: the word was its
+    -- answer, plainly, and there is nothing to guess.
+    w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    w:cast(REND, { miss = true })
+    w:advance(0.1)
+    w:applyAura(boar, "Mortal Wounds", 10, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "by the game's word")
+    eq(Booked(ns, "Rend"), nil, "no Rend in the books")
+    eq(ns.db.report.verdicts.missed, 1)
+    eq(ns.db.report.guesses, nil, "and no guess was made")
+    Clean(w)
+end)
+
+test("best guess: a later cast that lands with nothing said against it is believed over the guess", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        Doubtful(w, boar, guess)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check", "taken to have " .. guess)
+        Guessed(ns, "Rend", guess)
         w:advance(3)
         w:cast(REND)
         w:advance(0.3)
-        eq(w:icon("ActionButton1"), "cross", "this one is plain, whether the last one " .. truth .. " or not")
+        eq(w:icon("ActionButton1"), "cross", "this one is plain, whichever way the guess went: " .. guess)
+        check(not Booked(ns, "Rend").how:find("guess", 1, true), "and no guess any more: " .. Booked(ns, "Rend").how)
         w:advance(20)
         eq(w:icon("ActionButton1"), "cross", "and its own 21 seconds are known")
         w:advance(1.5)
@@ -15359,77 +15520,119 @@ test("not sure: a later cast that lands with nothing said against it ends the do
     end
 end)
 
-test("not sure: a later cast the game calls a miss leaves the doubt where it was", function()
-    local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-    w:said(boar, "DODGE")
-    w:cast(REND)
-    w:advance(3)
-    eq(w:icon("ActionButton1"), "unsure")
-    w:cast(REND, { miss = true })
-    w:advance(0.3)
-    eq(w:icon("ActionButton1"), "unsure", "a miss says nothing of the cast before it")
-    eq(ns.db.report.verdicts.missed, 1)
-    w:advance(17.5)
-    eq(w:icon("ActionButton1"), "unsure", "for as long as the first Rend would run")
-    w:advance(0.5)
-    eq(w:icon("ActionButton1"), "check", "and no longer: the cast that missed started no timer")
-    Clean(w)
+test("best guess: a later cast the game calls a miss leaves the guess where it was", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        local icon = guess == "landed" and "cross" or "check"
+        Doubtful(w, boar, guess)
+        w:advance(3)
+        eq(w:icon("ActionButton1"), icon)
+        w:cast(REND, { miss = true })
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), icon, "a miss says nothing of the cast before it")
+        Guessed(ns, "Rend", guess, "the guess stands as it was")
+        eq(ns.db.report.verdicts.missed, 1)
+        w:advance(17.5)
+        eq(w:icon("ActionButton1"), icon, "for as long as the first Rend would run")
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "check", "and no longer: the cast that missed started no timer")
+        eq(Booked(ns, "Rend"), nil)
+        Clean(w)
+    end
 end)
 
-test("not sure: a doubtful cast on top of a running effect keeps the red X for as long as the old one lasts", function()
-    local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-    w:cast(REND)
-    w:advance(10)
-    eq(w:icon("ActionButton1"), "cross")
-    w:said(boar, "PARRY")
-    w:cast(REND)
-    w:advance(0.3)
-    eq(w:icon("ActionButton1"), "cross", "renewed or not, Rend is on the boar for another 11 seconds")
-    w:advance(10)
-    eq(w:icon("ActionButton1"), "cross", "to the end of the first one's time")
-    w:advance(1)
-    eq(w:icon("ActionButton1"), "unsure", "from here on it is only there if the second cast landed")
-    w:advance(9.5)
-    eq(w:icon("ActionButton1"), "unsure")
-    w:advance(0.5)
-    eq(w:icon("ActionButton1"), "check", "and after the second one's time it is gone either way")
-    Clean(w)
+test("best guess: a doubtful cast on top of a running effect keeps the red X for as long as the old one lasts, whatever the guess", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        local icon = guess == "landed" and "cross" or "check"
+        w:cast(REND)
+        w:advance(10)
+        eq(w:icon("ActionButton1"), "cross")
+        Doubtful(w, boar, guess)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", "renewed or not, Rend is on the boar for another 11 seconds")
+        Guessed(ns, "Rend", guess)
+        w:advance(10)
+        eq(w:icon("ActionButton1"), "cross", "to the end of the first one's time")
+        w:advance(1)
+        eq(w:icon("ActionButton1"), icon, "from here on it is only there if the second cast landed: taken to have " .. guess)
+        w:advance(9.3)
+        eq(w:icon("ActionButton1"), icon)
+        w:advance(0.7)
+        eq(w:icon("ActionButton1"), "check", "and after the second one's time it is gone either way")
+        Clean(w)
+    end
 end)
 
-test("not sure: with an effect that stacks, the doubt only shows where one stack decides the icon", function()
+test("best guess: with an effect that stacks, the guess says how many times over it is on", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party(nil, SUNDER, REND)
+        w:applyAura(boar, "Mortal Wounds", 60, false) -- somebody else's, renewed further down
+        -- Three casts that show in the frame they are announced in: from
+        -- here on that is where a Sunder Armor is known to show.
+        for _ = 1, 3 do
+            w:cast(SUNDER)
+            w:advance(1.5)
+        end
+        eq(Stacks(ns, "Sunder Armor"), 3)
+        -- The fourth cast is in doubt: three or four, and another cast still
+        -- adds one either way.
+        Doubtful(w, boar, guess, SUNDER)
+        w:advance(1.5)
+        eq(w:icon("ActionButton1"), "check", "three stacks or four: the answer is the same")
+        Guessed(ns, "Sunder Armor", guess)
+        -- The next is plain. Four or five now, and the guess decides it.
+        w:cast(SUNDER)
+        w:advance(1.5)
+        eq(Stacks(ns, "Sunder Armor"), 5, "the books hold the greater count")
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check",
+            "five stacks if the cast in doubt landed and four if not: it is taken to have " .. guess)
+        Guessed(ns, "Sunder Armor", guess, "the count is still a guess, and the same one")
+        -- And one more: five either way.
+        w:cast(SUNDER)
+        w:advance(1.5)
+        eq(w:icon("ActionButton1"), "cross", "five stacks whichever it was")
+        check(not Booked(ns, "Sunder Armor").how:find("guess", 1, true), Booked(ns, "Sunder Armor").how)
+        w:advance(27)
+        eq(w:icon("ActionButton1"), "cross", "for the 30 seconds of the last cast")
+        w:advance(2)
+        eq(w:icon("ActionButton1"), "check")
+        Clean(w)
+    end
+
+    -- The cast is dodged, and the change a frame later is an effect of
+    -- somebody else's that was not on the boar before. Where the game shows
+    -- that an effect was added, that would be a first stack if it were the
+    -- cast landing: one stack then, or the three there were. It is taken
+    -- for something else, so the three stand, and the next casts add to them.
     local w, ns, boar = Party(nil, SUNDER, REND)
     for _ = 1, 3 do
         w:cast(SUNDER)
         w:advance(1.5)
     end
-    eq(Stacks(ns, "Sunder Armor"), 3)
-    -- The fourth cast is in doubt: three or four, another cast still adds one.
-    w:said(boar, "DODGE")
+    Doubtful(w, boar, "missed", SUNDER)
+    w:advance(1.5)
+    eq(w:icon("ActionButton1"), "check", "three of five")
     w:cast(SUNDER)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "check", "three stacks or four: the answer is the same")
-    -- The next is plain. Four or five now: that decides it.
+    eq(w:icon("ActionButton1"), "check", "four of five")
+    Guessed(ns, "Sunder Armor", "missed")
     w:cast(SUNDER)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure", "four stacks or five: not known")
-    eq(Stacks(ns, "Sunder Armor"), 5, "the books hold the greater count, in doubt")
-    -- And one more: five either way.
-    w:cast(SUNDER)
-    w:advance(1.5)
-    eq(w:icon("ActionButton1"), "cross", "five stacks whichever it was")
-    w:advance(27)
-    eq(w:icon("ActionButton1"), "cross", "for the 30 seconds of the last cast")
-    w:advance(2)
-    eq(w:icon("ActionButton1"), "check")
+    eq(w:icon("ActionButton1"), "cross", "five of five, by the guess that the three were still there")
     Clean(w)
 end)
 
-test("not sure: the first stack in doubt leaves the count in doubt until the last stack is on either way", function()
+test("best guess: the first stack in doubt leaves the count a guess until the last stack is on either way", function()
     local w, ns, boar = Party(nil, SUNDER, REND)
+    -- Nothing is known yet of when a Sunder Armor shows: the cast is taken
+    -- to have landed, as casts do more often than not.
     w:said(boar, "DODGE")
     w:cast(SUNDER)
     w:advance(1.5)
     eq(w:icon("ActionButton1"), "check", "none or one of five: another cast does something either way")
+    Guessed(ns, "Sunder Armor", "landed")
+    eq(select(3, Guesses(ns, "untimed")), 1)
     for cast = 2, 4 do
         w:cast(SUNDER)
         w:advance(1.5)
@@ -15437,114 +15640,131 @@ test("not sure: the first stack in doubt leaves the count in doubt until the las
     end
     w:cast(SUNDER)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure", "four or five of five")
+    eq(w:icon("ActionButton1"), "cross", "four or five of five: the first is taken to have landed, which makes five")
+    Guessed(ns, "Sunder Armor", "landed")
     w:cast(SUNDER)
     w:advance(1.5)
     eq(w:icon("ActionButton1"), "cross", "five either way")
+    check(not Booked(ns, "Sunder Armor").how:find("guess", 1, true), Booked(ns, "Sunder Armor").how)
     Clean(w)
 end)
 
-test("not sure: out of the fight the enemy's effects are read, and that ends the doubt", function()
-    for _, truth in ipairs({ "landed", "missed" }) do
-        local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-        w:said(boar, "DODGE")
-        if truth == "landed" then
-            w:cast(REND)
+test("best guess: out of the fight the enemy's effects are read, and that is believed over the guess", function()
+    for _, case in ipairs({
+        { truth = "landed", guess = "landed" }, -- it landed, as somebody's attack was dodged in that frame
+        { truth = "missed", guess = "landed" }, -- it was dodged, and somebody's effect landed in that very frame
+        { truth = "landed", guess = "missed" }, -- it showed a frame late, as somebody's attack was dodged
+        { truth = "missed", guess = "missed" }, -- it was dodged, and somebody's effect landed a frame later
+    }) do
+        local what = "it " .. case.truth .. ", and was taken to have " .. case.guess
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        if case.truth == "landed" then
+            w:said(boar, "DODGE")
+            w:cast(REND, { travel = case.guess == "missed" and 0.05 or nil })
         else
-            w:cast(REND, SILENT_MISS)
+            w:cast(REND, { miss = true, word = "DODGE" })
+            if case.guess == "missed" then
+                w:advance(0.05)
+            end
             w:applyAura(boar, "Mortal Wounds", 10, false)
         end
         w:advance(1)
-        eq(w:icon("ActionButton1"), "unsure")
+        eq(w:icon("ActionButton1"), case.guess == "landed" and "cross" or "check", what)
+        Guessed(ns, "Rend", case.guess, what)
         w:leaveCombat()
         w:advance(1)
-        eq(w:icon("ActionButton1"), truth == "landed" and "cross" or "check", "read off the boar: it " .. truth)
+        eq(w:icon("ActionButton1"), case.truth == "landed" and "cross" or "check", "read off the boar: " .. what)
+        local booked = Booked(ns, "Rend")
+        check(not (booked and booked.how:find("guess", 1, true)), "no guess any more: " .. what)
         Clean(w)
     end
 end)
 
-test("not sure, area: an enemy in doubt only shows where it decides the icon", function()
-    local w, ns, mobs = Pack({ saved = Seasoned() })
-    w:addPartyMember("Warrior", { target = mobs[1] })
-    w:advance(0.3)
+test("best guess, area: an enemy in doubt counts as the guess has it", function()
     -- The clap lands on all three, and in that moment someone's attack on
     -- the first kobold is dodged.
+    local w, ns, mobs = Pack({ saved = Framed() })
+    w:addPartyMember("Warrior", { target = mobs[1] })
+    w:advance(0.3)
     w:said(mobs[1], "DODGE")
     w:cast(CLAP, { hits = mobs })
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "two carry it; whether the third does decides between the X and the half")
-    -- One of the others loses it: now it is the half circle whatever the first one carries.
+    eq(w:icon("ActionButton1"), "cross", "two carry it, and the third is taken to: nobody is left to use it on")
+    -- One of the others loses it: the half circle.
     w:kill(mobs[2])
     local fresh = w:addMob("Kobold 4")
     fresh.engaged = true
     w:showPlate(fresh)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "partial", "one carries it and one does not, whatever became of the cast at the first")
+    eq(w:icon("ActionButton1"), "partial", "two carry it and one does not")
+    Clean(w)
+
+    -- The clap misses the first kobold, on which somebody else's effect
+    -- lands a frame later: that one is taken to be without it.
+    w, ns, mobs = Pack({ saved = Framed() })
+    w:addPartyMember("Warrior", { target = mobs[1] })
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { mobs[2], mobs[3] } })
+    w:said(mobs[1], "MISS")
+    w:advance(0.05)
+    w:applyAura(mobs[1], "Mortal Wounds", 10, false)
+    w:advance(0.5)
+    eq(ns.db.report.verdicts.unsure, 1)
+    eq(w:icon("ActionButton1"), "partial", "two carry it, and the first is taken not to")
     Clean(w)
 end)
 
-test("not sure: with no enemy targeted, one in doubt decides only when nobody is known to do with the skill", function()
-    local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-    w:said(boar, "DODGE")
-    w:cast(REND)
-    w:advance(0.5)
-    w:target(nil)
-    w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "the one enemy of the fight may or may not carry Rend")
-    local wolf = w:addMob("Wolf")
-    wolf.engaged = true
-    w:showPlate(wolf)
-    w:advance(0.5)
-    eq(w:icon("ActionButton1"), "check", "the wolf has none: there is somebody to use it on")
-    Clean(w)
-end)
-
-test("not sure: a button shows no icon at all while the addon cannot tell, and its icon again once it can", function()
-    local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-    eq(w:icon("ActionButton1"), "check")
-    eq(w:overlay("ActionButton1"):IsVisible(), true)
-    w:said(boar, "DODGE")
-    w:cast(REND)
-    w:advance(0.5)
-    -- Neither a check nor an X, which would be a guess, and no mark for not
-    -- knowing either: the button is bare.
-    eq(w:icon("ActionButton1"), "unsure")
-    eq(w:overlay("ActionButton1"):IsVisible(), false, "nothing is drawn on the button")
-    eq(w:icon("ActionButton2"), "check", "the other skill keeps its icon")
-    -- Nothing is drawn after a change to how the icons look either.
-    ns.Relayout()
-    w:advance(0.1)
-    eq(w:overlay("ActionButton1"):IsVisible(), false, "still nothing after the icons were laid out again")
-    for _, state in ipairs(ns.Icons.STATES) do
-        check(state.key ~= "unsure", "it is not one of the three results a player picks an icon for")
+test("best guess: with no enemy targeted, an enemy in doubt counts as the guess has it", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        Doubtful(w, boar, guess)
+        w:advance(0.5)
+        w:target(nil)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check",
+            "the one enemy of the fight is taken to " .. (guess == "landed" and "carry Rend" or "be without Rend"))
+        local wolf = w:addMob("Wolf")
+        wolf.engaged = true
+        w:showPlate(wolf)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "check", "the wolf has none: there is somebody to use it on")
+        Clean(w)
     end
-    -- /se debug says how many buttons are bare for that reason.
-    w:slash("debug")
-    local text = w:drain()
-    check(text:find("showing an icon: 1, left without one because the addon cannot tell: 1.", 1, true), text)
-    -- Once the Rend's time is over there is none either way: the check again.
-    w:advance(22)
-    eq(w:icon("ActionButton1"), "check")
-    eq(w:overlay("ActionButton1"):IsVisible(), true)
-    w:slash("debug")
-    text = w:drain()
-    check(text:find("showing an icon: 2, left without one because the addon cannot tell: 0.", 1, true), text)
-    Clean(w)
+end)
 
-    -- The same with the picker's icons changed: whatever was picked for the
-    -- three results, none of them is shown on a guess.
-    w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-    w:slash("icon green ring")
-    w:slash("icon red stop")
-    w:drain()
-    eq(ns.db.icons.none, "ring")
-    eq(ns.db.icons.all, "stop")
-    w:said(boar, "DODGE")
-    w:cast(REND)
-    w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure")
-    eq(w:overlay("ActionButton1"):IsVisible(), false)
-    Clean(w)
+test("best guess: the button keeps one of the three icons that were picked, and is never left bare", function()
+    --- The button's entry, and the picture drawn on it.
+    local function Drawn(w, ns)
+        local frame = w:overlay("ActionButton1")
+        for i = 1, #ns.buttons do
+            if ns.buttons[i].frame == ActionButton1 or ns.buttons[i].overlay == frame then
+                return ns.buttons[i], frame.textures[1].path
+            end
+        end
+    end
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        w:slash("icon green ring")
+        w:slash("icon red stop")
+        w:drain()
+        eq(ns.db.icons.none, "ring")
+        eq(ns.db.icons.all, "stop")
+        Doubtful(w, boar, guess)
+        w:advance(0.5)
+        local state = guess == "landed" and "all" or "none"
+        local entry, path = Drawn(w, ns)
+        eq(entry.state, state, "one of the three results, taken to have " .. guess)
+        eq(w:overlay("ActionButton1"):IsVisible(), true, "and its icon is drawn")
+        eq(path, ns.Icons.Texture(state), "the one that was picked for it")
+        -- And after a change to how the icons look.
+        ns.Relayout()
+        w:advance(0.1)
+        eq(w:overlay("ActionButton1"):IsVisible(), true, "still drawn after the icons were laid out again")
+        for _, result in ipairs(ns.Icons.STATES) do
+            check(result.key ~= "unsure", "there is no fourth result to pick an icon for")
+        end
+        Clean(w)
+    end
 end)
 
 --------------------------------------------------------------------------------
@@ -15625,12 +15845,14 @@ test("game tracker: a tracker that has not shown the skill's effect yet is belie
             w:applyAura(boar, "Mortal Wounds", 10, false)
         end
         w:advance(0.3)
-        eq(w:icon("ActionButton1"), truth == "landed" and "cross" or "unsure",
-            "an item that never lit for Rend may be one that cannot")
+        eq(w:icon("ActionButton1"), "cross", truth)
         local noted = Noted(ns, "Rend")
         if truth == "missed" then
+            Guessed(ns, "Rend", "landed", "an item that never lit for Rend may be one that cannot: the guess stands")
             check(noted.unproven and noted.unproven > 0, "noted as not believed yet")
             eq(noted.dropped, nil)
+        else
+            check(not Booked(ns, "Rend").how:find("guess", 1, true), "shown by the tracker: no guess any more")
         end
         check(not ns.TrackerProven("Rend") == (truth == "missed"))
         Clean(w)
@@ -15743,7 +15965,8 @@ test("game tracker: it is not asked while it is off the screen, and is again onc
     w:said(boar, "DODGE")
     w:cast(REND)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure", "nothing to go by")
+    eq(w:icon("ActionButton1"), "cross")
+    Guessed(ns, "Rend", "landed", "nothing to go by but the guess")
     local noted = Noted(ns, "Rend")
     check(noted.hidden and noted.hidden > 0, "noted as hidden")
     eq(noted.there, nil)
@@ -15751,6 +15974,7 @@ test("game tracker: it is not asked while it is off the screen, and is again onc
     w:trackerShow(nil, true)
     w:advance(1.5)
     eq(w:icon("ActionButton1"), "cross", "on screen, it shows the Rend")
+    check(not Booked(ns, "Rend").how:find("guess", 1, true), "which is no guess any more")
 
     -- Taken off the screen in the middle of things, its items keep showing
     -- what was there: the Rend that is cleansed now still looks lit.
@@ -15768,10 +15992,12 @@ test("game tracker: an item being laid out in the game's editor is not asked", f
     w:said(boar, "DODGE")
     w:cast(REND)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure")
+    eq(w:icon("ActionButton1"), "cross")
+    Guessed(ns, "Rend", "landed", "not asked: the guess stands")
     w:trackerEdit("buffs", false)
     w:advance(1.5)
     eq(w:icon("ActionButton1"), "cross")
+    check(not Booked(ns, "Rend").how:find("guess", 1, true), "asked again, and shown")
     Clean(w)
 end)
 
@@ -15785,7 +16011,8 @@ test("game tracker: an item that is lit for an effect on you says nothing of you
         w:cast(REND, SILENT_MISS)
         w:applyAura(boar, "Mortal Wounds", 10, false)
         w:advance(1.5)
-        eq(w:icon("ActionButton1"), "unsure", viewer .. ": lit for you, that is neither there nor none on the boar")
+        eq(w:icon("ActionButton1"), "cross", viewer .. ": the guess, which is wrong here")
+        Guessed(ns, "Rend", "landed", viewer .. ": lit for you, that is neither there nor none on the boar")
         check(Noted(ns, "Rend").busy and Noted(ns, "Rend").busy > 0, viewer)
         w:removeAura(w.player, "Rend")
         w:advance(0.3)
@@ -15810,7 +16037,8 @@ test("game tracker: a cooldown's item only answers for the present target where 
         if ranged then
             eq(w:icon("ActionButton1"), "check", "looked at again when the wolf was targeted: none there")
         else
-            eq(w:icon("ActionButton1"), "unsure", "not looked at since the boar: it says nothing of the wolf")
+            eq(w:icon("ActionButton1"), "cross", "the guess, which is wrong here")
+            Guessed(ns, "Rend", "landed", "not looked at since the boar: it says nothing of the wolf")
             check(Noted(ns, "Rend").stale and Noted(ns, "Rend").stale > 0)
         end
         eq(Noted(ns, "Rend").item, "Essential Cooldowns")
@@ -15838,12 +16066,13 @@ test("game tracker: answers the client keeps from an addon are no answers", func
                 w:applyAura(boar, "Mortal Wounds", 10, false)
             end
             w:advance(1.5)
+            eq(w:icon("ActionButton1"), "cross", what .. ", " .. truth)
             if what == "registered" and truth == "landed" then
                 -- Whether the item was looked at again for this target is
                 -- only needed for "none there".
-                eq(w:icon("ActionButton1"), "cross", what)
+                check(not Booked(ns, "Rend").how:find("guess", 1, true), what .. ": shown, and no guess any more")
             else
-                eq(w:icon("ActionButton1"), "unsure", what .. ", " .. truth)
+                Guessed(ns, "Rend", "landed", what .. ", " .. truth .. ": no answer, so the guess stands")
             end
             eq(Noted(ns, "Rend").dropped, nil, what)
             Clean(w)
@@ -15881,7 +16110,8 @@ test("game tracker: an item that also lights for another spell's effect is not a
     w:said(boar, "DODGE")
     w:cast(REND)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "nor is it believed when Rend may be there")
+    eq(w:icon("ActionButton1"), "cross")
+    Guessed(ns, "Rend", "landed", "nor is it believed when Rend may be there: the guess stands")
     local noted = Noted(ns, "Rend")
     eq(noted.item, "Tracked Buffs, which also lights for Mortal Strike")
     eq(noted.listed, "Tracked Buffs (has an effect; also lights for Mortal Strike)")
@@ -15901,7 +16131,7 @@ test("game tracker: an entry whose other spells all go by the skill's name is as
     Clean(w)
 end)
 
-test("game tracker: when it shows none of a cast that was just seen to land, neither is believed the first time, and the landing the second", function()
+test("game tracker: when it shows none of a cast that was just seen to land, it has a moment to show it and is then believed, and the second time running the landing is", function()
     local w, ns, boar = Tracked()
     ShowsRend(w)
     -- From here on the item does not find Rend any more.
@@ -15910,21 +16140,30 @@ test("game tracker: when it shows none of a cast that was just seen to land, nei
     local dropped = noted.dropped or 0
     w:cast(REND)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "seen to land, and the game's tracker shows none")
+    eq(w:icon("ActionButton1"), "cross", "seen to land, and the game's tracker may be a moment behind")
     eq(noted.clashed, 1)
-    eq(Booked(ns, "Rend").how, "in doubt: seen to land, and the game's own tracker shows none", "and /se debug says so")
+    eq(Booked(ns, "Rend").how, "seen to land, and the game's own tracker shows none yet", "and /se debug says so")
     eq(noted.dropped or 0, dropped, "it is not taken off the books for that")
+    w:advance(0.4)
+    eq(w:icon("ActionButton1"), "cross", "for a second after the landing")
+    eq(noted.clashed, 1, "which is noted once")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "it still shows none, and has shown Rend before: it is believed")
+    eq(noted.dropped, dropped + 1)
+    eq(Booked(ns, "Rend"), nil)
     w:advance(21)
-    eq(w:icon("ActionButton1"), "check", "its time is over")
     w:cast(REND)
     w:advance(0.5)
     eq(w:icon("ActionButton1"), "cross", "twice running: the tracker is the one not believed")
     eq(noted.clashed, 2)
     eq(noted.doubted, 1)
     check(not ns.TrackerProven("Rend"))
-    w:advance(21)
+    w:advance(2)
+    eq(w:icon("ActionButton1"), "cross", "and the landing stands, past the moment too")
+    eq(noted.dropped, dropped + 1)
+    w:advance(19)
     w:cast(REND)
-    w:advance(0.5)
+    w:advance(2)
     eq(w:icon("ActionButton1"), "cross", "and it stays that way")
     eq(noted.clashed, 2)
     -- Until it shows Rend again.
@@ -15936,13 +16175,36 @@ test("game tracker: when it shows none of a cast that was just seen to land, nei
     Clean(w)
 end)
 
+test("game tracker: within its moment after a landing, the tracker showing the effect settles it", function()
+    local w, ns, boar = Tracked()
+    ShowsRend(w)
+    w.options.tracker.unlinked = { [REND] = true }
+    local noted = Noted(ns, "Rend")
+    local dropped = noted.dropped or 0
+    w:cast(REND)
+    w:advance(0.5)
+    eq(noted.clashed, 1)
+    -- The item catches up.
+    w.options.tracker.unlinked = nil
+    w.tracker:hear("UNIT_AURA", "target")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(noted.settled, 1, "shown after all")
+    check(not Booked(ns, "Rend").how:find("tracker shows none", 1, true), Booked(ns, "Rend").how)
+    w:advance(5)
+    eq(w:icon("ActionButton1"), "cross", "and it stays")
+    eq(noted.dropped or 0, dropped)
+    Clean(w)
+end)
+
 test("game tracker: one clash is forgotten once it shows the effect again", function()
     local w, ns, boar = Tracked()
     ShowsRend(w)
     w.options.tracker.unlinked = { [REND] = true }
     w:cast(REND)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure")
+    eq(w:icon("ActionButton1"), "cross", "within its moment")
+    eq(Noted(ns, "Rend").clashed, 1)
     w.options.tracker.unlinked = nil
     w:cast(REND) -- renewed, and the item finds it
     w:advance(0.5)
@@ -15951,7 +16213,9 @@ test("game tracker: one clash is forgotten once it shows the effect again", func
     w.options.tracker.unlinked = { [REND] = true }
     w:cast(REND)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "a first clash again, not a second")
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "a first clash again, not a second: the tracker is believed after its moment")
     eq(Noted(ns, "Rend").doubted, nil)
     Clean(w)
 end)
@@ -15990,7 +16254,7 @@ test("game tracker: a buff of yours that is taken off in a fight goes when the t
     Clean(w)
 end)
 
-test("game tracker: an effect the books knew nothing of is there while it is shown, and in doubt once it is not", function()
+test("game tracker: an effect the books knew nothing of is there while it is shown, and taken to stay for as long as one could last after that", function()
     local w, ns, boar = Tracked()
     w:cast(SUNDER, { miss = true }) -- into the fight
     w:advance(1)
@@ -16007,12 +16271,14 @@ test("game tracker: an effect the books knew nothing of is there while it is sho
     eq(Booked(ns, "Rend").how, "shown by the game's own tracker")
     w:advance(9.5)
     eq(w:icon("ActionButton1"), "cross", "and goes on showing it")
-    -- The tracker goes off the screen: the Rend is not known to be there any more, nor gone.
+    -- The tracker goes off the screen: the Rend is not known to be there any
+    -- more, nor gone. It is taken to be there still.
     w:trackerShow(nil, false)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure")
+    eq(w:icon("ActionButton1"), "cross")
+    eq(w:overlay("ActionButton1"):IsVisible(), true)
     w:advance(19)
-    eq(w:icon("ActionButton1"), "unsure", "for as long as a Rend lasts, counted from when it was last shown")
+    eq(w:icon("ActionButton1"), "cross", "for as long as a Rend lasts, counted from when it was last shown")
     w:advance(1)
     eq(w:icon("ActionButton1"), "check", "and no longer")
     Clean(w)
@@ -16033,7 +16299,7 @@ test("game tracker: an effect the books knew nothing of is there while it is sho
     eq(w:icon("ActionButton1"), "cross")
     w:trackerShow(nil, false)
     w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure", "known from the tracker alone, which says nothing now")
+    eq(w:icon("ActionButton1"), "cross", "known from the tracker alone, which says nothing now: taken to be there still")
     -- A Rend that is seen to land is known for itself.
     w:cast(REND)
     w:advance(0.5)
@@ -16100,7 +16366,8 @@ test("game tracker: it is not asked about any enemy but your target", function()
     eq(w:icon("ActionButton1"), "check", "with nobody targeted the wolf is one to use it on")
     w:kill(wolf)
     w:advance(1)
-    eq(w:icon("ActionButton1"), "unsure", "the boar alone is left, and of it the tracker says nothing now")
+    eq(w:icon("ActionButton1"), "cross", "the boar alone is left, and is taken to carry Rend")
+    Guessed(ns, "Rend", "landed", "of the boar the tracker says nothing now: the guess stands")
     w:target(boar)
     w:advance(1)
     eq(w:icon("ActionButton1"), "check", "targeted again, it is shown to carry none")
@@ -16116,9 +16383,11 @@ test("game tracker: what a viewer showed when it went off the screen is not take
     w:cast(REND)
     w:advance(0.3)
     eq(w.tracker.viewers.buffs.items[1]:GetAuraDataUnit(), nil, "the item still shows none, as when it went")
-    eq(w:icon("ActionButton1"), "unsure", "which says nothing of the Rend cast since")
+    eq(w:icon("ActionButton1"), "cross")
+    Guessed(ns, "Rend", "landed", "which says nothing of the Rend cast since: the guess stands")
     w:advance(3)
-    eq(w:icon("ActionButton1"), "unsure")
+    eq(w:icon("ActionButton1"), "cross")
+    Guessed(ns, "Rend", "landed")
     eq(Noted(ns, "Rend").dropped, 1, "only the first Rend, when it ran out")
     Clean(w)
 end)
@@ -16249,7 +16518,8 @@ test("game tracker: that it shows the effect says nothing of a cast in doubt on 
     w:advance(8)
     eq(w:icon("ActionButton1"), "cross", "to the end of the first one's time")
     w:advance(2)
-    eq(w:icon("ActionButton1"), "unsure", "from here on it is only there if the second cast landed")
+    eq(w:icon("ActionButton1"), "cross", "from here on it is only there if the second cast landed, as it is taken to have")
+    Guessed(ns, "Rend", "landed")
     w:trackerShow(nil, true)
     w:advance(1.5)
     eq(w:icon("ActionButton1"), "check", "and the tracker, back on screen, shows that it did not")
@@ -16339,7 +16609,7 @@ test("game tracker: it is not asked about a friend you have targeted", function(
     Clean(w)
 end)
 
-test("not sure: where your effects can be counted, the count says which it was", function()
+test("best guess: where your effects can be counted, the count says which it was, and nothing is guessed", function()
     for _, truth in ipairs({ "landed", "landed first", "missed" }) do
         local w, ns, boar = Simple({ combatAuras = "ids" })
         w:cast(REND) -- the count is seen to go up, and is believed from here on
@@ -16371,14 +16641,16 @@ test("not sure: where your effects can be counted, the count says which it was",
     end
 end)
 
-test("not sure: another player's cast of a shared skill that is seen to land ends the doubt", function()
-    local w, ns, boar, warrior = Party({ saved = Seasoned() }, REND, SUNDER)
+test("best guess: another player's cast of a shared skill that is seen to land is believed over the guess", function()
+    local w, ns, boar, warrior = Party({ saved = Framed() }, REND, SUNDER)
     w:slash("anyone Rend")
     w:drain()
-    w:said(boar, "DODGE")
-    w:cast(REND)
+    w:cast(REND, { miss = true, word = "DODGE" })
+    w:advance(0.05)
+    w:applyAura(boar, "Mortal Wounds", 10, false)
     w:advance(1)
-    eq(w:icon("ActionButton1"), "unsure")
+    eq(w:icon("ActionButton1"), "check")
+    Guessed(ns, "Rend", "missed")
     w:partyCast(warrior, REND)
     w:advance(0.5)
     eq(w:icon("ActionButton1"), "cross", "theirs is on the boar now, whatever became of yours")
@@ -16403,63 +16675,154 @@ test("game tracker: an answer the client starts keeping from addons in mid-sessi
                 w:applyAura(boar, "Mortal Wounds", 10, false)
             end
             w:advance(1.5)
-            local want = "unsure"
+            -- No answer: the guess stands, which is that the cast landed.
+            local want, guessed = "cross", true
             if (what == "lit" or what == "unit") and truth == "missed" then
                 -- The item says plainly that it found nothing on the boar
                 -- (there is no unit to keep back), and whether it is lit is
                 -- not asked then.
-                want = "check"
+                want, guessed = "check", false
             elseif what == "registered" and truth == "landed" then
                 -- Whether the item was looked at again for this target is
                 -- only needed for "none there".
-                want = "cross"
+                guessed = false
             end
             eq(w:icon("ActionButton1"), want, what .. ", " .. truth)
+            if guessed then
+                Guessed(ns, "Rend", "landed", what .. ", " .. truth)
+            else
+                local booked = Booked(ns, "Rend")
+                check(not (booked and booked.how:find("guess", 1, true)), what .. ", " .. truth .. ": settled")
+            end
             Clean(w)
         end
     end
 end)
 
-test("not sure: two casts in doubt one after the other are both in doubt", function()
-    local w, ns, boar = Party({ saved = Seasoned() }, REND, SUNDER)
-    w:said(boar, "DODGE")
-    w:cast(REND)
+test("best guess: a cast the game said two things about teaches nothing of how soon the skill shows", function()
+    for _, how in ipairs({ "the word first", "the cast first", "a frame apart" }) do
+        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        local learned = ns.db.learned["Rend"]
+        local prompt, tardy, instant = learned.prompt, learned.tardy, learned.instant
+        if how == "the word first" then
+            Doubtful(w, boar, "landed")
+        elseif how == "the cast first" then
+            w:cast(REND)
+            w:said(boar, "DODGE")
+        else
+            Doubtful(w, boar, "missed")
+        end
+        w:advance(0.5)
+        Guessed(ns, "Rend", how == "a frame apart" and "missed" or "landed", how)
+        learned = ns.db.learned["Rend"]
+        eq(learned.prompt, prompt, how .. ": the change is not known to be the cast, so it is no landing that showed at once")
+        eq(learned.tardy, tardy, how .. ": nor one that showed late")
+        eq(learned.instant, instant, how .. ": nor one in the very frame of the cast")
+        -- A cast that plainly lands counts as it always did.
+        w:advance(25)
+        w:cast(REND)
+        w:advance(0.5)
+        learned = ns.db.learned["Rend"]
+        eq(learned.prompt, prompt + 1, how .. ": the next plain landing is counted")
+        eq(learned.instant, instant + 1, how .. ": as one in the frame of its cast")
+        eq(learned.tardy, tardy)
+        Clean(w)
+    end
+end)
+
+test("best guess: a cast in doubt on top of every stack keeps the red X for as long as the stacks last, whatever the guess", function()
+    for _, guess in ipairs({ "landed", "missed" }) do
+        local w, ns, boar = Party({ saved = Framed() }, SUNDER, REND)
+        w:applyAura(boar, "Mortal Wounds", 60, false) -- somebody else's, renewed further down
+        for _ = 1, 5 do
+            w:cast(SUNDER)
+            w:advance(1.5)
+        end
+        eq(w:icon("ActionButton1"), "cross", "five of five")
+        -- 7.5 seconds in: the five run to 36, and a sixth cast would have
+        -- them run to 37.5.
+        Doubtful(w, boar, guess, SUNDER)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", guess .. ": five either way, for as long as the five were going to last")
+        Guessed(ns, "Sunder Armor", guess)
+        w:advance(27.5)
+        eq(w:icon("ActionButton1"), "cross", guess .. ": to the end of their time")
+        w:advance(1)
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check",
+            guess .. ": past it, the guess says whether the cast gave them more time")
+        w:advance(1.5)
+        eq(w:icon("ActionButton1"), "check", guess .. ": and past that there is nothing either way")
+        Clean(w)
+    end
+end)
+
+test("best guess: of two casts in doubt one after the other, the second goes by the guess about the first", function()
+    -- The first is taken to have landed, and the second, three seconds on,
+    -- to have left nothing: the Rend of the first is taken to run its time.
+    local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    Doubtful(w, boar, "landed")
     w:advance(3)
-    eq(w:icon("ActionButton1"), "unsure")
-    w:said(boar, "PARRY")
-    w:cast(REND)
+    eq(w:icon("ActionButton1"), "cross")
+    Doubtful(w, boar, "missed")
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "the first may have left nothing for the second to come on top of")
-    w:advance(17.5)
-    eq(w:icon("ActionButton1"), "unsure", "past the first one's time")
-    w:advance(2.5)
-    eq(w:icon("ActionButton1"), "unsure", "for as long as the second would run")
+    eq(w:icon("ActionButton1"), "cross", "the first one's Rend is taken to be there still")
+    Guessed(ns, "Rend", "missed", "it is the second cast that the books are in doubt about now")
+    w:advance(17)
+    eq(w:icon("ActionButton1"), "cross", "to the end of the first one's time")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "and the second is taken to have added nothing to that")
+    Clean(w)
+
+    -- The other way round: nothing from the first, and 21 seconds from the second.
+    w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    Doubtful(w, boar, "missed")
+    w:advance(3)
+    eq(w:icon("ActionButton1"), "check")
+    Doubtful(w, boar, "landed")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(20)
+    eq(w:icon("ActionButton1"), "cross", "past the first one's time, for as long as the second runs")
     w:advance(1)
     eq(w:icon("ActionButton1"), "check")
     Clean(w)
 
-    -- The same with stacks: three for sure, and then two casts in doubt.
-    w, ns, boar = Party(nil, SUNDER, REND)
-    for _ = 1, 3 do
-        w:cast(SUNDER)
-        w:advance(1.5)
-    end
-    for _ = 1, 2 do
-        w:said(boar, "DODGE")
-        w:cast(SUNDER)
-        w:advance(1.5)
-    end
-    eq(w:icon("ActionButton1"), "unsure", "three, four or five of five")
-    w:cast(SUNDER)
-    w:advance(1.5)
-    eq(w:icon("ActionButton1"), "unsure", "this one landed: four or five")
-    w:cast(SUNDER)
-    w:advance(1.5)
-    eq(w:icon("ActionButton1"), "cross", "five whichever it was")
+    -- Neither: nothing all along.
+    w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+    Doubtful(w, boar, "missed")
+    w:advance(3)
+    Doubtful(w, boar, "missed")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    Guessed(ns, "Rend", "missed")
     Clean(w)
+
+    -- The same with stacks: three for sure, and then two casts in doubt.
+    for _, guess in ipairs({ "landed", "missed" }) do
+        w, ns, boar = Party(nil, SUNDER, REND)
+        w:applyAura(boar, "Mortal Wounds", 60, false) -- somebody else's, renewed further down
+        for _ = 1, 3 do
+            w:cast(SUNDER)
+            w:advance(1.5)
+        end
+        for _ = 1, 2 do
+            Doubtful(w, boar, guess, SUNDER)
+            w:advance(1.5)
+        end
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check",
+            "three, four or five of five: both are taken to have " .. guess)
+        w:cast(SUNDER)
+        w:advance(1.5)
+        eq(w:icon("ActionButton1"), guess == "landed" and "cross" or "check",
+            "this one landed: " .. (guess == "landed" and "five either way now" or "four, by the guess"))
+        w:cast(SUNDER)
+        w:advance(1.5)
+        eq(w:icon("ActionButton1"), "cross", "five whichever it was")
+        Clean(w)
+    end
 end)
 
-test("not sure, area: a cast in doubt on one enemy is not held against the skill for the silence of the others", function()
+test("best guess, area: a cast in doubt on one enemy is not held against the skill for the silence of the others", function()
     local w, ns, mobs = Pack({ saved = Seasoned() })
     local learned = ns.db.learned["Thunder Clap"]
     local casts, hits = learned.casts, learned.hits
@@ -16474,7 +16837,7 @@ test("not sure, area: a cast in doubt on one enemy is not held against the skill
     Clean(w)
 end)
 
-test("not sure, area: an enemy in doubt that is immune to the skill is no reason to wait", function()
+test("best guess, area: an enemy in doubt that is immune to the skill is no reason to cast", function()
     local w, ns, mobs = Pack({ saved = Seasoned() })
     w:slash("immune thunder clap") -- the first kobold's kind, on your say-so
     w:drain()
@@ -16525,7 +16888,7 @@ test("game tracker: an effect it still shows when the books' time for it is over
     Clean(w)
 end)
 
-test("not sure, area: an enemy in doubt that is out of reach is in doubt all the same where icons show on every skill", function()
+test("best guess, area: an enemy in doubt that is out of reach counts as the guess has it where icons show on every skill", function()
     local w, ns = Warband()
     local mage = Foe(w, "Bandit Mage", 6)
     w:target(mage)
@@ -16534,18 +16897,19 @@ test("not sure, area: an enemy in doubt that is out of reach is in doubt all the
     w:said(mage, "DODGE")
     w:cast(CLAP)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "within reach, and in doubt")
+    eq(w:icon("ActionButton1"), "cross", "within reach, and taken to carry it")
+    eq(select(1, Guesses(ns, "untimed")), 1)
     mage.distance = 20
     w:advance(0.5)
     eq(w:icon("ActionButton1"), nil, "out of reach: Thunder Clap can do nothing right now")
     w:slash("usable off")
     w:drain()
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "unsure", "shown on every skill: judged as if it were within reach, which is not known")
+    eq(w:icon("ActionButton1"), "cross", "shown on every skill: judged as if it were within reach, by the same guess")
     Clean(w)
 end)
 
-test("not sure: a skill that is taken to land on your say-so is not put in doubt by a word", function()
+test("best guess: a skill that is taken to land on your say-so is not put in doubt by a word", function()
     local w, ns, boar = Simple({ saved = Proven() })
     w:slash("track heroic strike")
     w:drain()

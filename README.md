@@ -13,21 +13,20 @@ status effect: the debuff it leaves on enemies, or the buff it leaves on you.
 An enemy that is immune to a debuff is left out: it never will have it, and is
 no reason to cast. So is one that stands further off than the spell reaches.
 
-Where the addon cannot tell which of these holds, usually because the game's
-signs about your last cast contradict each other, the button shows **no icon
-at all** until it can
+Where the game's signs about your last cast contradict each other, the button
+shows the **likelier** of the two answers, and is put right as soon as the
+game settles it
 (see [When the game says two things at once](#when-the-game-says-two-things-at-once)).
-It shows neither a check nor an X on a guess, and there is no extra mark to
-learn.
+There is no extra mark to learn, and a button is never left bare for it.
 
-Apart from that, no icon means there is nothing to say: the spell applies no
+No icon means there is nothing to say: the spell applies no
 status effect, or it is a debuff and there is no enemy to judge and no fight
 going on. Out of the
 box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.17 is an early draft. It loads and draws its icons in the real
+Version 0.5.18 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -55,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.17."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.18."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -515,8 +514,7 @@ cast. The word is not taken for your cast's answer, and nothing is learned
 from it, when anything else in that moment could be the answer instead:
 
 - the enemy's effects changed in that moment, as they do when a cast lands.
-  Whether the cast landed is then not known either, and the button shows no
-  icon (see
+  The cast is then taken to have landed, as the likelier of the two (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once));
 - the game also said "Miss", "Dodge", "Parry", "Resist" or the like of that
   enemy in that moment: one of the two words was for another attack;
@@ -561,12 +559,12 @@ the cast's answer (since 0.5.8):
 The word does not say whose attack it is about, so it is believed only as far
 as that is safe:
 
-- **If the enemy's effects did change in that moment, neither is believed**
-  (since 0.5.9). Either your cast landed and the word was for somebody else's
-  attack, or your cast missed and the change was something else. The two look
-  exactly alike, and in a group both happen: in a record of about 80 casts
-  made in a dungeon, two came with a change and a "Miss" or a "Dodge" in the
-  same moment. The button shows no icon (see
+- **If the enemy's effects did change in that moment, neither is known to be
+  about your cast.** Either your cast landed and the word was for somebody
+  else's attack, or your cast missed and the change was something else. In a
+  group both happen: in a record of about 320 casts made in a dungeon, eleven
+  came with a change and a "Miss" or a "Dodge" in the same moment. The button
+  shows the likelier of the two (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once)).
 - "Block" and "Absorb" are not among these words: such a blow did reach the
   enemy and can leave its effect there.
@@ -584,47 +582,70 @@ fight, all of this is as it was before 0.5.8.
 
 ### When the game says two things at once
 
-Since 0.5.9 the addon does not guess where the game's signs about a cast
-contradict each other. The button then shows **no icon at all**, neither the
-check nor the X, until the addon knows again. Up to 0.5.8 such a cast was
-taken to have landed, which put a red X on casts that had in fact been dodged.
-(0.5.9 to 0.5.11 showed a grey question mark there. It is gone since 0.5.12:
-one more mark to read made things harder, not easier.)
+Sometimes the game's signs about a cast contradict each other: the enemy's
+effects changed in the moment of your cast, and in that same moment the game
+said "Miss", "Dodge", "Parry" or the like of that enemy, or called it immune.
+One of the two was not about your cast, and the game does not say which.
 
-It happens in these cases:
+The button then shows the **best guess**: the likelier of the two answers, as
+the check, the half circle or the X. There is no mark for "not sure", and a
+button is never left bare for it. (Up to 0.5.8 such a cast was always taken to
+have landed. 0.5.9 to 0.5.11 showed a grey question mark there, and 0.5.12 to
+0.5.17 no icon at all. Neither was easier to read than an icon that is right
+most of the time.)
 
-- **The enemy's effects changed in the moment of your cast, and in that same
-  moment the game said "Miss", "Dodge", "Parry" or the like of that enemy, or
-  called it immune.** One of the two was not about your cast, and the game
-  does not say which.
+What the guess goes by:
+
+- **When the change came.** A cast that lands shows on the enemy in the very
+  frame the game announces the cast: in one evening's record from a group, 35
+  landings of 36 did. So a change in that very frame is taken for the landing,
+  and the word for somebody else's attack. A change that came a frame or more
+  apart is taken for something else, and the word for your cast: the cast
+  left nothing. This is used for a skill whose landings are known to show in
+  the frame of the cast (three of them seen, and nine in ten). For any other
+  skill the cast is taken to have landed, as most casts do.
+- **An effect of yours that was due to run out.** If one of your own effects
+  on that enemy was due to end in that very moment, the change is put down to
+  that, and the cast is taken to have left nothing.
+- **"Immune" and no other word.** The cast is taken to have landed. The icon
+  is the red X either way.
+
+Going by that evening's record, the game says two things about one cast in
+thirty in a group, and the guess should be right about nine times in ten.
+
+The guess only shows where the two answers differ:
+
+- A cast on top of an effect that was still running leaves the red X for as
+  long as the old one lasts either way. Only after that does the guess decide.
+- For an effect that stacks, three stacks or four both mean the green check.
+  The guess decides when it is four or five of five.
+- For a skill that hits every enemy, one enemy the guess is about does not
+  matter while another is known to lack the effect and another to carry it:
+  that is the yellow half circle whichever way the guess goes.
+
+What settles it, and is believed over the guess: the next cast of the skill
+that plainly lands (for an effect that stacks, the count stays a guess until
+both counts would be full), the game's Cooldown Manager showing the effect or
+showing none, the effects being read once the fight is over, and the end of
+the time the effect could have lasted. A second cast the game says two things
+about goes by the guess about the first.
+
+A cast the game said two things about is counted neither for nor against its
+skill, and teaches nothing about how soon the skill shows. The record writes
+it down as "unsure", and keeps the guess and what it went by under "guesses".
+`/se debug` says how many such casts the session has had and which way the
+guesses went.
+
+Two more cases left a button bare from 0.5.12 to 0.5.17, and no longer do:
+
 - **A cast was seen to land, and the game's own Cooldown Manager shows none
   of the effect just after** (see
-  [The game's own Cooldown Manager](#the-games-own-cooldown-manager)).
+  [The game's own Cooldown Manager](#the-games-own-cooldown-manager)). The
+  manager may only be a moment behind, so the landing is believed for one
+  second. If the manager still shows none after that, the effect is taken off.
 - **An effect is only known from the game's Cooldown Manager, and that has
-  stopped answering** (it went off the screen, or you changed target).
-
-The icon only goes away where the doubt changes the answer:
-
-- A doubtful cast on top of an effect that was still running leaves the red X
-  for as long as the old one lasts either way, and no icon after that.
-- For an effect that stacks, three stacks or four both mean the green check.
-  The icon goes when it is four or five of five.
-- For a skill that hits every enemy, one enemy in doubt does not matter while
-  another is known to lack the effect and another to carry it: that is the
-  yellow half circle whatever the one in doubt carries.
-
-What ends the doubt: the next cast of the skill that plainly lands (for an
-effect that stacks, the count stays in doubt until both counts would be full),
-the game's Cooldown Manager showing the effect or showing none, the effects
-being read once the fight is over, and the end of the time the effect could
-have lasted. A cast in doubt is counted neither for nor against its skill, and
-the record writes it down as "unsure".
-
-How long a button stays without its icon: with the game's Cooldown Manager on
-screen and the skill among its items, a moment, for your target. Without it,
-until one of the things above ends the doubt, at the latest when the effect
-would have run out. `/se debug` says how many buttons are without an icon for
-this reason right now.
+  stopped answering** (it went off the screen, or you changed target). The
+  effect counts as there for as long as one could last.
 
 ### The game's own Cooldown Manager
 
@@ -663,8 +684,9 @@ What it cannot do:
 - It does not say how many stacks there are, nor when an effect ends.
 
 If the two ever disagree about a cast that was plainly seen to land, the
-addon shows no icon the first time, and stops believing that item's
-"none" the second time running, until the item shows the effect again.
+addon keeps the landing for one second and then goes by the item. The second
+time running it stops believing that item's "none", until the item shows the
+effect again.
 
 The addon only reads what the items say of themselves. It never looks into
 the parts of the Cooldown Manager the game closes to addons.
@@ -938,8 +960,9 @@ window gave the page, and which skills the game had no picture for.
   on itself, an effect of your own that a talent or a weapon adds) passes for
   your cast, so a miss the game does not name can still show a red X now and
   then, more often in a group than alone. Where the game does name it
-  ("Miss", "Dodge" and the like) the addon does not guess: the word does not
-  say whose attack missed, so the button shows no icon (see
+  ("Miss", "Dodge" and the like) the word does not say whose attack missed,
+  so the button shows the likelier answer, which is wrong about one time in
+  ten (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once)).
   For your target the game's own Cooldown Manager settles it, when it is on
   screen with the skill among its items (see
@@ -964,8 +987,8 @@ window gave the page, and which skills the game had no picture for.
     pass for a cast.
   - A change in the very frame a cast is announced goes to the cast, because
     that is when the game reports a landing. So a cast that misses in the exact
-    frame another of your effects ends shows a red X, or no icon where the
-    game named the miss. And an effect renewed in
+    frame another of your effects ends shows a red X, unless the game named
+    the miss. And an effect renewed in
     its last tenth of a second, where the report comes a frame apart from the
     cast, shows a green check until the next cast.
 - **"Close by", for a fight that someone in your group is in, means close
@@ -1046,8 +1069,7 @@ window gave the page, and which skills the game had no picture for.
   - a spell that takes a while to reach its target, which is answered when it
     arrives and not when it is cast;
   - an "Immune" that came together with a miss (see
-    [Immune enemies](#immune-enemies)). One that came together with a change
-    on the enemy leaves the button without an icon.
+    [Immune enemies](#immune-enemies)).
 
   `/se immune <skill>` adds such a creature by hand.
 - **A shield can still be taken for a lasting immunity** when nothing else is

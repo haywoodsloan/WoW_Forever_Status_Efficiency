@@ -3435,27 +3435,18 @@ function Mock.new(options)
     local ICONS = { Check = "check", Partial = "partial", Cross = "cross" }
 
     --- What the addon is drawing on a button: "check", "partial", "cross", or
-    --- nil for nothing. "unsure" when it draws nothing there because it
-    --- cannot tell which of the three holds, which it keeps as the button's
-    --- state: a button without an icon for that reason, and no other. Any
-    --- picture on such a button is reported as the picture it is.
+    --- nil for nothing.
     function world:icon(buttonName)
         local button = env[buttonName]
         for i = 1, #self.frames do
             local frame = self.frames[i]
             if frame.parent == button and #frame.textures > 0 then
                 if not frame:IsVisible() then
-                    break
+                    return nil
                 end
                 local path = frame.textures[1].path or ""
                 local file = path:match("([^\\]+)%.tga$")
                 return ICONS[file] or ("unknown:" .. path)
-            end
-        end
-        local buttons = self.ns and self.ns.buttons
-        for i = 1, buttons and #buttons or 0 do
-            if buttons[i].frame == button and buttons[i].state == "unsure" then
-                return "unsure"
             end
         end
         return nil

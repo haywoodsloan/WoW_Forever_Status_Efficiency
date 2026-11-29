@@ -358,13 +358,12 @@ local function CreateOverlay(entry)
     Layout(entry)
 end
 
---- Shows the icon for a state on a button, or nothing: for no state, for a
---- state whose result has been given no icon, and for "unsure", where the
---- addon cannot tell which of the results holds. A button never shows a
---- check or an X on a guess, and there is no mark for not knowing: the
---- button is left bare until it is known again.
+--- Shows the icon for a state on a button, or nothing: for no state, and
+--- for a state whose result has been given no icon. There is no mark for not
+--- knowing: where the game leaves it open what a cast did, the state is the
+--- best guess (see Carries).
 local function SetState(entry, state)
-    local art = state and state ~= "unsure" and Icons.Texture(state) or nil
+    local art = state and Icons.Texture(state) or nil
     if entry.state == state and entry.art == art then
         return
     end
@@ -1239,6 +1238,38 @@ function ns.NoteLate(cast, delay, fresh)
     end
 end
 
+--- A best guess was made about a cast the game said two things of (see "Two
+--- answers at once" in Tracker.lua): how often each way and by what, and the
+--- last few of them, for the saved report. It is how the guesses can be
+--- weighed afterwards on a client nobody has looked at.
+do
+    local WORDS = {
+        frame = "the change came in the very frame of the cast",
+        late = "the change came in another frame than the cast",
+        due = "an effect of yours there was due to run out just then",
+        untimed = "the skill is not known yet to show in the frame of its cast",
+        immune = "the word was \"immune\", and the icon is the same either way",
+    }
+
+    function ns.NoteGuess(cast, landed, why)
+        local journal = Journal()
+        local guesses = journal.guesses
+        if type(guesses) ~= "table" then
+            guesses = { landed = 0, nothing = 0, by = {}, last = {} }
+            journal.guesses = guesses
+        end
+        local way = landed and "landed" or "nothing"
+        guesses[way] = (guesses[way] or 0) + 1
+        guesses.by[why] = (guesses.by[why] or 0) + 1
+        local last = guesses.last
+        last[#last + 1] = format("%s %s: taken to have %s (%s)", Stamp(cast.time), cast.name,
+            landed and "landed" or "left nothing", WORDS[why] or why)
+        if #last > REPORT_NOTES then
+            table.remove(last, 1)
+        end
+    end
+end
+
 listening.player = ns.WatchAuras("player", AuraChanged) or nil
 for i = 1, #MAIN_TOKENS do
     listening[MAIN_TOKENS[i]] = ns.WatchAuras(MAIN_TOKENS[i], AuraChanged) or nil
@@ -1798,10 +1829,12 @@ end
 -- landed, and nothing more (see Tracker:Shown).
 --
 -- "None there" just after a cast was seen to land, with nothing said against
--- it, is two answers that each deserve belief. The effect is left in doubt
--- then, and the icon says so. The second time running that happens with a
--- skill it is the tracker that is no longer believed of it, until it next
--- shows the effect.
+-- it, is two answers that each deserve belief. The tracker may only be a
+-- moment behind, so the landing is the best guess for that moment and the
+-- effect stays in the books. If the tracker still shows none once the moment
+-- is over, the tracker is believed. The second time running that happens
+-- with a skill it is the tracker that is no longer believed of it, until it
+-- next shows the effect.
 --
 -- What it said and what that changed in the books is kept in the saved
 -- report by skill, with what the game's tracker lists at all. On a client
@@ -1956,21 +1989,20 @@ end
 --- that stacks (`most` is how many times over it goes) only counts once it
 --- is on in full: below that another cast still adds a stack.
 ---
---- "unsure" when that cannot be told: the books hold the effect in doubt
---- (see "Two answers at once" in Tracker.lua), and the answer would be the
---- other one if the doubt went the other way.
+--- Where the game left it open what your last cast at the unit did, this is
+--- the best guess: the books hold the effect as if the cast had landed, and
+--- where the cast is the likelier to have left nothing, what is taken to be
+--- on the unit in its place decides (see "Two answers at once" in
+--- Tracker.lua).
 local function Carries(unit, key, name, now, calm, kind, most, anyone)
     local carries = "none"
     if HasEffect(unit, key, name, now, calm, kind, anyone)
         and not (most and Tracker:Stacks(key, name, now) < most) then
         carries = "all"
     end
-    local other = Tracker:Doubt(key, name, now)
-    if other ~= nil then
-        local otherwise = (other > 0 and not (most and other < most)) and "all" or "none"
-        if otherwise ~= carries then
-            return "unsure"
-        end
+    local count = Tracker:Otherwise(key, name, now)
+    if count ~= nil then
+        return (count > 0 and not (most and count < most)) and "all" or "none"
     end
     return carries
 end
@@ -2675,7 +2707,6 @@ local function AreaState(info, name, now, calm, most, anyone)
     local reach = Spells:Reach(info)
     local full, bare, near = 0, 0, 0 -- of the ones it may get to
     local farFull, farBare = 0, 0 -- of the ones out of reach
-    local open, farOpen = 0, 0 -- the ones of whom it is not known which they are
     for i = 1, fightSize do
         local enemy = fight[i]
         local carries = Carries(enemy.unit, enemy.key, name, now, calm, "debuff", most, anyone)
@@ -2683,8 +2714,6 @@ local function AreaState(info, name, now, calm, most, anyone)
         if reach and Reach.Beyond(enemy.unit, enemy.key, reach) then
             if carries == "all" then
                 farFull = farFull + 1
-            elseif wants and carries == "unsure" then
-                farOpen = farOpen + 1
             elseif wants then
                 farBare = farBare + 1
             end
@@ -2692,8 +2721,6 @@ local function AreaState(info, name, now, calm, most, anyone)
             near = near + 1
             if carries == "all" then
                 full = full + 1
-            elseif wants and carries == "unsure" then
-                open = open + 1
             elseif wants then
                 bare = bare + 1
             end
@@ -2702,18 +2729,12 @@ local function AreaState(info, name, now, calm, most, anyone)
     local nobody = near == 0
     Reach.Leaves(name, near < fightSize)
     if nobody then
-        full, bare, open = farFull, farBare, farOpen
+        full, bare = farFull, farBare
         if Reach.blind == true then
             -- No nameplates to go by: whoever stands next to you cannot be
             -- seen, so the skill is not taken to have nobody in its reach.
             nobody = false
         end
-    end
-    if open > 0 and (bare == 0 or full == 0) then
-        -- With some who carry it and some who do not it is the half circle
-        -- whatever the others turn out to be. Short of that, the ones in
-        -- doubt decide it, and nothing is said.
-        return "unsure", nobody
     end
     if bare == 0 then
         return "all", nobody
@@ -2729,23 +2750,13 @@ end
 --- may go to next. With every one of them carrying its effect or immune to
 --- it, there is nobody to use it for, which is the red X. With one that
 --- could do with it, and with none of them in sight, it is the green check.
----
---- With nobody known to do with it, and one of whom it is not known whether
---- it carries the effect, neither is said.
 local function Unaimed(name, now, calm, kind, most, anyone)
-    local open = false
     for i = 1, fightSize do
         local enemy = fight[i]
         local carries = Carries(enemy.unit, enemy.key, name, now, calm, kind, most, anyone)
         if carries ~= "all" and not ImmuneTo(enemy.key, name, now) then
-            if carries == "none" then
-                return "none"
-            end
-            open = true
+            return "none"
         end
-    end
-    if open then
-        return "unsure"
     end
     return fightSize > 0 and "all" or "none"
 end

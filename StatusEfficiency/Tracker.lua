@@ -51,10 +51,10 @@
 --   * Where the unit's effects did change in that moment, the game has said
 --     two things at once: the cast landed and the word was about somebody
 --     else's attack or a swing of yours, or the cast was turned away and
---     the change was something else. Which, it does not tell. Nothing is
---     made up in its place: the effect is put in the books as one that is
---     in doubt, and the icon says neither that it is there nor that it is
---     not (see "Two answers at once").
+--     the change was something else. Which, it does not tell. The effect
+--     is put in the books as one that is in doubt, with the likelier of the
+--     two as the best guess, which is what the icon shows until something
+--     settles it (see "Two answers at once").
 --   * The game keeps watch on your effects itself, in its own cooldown
 --     tracker, and reads them where an addon may not. Where that shows your
 --     effect of a spell on your target, or shows that there is none, that
@@ -125,9 +125,12 @@ Tracker.GRACE = GRACE
 --               they are counted, do not include it
 --     doubt     whether the cast that put it there, or started its timer
 --               over, landed at all is not known: the game said two things
---               about that cast at once (see "Two answers at once")
---     clash     in doubt because the game's own tracker showed none of it
---               just after it was seen to land (see Tracker:Unsettle)
+--               about that cast at once (see "Two answers at once"). It
+--               holds the best guess: "landed", or "missed" for a cast that
+--               is taken to have left nothing
+--     clash     the game's own tracker showed none of it just after it was
+--               seen to land, and has a moment left to show it (see
+--               Tracker:Unsettle)
 --     sureTill  until when it is on the unit whatever became of that cast:
 --               the end of the timer the cast started over
 --     had       how many times over it is on the unit if that cast left
@@ -135,8 +138,8 @@ Tracker.GRACE = GRACE
 --     shown     when the game's own tracker last showed it on the unit
 --     unbound   known from the game's own tracker alone: when it got there,
 --               and so when it ends, is not known. It is there for as long
---               as the tracker shows it, and after that it is in doubt for
---               as long as one could last.
+--               as the tracker shows it, and is taken to stay for as long
+--               as one could last after that.
 -- }
 local records = {}
 local pending = {} -- casts inside their grace period, oldest first
@@ -740,28 +743,53 @@ end
 -- unit's own, or one of yours that another attack left. The game does not
 -- tell which, and nothing an addon may read in a fight does.
 --
--- Either guess is wrong often enough to matter. In a group both come every
--- few seconds: taking the change for the landing showed the red X after
--- casts that had been dodged, and taking the word for the answer would keep
--- the green check up on an enemy that carries the effect. So no guess is
--- made. The effect is put in the books as if the cast had landed, and marked
--- as in doubt (`doubt`). Tracker:Doubt says so to whoever asks, with what
--- would be on the unit if the cast left nothing, and the icon shows neither
--- of the two (see Carries in Core.lua).
+-- The icon shows the likelier of the two until something settles it: the
+-- best guess (see Likely). What tells them apart most of the time is when
+-- the change came. Where the game reports a landing, it does so in the very
+-- frame the cast is announced in: on the client this was measured on, 35
+-- landings of 36. A change that is somebody else's falls in that one frame
+-- no more often than in any other frame of the moment. So:
+--
+--   * A change in the very frame of the cast is taken for the landing, and
+--     the word for somebody else's attack or a swing of yours.
+--   * A change in another frame of that moment is taken for something else,
+--     and the word for the cast's answer, once the spell is known to show in
+--     the frame of its cast (`sharp`). Until it is, nothing can be read from
+--     the timing, and the cast is taken to have landed: casts land far more
+--     often than not.
+--   * Where an effect of yours on the unit was due to run out in that very
+--     moment, that is what changed there, and the word was the cast's
+--     answer.
+--   * A change with the game's "immune" and no other word is taken for the
+--     landing. The icon is the same either way: a cast at a unit that is
+--     immune does nothing more than one at a unit that carries the effect.
+--
+-- In a group of five, on that client, the game said two things about one
+-- cast in thirty. By how often an enemy's effects changed and how often the
+-- game said "miss" of one for other people's reasons, a change in the frame
+-- of the cast was the landing about nine times in ten.
+--
+-- The effect is put in the books as if the cast had landed, and marked as in
+-- doubt with the guess (`doubt`). Where the guess is that the cast left
+-- nothing, Tracker:Otherwise says what is taken to be on the unit in place
+-- of what the books hold (see Carries in Core.lua).
 --
 -- A cast that came on top of the same effect leaves less in doubt: the
 -- effect is on the unit either way until the timer that was running would
 -- have ended (`sureTill`), and that many times over (`had`).
 --
--- What ends the doubt: a later cast that is seen to land with nothing said
--- against it, the effect being read off the unit or shown by the game's own
--- tracker, and the end of its timer. The cast is counted neither for nor
--- against its spell.
+-- What ends the doubt, and is believed over the guess: a later cast that is
+-- seen to land with nothing said against it, the effect being read off the
+-- unit or shown by the game's own tracker, that tracker showing none of it,
+-- and the end of its timer. The cast is counted neither for nor against its
+-- spell, whichever way the guess went.
 --
 -- For an effect that stacks, a later cast that plainly lands ends the doubt
 -- about the effect being there, and not the doubt about how many times over:
 -- that stays one more or one less (`had` is then the lesser count, and
--- `sureTill` the end of the new timer), until the two come to the same.
+-- `sureTill` the end of the new timer), until the two come to the same. The
+-- guess stays what it was: the greater count where the cast in doubt was
+-- taken to have landed, the lesser where it was not.
 --------------------------------------------------------------------------------
 
 --- True when the game gave two answers about a cast at a unit: its effects
@@ -771,6 +799,27 @@ end
 --- one that could be about the cast: see Unreached.)
 local function Clashes(unit)
     return unit.signal ~= nil and (unit.miss ~= nil or unit.refused ~= nil)
+end
+
+--- The best guess about a cast the game gave two answers about at a unit:
+--- true when the cast is the likelier to have landed, false when the game's
+--- word that an attack did not reach the unit is the likelier to have been
+--- about it. The second value says what it went by, for the saved report.
+local function Likely(cast, key, unit)
+    if unit.miss == nil then
+        return true, "immune" -- no word but "immune": the icon is the same either way
+    end
+    local note = endings[Owner(key)]
+    if note and note.when == unit.signal then
+        return false, "due" -- an effect of yours there was due to run out just then
+    end
+    if not cast.sharp then
+        return true, "untimed" -- not known yet to show in the frame of its cast
+    end
+    if unit.signal == cast.time then
+        return true, "frame" -- where a landing shows
+    end
+    return false, "late"
 end
 
 --- Marks what a cast left in the books on a unit as in doubt, once the game
@@ -787,20 +836,35 @@ local function Torn(cast, key, unit)
         return
     end
     unit.torn = true
-    rec.doubt = true
+    if unit.taught then
+        -- The change is not known to be the cast: how soon it came says
+        -- nothing of how soon the spell shows.
+        ns.Spells:Unlanded(cast.name, unit.taught)
+        unit.taught = nil
+    end
+    local landed, why = Likely(cast, key, unit)
+    rec.doubt = landed and "landed" or "missed"
+    ns.NoteGuess(cast, landed, why)
     rec.exact = nil -- when it ends, if it is there at all, is not known to the moment
     -- What the cast came on top of is there either way, for as long as it
-    -- would have been.
+    -- would have been. Where that was in doubt itself, it is what the guess
+    -- about it had there: the effect as the books held it if that cast was
+    -- taken to have landed, and what was under it if not.
     local old = unit.old
-    local till = old and ((old.doubt and old.sureTill) or (not old.doubt and old.expires)) or nil
+    local till, had
+    if old and old.doubt == "missed" then
+        till, had = old.sureTill, old.had
+    elseif old then
+        till, had = old.expires, old.stacks
+    end
     if till and till > unit.signal then
         rec.sureTill = till
-        rec.had = old.doubt and old.had or old.stacks
+        rec.had = had
     else
         rec.sureTill, rec.had = nil, nil
     end
-    ns.Log("%s: the unit's effects changed, and the game said an attack left nothing there: not known which",
-        cast.name)
+    ns.Log("%s: the unit's effects changed, and the game said an attack left nothing there: taken to have %s",
+        cast.name, landed and "landed" or "left nothing")
 end
 
 --- The effects on a watched unit changed while a cast of yours was on its way
@@ -836,6 +900,7 @@ local function Witness(cast, key, unit, when, fresh)
             unit.least = false
             if rec.doubt and cast.most then
                 unit.least = rec.sureTill and when < rec.sureTill and (rec.had or 1) or 0
+                unit.lean = rec.doubt -- and which of the two counts was the best guess
             end
         end
         rec.doubt, rec.sureTill, rec.had, rec.clash = nil, nil, nil, nil
@@ -856,16 +921,24 @@ local function Witness(cast, key, unit, when, fresh)
         Stack(cast, unit, rec, before, fresh, when)
         if unit.least and rec.stacks then
             local least = min(cast.most, unit.least + 1)
-            if least < rec.stacks then
-                -- It is there, and one of two counts.
-                rec.doubt = true
+            if least ~= rec.stacks then
+                -- It is there, and one of two counts. (The other one can be
+                -- the greater: a change that only added an effect is counted
+                -- as a first stack if it was the cast landing, and counts
+                -- for nothing if it was not.)
+                rec.doubt = unit.lean
                 rec.sureTill = rec.expires
                 rec.had = least
             end
         end
         Torn(cast, key, unit) -- the game may have said already that an attack left nothing there
     end
-    ns.Spells:Landed(name, when - cast.time)
+    if not unit.torn then
+        -- How soon it showed is something the spell is known by from here
+        -- on: not where the game has said two things about the cast.
+        unit.taught = when - cast.time
+        ns.Spells:Landed(name, unit.taught)
+    end
     ns.Log("%s: the unit's effects changed %.2fs after the cast, so it landed", name, when - cast.time)
 end
 
@@ -900,6 +973,7 @@ function Tracker:Succeeded(snapshot, spell, now)
         most = spell.most,
         loose = spell.loose,
         atOnce = spell.atOnce,
+        sharp = spell.sharp,
         forced = spell.forced,
         hidden = snapshot.hidden,
         time = now,
@@ -2170,7 +2244,7 @@ function Tracker:Shown(key, name, there, now, lasts, shared)
         -- tracker shows, and a cast still waiting may be on its way, unless
         -- it is of a spell that reaches its target the moment it is cast.
         local flying = rec and rec.pending and not rec.pending.atOnce
-        if live and not flying and not rec.theirs and not rec.clash then
+        if live and not flying and not rec.theirs then
             -- Does the effect in the books rest on a cast of yours that is
             -- not known to have landed?
             local open = rec.doubt or rec.weak
@@ -2182,9 +2256,10 @@ function Tracker:Shown(key, name, there, now, lasts, shared)
             if rec.signal == true and not rec.doubt and not rec.weak and now - rec.applied <= CLEAN then
                 -- Put there by a landing seen a moment ago, with nothing
                 -- said against it: the tracker and the unit's own report
-                -- disagree. What becomes of it is the caller's to say (see
-                -- Unsettle).
-                return "clashed"
+                -- disagree. The tracker may be a moment behind, so the
+                -- landing stands for that moment, which is said once (see
+                -- Unsettle). After it, the tracker is believed.
+                return not rec.clash and "clashed" or nil
             end
             if shared and rec.doubt and rec.sureTill and now < rec.sureTill then
                 -- The cast in doubt left nothing. What it came on top of is
@@ -2226,7 +2301,7 @@ function Tracker:Shown(key, name, there, now, lasts, shared)
         -- In doubt, and there either way for now: that the tracker shows it
         -- says nothing of the cast in doubt.
         what = nil
-    elseif rec.doubt or rec.weak or rec.theirs then
+    elseif rec.doubt or rec.weak or rec.theirs or rec.clash then
         what = "settled"
     end
     if not (rec.doubt and rec.sureTill and now < rec.sureTill) then
@@ -2330,41 +2405,30 @@ end
 
 --- The game's own tracker shows none of an effect the books have from a
 --- landing seen a moment ago (Shown said "clashed"). Two answers that each
---- deserve belief: the effect is in doubt from here on, until a later cast,
---- a look at the unit's effects or the tracker showing it settles it. What
---- the tracker goes on saying of it is not asked for again.
+--- deserve belief, and the tracker may only be a moment behind: the landing
+--- is the best guess for that moment, and stands. If the tracker still shows
+--- none once the moment is over, the tracker is believed (see Shown).
 function Tracker:Unsettle(key, name, now)
     local rec = Live(key, name, now)
     if not rec then
         return
     end
-    rec.doubt = true
     rec.clash = true
-    rec.sureTill, rec.had = nil, nil -- the tracker shows no older one either
-    rec.exact = nil
-    ns.Log("%s: seen to land, and the game's own tracker shows none: left in doubt", name)
+    ns.Log("%s: seen to land, and the game's own tracker shows none: it has a moment to show it", name)
 end
 
---- Whether what Has and Stacks say of this unit and this spell is in doubt.
---- Returns nil when it is not. Otherwise, how many times over the effect is
---- on the unit if things are the other way: 0 for not at all, and math.huge
---- for as many times as it goes.
+--- What is taken to be on a unit in place of what Has and Stacks say of this
+--- spell. Returns nil when what they say stands: it is known, or it is the
+--- best guess. Otherwise, how many times over the effect is taken to be on
+--- the unit: 0 for not at all.
 ---
---- Two things put an effect in doubt: a cast the game gave two answers about
---- (see "Two answers at once"), and an effect known from the game's own
---- tracker alone once that has stopped showing it at this very moment (it
---- can only be asked about your target, and not at all while it is hidden).
-function Tracker:Doubt(key, name, now)
+--- That is so for an effect the books hold in doubt, from a cast the game
+--- gave two answers about, where the best guess is that the cast left nothing
+--- (see "Two answers at once"): what the cast came on top of is there until
+--- it would have ended, and nothing after that.
+function Tracker:Otherwise(key, name, now)
     local rec = Live(key, name, now)
-    if not rec then
-        return nil
-    end
-    if rec.unbound then
-        -- Shown right now: it is there, but not how many times over. Not
-        -- shown any more: nothing is known of it.
-        return rec.shown == now and huge or 0
-    end
-    if not rec.doubt then
+    if not rec or rec.doubt ~= "missed" then
         return nil
     end
     if rec.sureTill and now < rec.sureTill then
@@ -2530,9 +2594,11 @@ function Tracker:Describe(now)
                 elseif rec.id then
                     how = "matched to the real effect"
                 elseif rec.clash then
-                    how = "in doubt: seen to land, and the game's own tracker shows none"
+                    how = "seen to land, and the game's own tracker shows none yet"
+                elseif rec.doubt == "missed" then
+                    how = "a best guess: the game said two things about the cast, which is taken to have left nothing"
                 elseif rec.doubt then
-                    how = "in doubt: the game said two things about the cast"
+                    how = "a best guess: the game said two things about the cast, which is taken to have landed"
                 elseif rec.unbound then
                     how = "shown by the game's own tracker"
                 elseif rec.weak then

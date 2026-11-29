@@ -1432,6 +1432,22 @@ function Spells:Landed(name, delay)
     learned.prompt, learned.tardy, learned.instant = prompt, tardy, instant
 end
 
+--- Takes a landing back out of the counts above: the change it was read
+--- from turned out not to be known for the cast (the game said two things
+--- about it). That is only ever found out of a change in the moment of the
+--- cast, so of a landing that showed at once. The longest wait seen is left
+--- as it is: it fades by itself.
+function Spells:Unlanded(name, delay)
+    local learned = ns.db.learned[name]
+    if not learned or type(learned.prompt) ~= "number" then
+        return
+    end
+    learned.prompt = max(0, learned.prompt - 1)
+    if delay == 0 and type(learned.instant) == "number" then
+        learned.instant = max(0, learned.instant - 1)
+    end
+end
+
 --------------------------------------------------------------------------------
 -- Whether an effect is reported ending when its length says it should
 --

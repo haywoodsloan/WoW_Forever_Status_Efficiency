@@ -156,8 +156,8 @@ local HELP = {
     "    of them do, and the red X that all of them do.",
     "  For a buff, the green check means that you do not have it, and the red X that you do.",
     "  For an effect that stacks, the green check stays until all of its stacks are there.",
-    "  A button shows no icon while the addon cannot tell whether the effect is there, usually because the",
-    "    game's signs about your last cast contradict each other.",
+    "  Where the game's signs about your last cast contradict each other, the icon shows the likelier answer,",
+    "    and is put right as soon as the game settles it.",
     "  An icon never tells you to use a skill on an enemy that is immune to it. /se immune lists those enemies.",
     "  /se options - opens the settings window, where all of this can be set with clicks",
     "  /se on | off - turns the icons on or off",
@@ -997,20 +997,21 @@ function commands.debug()
     print("  Your group: " .. (GROUP_WORDS[group] or "nothing known")
         .. (group == "fighting" and GROUP_FIGHT[ns.db.appear] or "") .. ".")
 
-    local buttons, withSpell, showing, bare = #ns.buttons, 0, 0, 0
+    local buttons, withSpell, showing = #ns.buttons, 0, 0
     for i = 1, buttons do
         local entry = ns.buttons[i]
         if entry.info then
             withSpell = withSpell + 1
         end
-        if entry.state == "unsure" then
-            bare = bare + 1 -- nothing is drawn where the addon cannot tell
-        elseif entry.state then
+        if entry.state then
             showing = showing + 1
         end
     end
-    print(format("  Action buttons found: %d, holding a spell: %d, showing an icon: %d, left without one because "
-        .. "the addon cannot tell: %d. Enabled: %s.", buttons, withSpell, showing, bare, YesNo(ns.db.enabled)))
+    print(format("  Action buttons found: %d, holding a spell: %d, showing an icon: %d. Enabled: %s.",
+        buttons, withSpell, showing, YesNo(ns.db.enabled)))
+    local guesses = ns.Journal().guesses
+    print(format("  Best guesses about a cast the game said two things of: %d taken to have landed, %d to have left "
+        .. "nothing.", guesses and guesses.landed or 0, guesses and guesses.nothing or 0))
 
     local blind, why, setting = ns.SightProbe()
     print(format("  Enemy nameplates: the game's setting reads %s. When they are off: %s (%s). Enemies seen by them: %s.",
