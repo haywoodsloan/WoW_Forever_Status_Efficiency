@@ -1092,6 +1092,22 @@ end
 -- }
 -- `kind` is what ns.UnitKind gives: "#" and the game's number for the
 -- creature, or its name where the game tells no number.
+--
+-- Totems are the one sort of creature that is taken to be immune without
+-- the game's word: most of what a skill leaves on an enemy will not go on a
+-- totem, and a skill that hits every enemy around you passes a totem by
+-- without the game saying anything. Which skills do work on a totem is told
+-- nowhere, so that is learned the other way round: once a skill's effect is
+-- seen on a totem, totems are judged like any other enemy for that skill.
+-- "Seen" is the effect read off a totem, or a cast of the skill seen to land
+-- on one on two occasions: a single change in the moment of a cast may have
+-- been something else. What is kept of that sits with the kinds, under a
+-- name no creature has:
+--
+-- ns.db.immune[spell name]["*totems"] = {
+--     took    on how many occasions a cast was seen to land on a totem
+--     passes  true once totems are known to take the effect
+-- }
 --------------------------------------------------------------------------------
 
 local SURE = 2 -- occasions on which the game called a kind immune before that is counted on
@@ -1229,6 +1245,67 @@ function Spells:KindImmune(name, kind)
     return type(entry) == "table" and Sure(entry)
 end
 
+local TOTEMS = "*totems" -- what is kept of totems for a spell, among its kinds
+
+--- Are totems taken to be immune to the spell? They are until its effect
+--- has been seen on one.
+function Spells:TotemsImmune(name)
+    local kinds = Kinds(name)
+    local entry = kinds and kinds[TOTEMS]
+    return not (type(entry) == "table" and entry.passes == true)
+end
+
+local tookAt = {} -- spell name -> when a cast of it was last seen to land on a totem
+
+--- A totem was seen to carry the spell's effect at `when`: read off it with
+--- `sure`, otherwise by a cast that was seen to land there. Returns true
+--- when that settles it: from now on totems are judged like any other enemy
+--- for this spell. Otherwise false, and nothing at all when it was no new
+--- occasion: several totems that change in one moment are one occasion,
+--- because whatever else it may have been was the same for all of them.
+function Spells:TotemTook(name, sure, when)
+    local kinds = Kinds(name, true)
+    local entry = kinds[TOTEMS]
+    if type(entry) ~= "table" then
+        entry = {}
+        kinds[TOTEMS] = entry
+    end
+    if entry.passes == true then
+        return nil -- known already
+    end
+    if sure then
+        entry.passes = true
+        return true
+    end
+    if tookAt[name] == when then
+        return nil
+    end
+    tookAt[name] = when
+    local took = type(entry.took) == "number" and entry.took > 0 and entry.took or 0
+    entry.took = min(SEEN_CAP, took + 1)
+    if entry.took >= SURE then
+        entry.passes = true
+        return true
+    end
+    return false
+end
+
+--- The names of the spells whose effect totems are known to take, in order.
+function Spells:TotemSpells()
+    local names = {}
+    local saved = ns.db.immune
+    if type(saved) == "table" then
+        for name, kinds in pairs(saved) do
+            local entry = type(name) == "string" and type(kinds) == "table" and kinds[TOTEMS]
+            if type(entry) == "table" and entry.passes == true then
+                names[#names + 1] = name
+            end
+        end
+    end
+    sort(names)
+    return names
+end
+
 --- You said it yourself: this kind of creature is immune to the spell.
 function Spells:SetImmune(name, kind, shown)
     local kinds = Kinds(name, true)
@@ -1311,9 +1388,10 @@ end
 --- Forgets what is kept of immune creatures for one spell, or for every
 --- spell with no name given, and with it which kinds were seen to carry the
 --- effect. Returns how many kinds that were, or might have been, immune
---- were dropped.
+--- were dropped, and whether totems were known to take an effect among
+--- them: they are taken to be immune to it again.
 function Spells:ForgetImmune(name)
-    local dropped = 0
+    local dropped, totems = 0, false
     local saved = ns.db.immune
     if type(saved) == "table" then
         for spell, kinds in pairs(saved) do
@@ -1323,6 +1401,10 @@ function Spells:ForgetImmune(name)
                         if type(kind) == "string" and Held(entry) then
                             dropped = dropped + 1
                         end
+                    end
+                    local entry = kinds[TOTEMS]
+                    if type(entry) == "table" and entry.passes == true then
+                        totems = true
                     end
                 end
                 saved[spell] = nil
@@ -1334,7 +1416,7 @@ function Spells:ForgetImmune(name)
     else
         ns.Wipe(takers)
     end
-    return dropped
+    return dropped, totems
 end
 
 --------------------------------------------------------------------------------

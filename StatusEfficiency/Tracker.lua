@@ -182,7 +182,9 @@ local told = false -- a change was reported with its kind (effects added, or ren
 --       timed    a player: kept the old way, for a while the first time
 -- taken[unit key][spell name] = true: the unit has carried that spell's
 --     effect, so it is not immune to it by nature. If the game calls it
---     immune afterwards, that will pass, and nothing is kept of it.
+--     immune afterwards, that will pass, and nothing is kept of it. "sure"
+--     where the effect was read off the unit, and not only a cast seen to
+--     land there.
 local immune = {}
 local taken = {}
 local touched = {} -- unit key -> when either of those was last added to or asked for
@@ -533,7 +535,10 @@ local function Unmark(key, name)
 end
 
 --- A unit was seen to carry a spell's effect, so it is not immune to it.
-local function Taken(key, name, when)
+--- With `sure` the effect was read off the unit: otherwise a cast was seen
+--- to land there, by a change in its moment. That is passed on once of each
+--- sort, for what it says of other units like this one.
+local function Taken(key, name, when, sure)
     touched[key] = when
     Unmark(key, name)
     local set = taken[key]
@@ -541,9 +546,10 @@ local function Taken(key, name, when)
         set = {}
         taken[key] = set
     end
-    if not set[name] then
-        set[name] = true
-        ns.NoteTaken(name, key)
+    local had = set[name]
+    if not had or (sure and had ~= "sure") then
+        set[name] = sure and "sure" or true
+        ns.NoteTaken(name, key, sure == true)
     end
 end
 
@@ -1031,7 +1037,7 @@ end
 --- away there since.
 local function Belated(unit)
     return unit.watched == true and unit.trusted == true and not unit.counts and not unit.lost and not unit.far
-        and not unit.signal and not unit.settled and not unit.words and not unit.shut
+        and not unit.spared and not unit.signal and not unit.settled and not unit.words and not unit.shut
 end
 
 --- True while a cast that nothing answered in its frame is given a little
@@ -1106,9 +1112,10 @@ function Tracker:Succeeded(snapshot, spell, now)
     for key, was in pairs(snapshot.units) do
         local unit
         if spell.area then
-            unit = { pre = not snapshot.late and was.pre or nil, engaged = was.engaged, far = was.far }
+            unit = { pre = not snapshot.late and was.pre or nil, engaged = was.engaged, far = was.far,
+                spared = was.spared }
         elseif key == snapshot.primary then
-            unit = { pre = not snapshot.late and was.pre or nil, engaged = true }
+            unit = { pre = not snapshot.late and was.pre or nil, engaged = true, spared = was.spared }
         end
         if unit then
             if was.watched and (spell.tracked or cast.learning) then
@@ -1187,9 +1194,10 @@ function Tracker:Succeeded(snapshot, spell, now)
         unit.had = rec ~= nil
         if unit.trusted then
             -- Nothing is taken on trust: the books change when the unit does.
-        elseif unit.far then
-            -- Out of the spell's reach, as far as can be told: it is not
-            -- taken to land there, and a timer running there is left alone.
+        elseif unit.far or unit.spared then
+            -- Out of the spell's reach, as far as can be told, or taken to
+            -- be immune to it: it is not taken to land there, and a timer
+            -- running there is left alone.
         elseif spell.tracked then
             if rec then
                 if unit.engaged then
@@ -1876,6 +1884,13 @@ local function Finish(cast, now, engaged)
             verdict = "out of reach"
         elseif Missed(unit) and not unit.signal then
             missed = true
+        elseif unit.spared and not unit.signal then
+            -- Taken to be immune to the spell when it was cast (a totem, or
+            -- an enemy the game called immune before): nothing was to be
+            -- expected there. That nothing showed says nothing of the
+            -- spell, nor of whether the game reports what changes on that
+            -- unit.
+            verdict = "taken as immune"
         elseif unit.observed then
             -- Its effects were countable before and after, and nothing new appeared.
             if unit.had or (not unit.direct and unit.observed.n > LiveCount(key, name, now)) then
@@ -2082,8 +2097,8 @@ local function Lose(cast, key, unit)
     if not unit.trusted or unit.signal or unit.settled or Answered(unit) or Missed(unit) or not cast.tracked then
         return -- (the game's "immune" or "miss" leaves no doubt to give the benefit of)
     end
-    if cast.area and (not unit.engaged or unit.far) then
-        return -- (nor on an enemy that was out of the spell's reach)
+    if unit.spared or (cast.area and (not unit.engaged or unit.far)) then
+        return -- (nor on an enemy that was out of the spell's reach, or taken to be immune to it)
     end
     local name = cast.name
     local rec = Live(key, name, cast.time)
@@ -2403,7 +2418,7 @@ function Tracker:Observe(key, name, aura, now)
     rec.pending = nil
     rec.doubt, rec.sureTill, rec.had = nil, nil, nil -- read off the unit: it is there
     if not key:find("+buffs", -6, true) then
-        Taken(key, name, now) -- whoever put it there, the unit is not immune to it
+        Taken(key, name, now, true) -- whoever put it there, the unit is not immune to it
     end
     -- Seen with our own eyes: a cast in flight has nothing left to prove,
     -- and nothing left to add to the count.

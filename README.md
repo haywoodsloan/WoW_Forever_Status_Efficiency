@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.27 is an early draft. It loads and draws its icons in the real
+Version 0.5.28 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.27."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.28."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -91,8 +91,9 @@ of its kind gets the same, in later sessions too, once the addon is sure that
 this was no passing shield: at once when you fight on your own and your other
 hits land on the elemental, and otherwise when the game says "Immune" of its
 kind a second time. A skill that hits every enemy is judged on the ones that
-can take its effect. `/se immune` lists what was learned (see
-[Immune enemies](#immune-enemies)).
+can take its effect. An enemy's totem counts as immune to every skill from the
+start, because most skills do nothing to a totem. `/se immune` lists what was
+learned (see [Immune enemies](#immune-enemies)).
 
 An effect that a unit carries only once, whoever put it there, counts when it
 is another player's. With another warrior's Demoralizing Shout on the enemy
@@ -679,11 +680,38 @@ during a fight, an enemy met before the fight is still known, one that joins
 later goes by its name if the client tells that, and otherwise only that one
 enemy is learned about and not its kind. A player is never a kind of creature.
 
+**Totems** are the one sort of enemy that is taken to be immune without the
+game's word. Most of what a skill leaves on an enemy will not go on a totem,
+and a skill that hits every enemy around you passes a totem by without the
+game saying anything: by the rules above a totem would never be found immune
+to such a skill, and its icon would stay on the yellow half circle for as long
+as the totem stood. So from the moment a totem is seen:
+
+- a skill that hits every enemy is judged without it, and a skill for one
+  enemy shows the red X while the totem is your target;
+- nothing is expected of a cast there. That nothing shows on the totem is not
+  held against the skill, and the skill is not taken to have landed on it.
+
+"Most" is not "all", and nothing in the game says which skills do work on a
+totem. That is learned the other way round: once a skill's effect is seen on a
+totem, totems are judged like any other enemy for that skill, in later
+sessions too. The effect read off a totem (out of a fight, where an enemy's
+effects can be read) settles it at once. A cast seen to land on a totem in a
+fight settles it the second time: a single change in the moment of a cast may
+have been something else, and several totems that change in one moment are
+one such time. The game says which enemies are totems: it sorts every
+creature into beasts, undead, totems and so on. Where a client keeps that back
+during a fight, a totem put down in the fight is judged like any enemy until
+the fight is over, and on a client that never tells, always.
+
 `/se immune` lists the kinds of enemy that are immune to each skill, and the
 ones seen immune only once so far. `/se immune <skill>` adds the kind of enemy
 you have targeted to that list yourself. It is then shown as "(added by you)",
 and it stays until you clear the list: `/se immune forget <skill>` clears it
-for one skill, and `/se immune forget` for all of them.
+for one skill, and `/se immune forget` for all of them. Totems are not
+listed. The list says under it for which skills they no longer count as
+immune, and clearing the list for a skill makes them count as immune to it
+again.
 
 ### Misses the game names
 
@@ -1032,8 +1060,10 @@ the game said attacks did to enemies (`combat`): through how many unit names
 the addon could listen for it, how often it heard something and how often the
 word was kept from it, each word with how often it came, a line for each of
 the last 20 times the game said "Immune" with what that was taken for, a line
-for each thing learned from it, and how the game named the kinds of the
-enemies you met (by number, by name only, or not at all). A cast's own line
+for each thing learned from it, how the game named the kinds of the
+enemies you met (by number, by name only, or not at all), and how often it
+said what sort of creature an enemy is, with how many of them were totems
+(`sorts`). A cast's own line
 ends with the words the game said of its targets in that moment. And what the
 game said when asked whether an enemy is within the range of a skill
 (`reach`): how often it said yes, no or nothing, of your target, your soft
@@ -1239,6 +1269,14 @@ window gave the page, and which skills the game had no picture for.
 - **A kind of enemy is only known to be immune after the game has said so
   once.** The first cast at the first one of its kind still shows the green
   check.
+- **A totem counts as immune to every skill until the skill is seen to work
+  on one** (see [Immune enemies](#immune-enemies)). A skill that does work on
+  totems shows the red X on a totem, and is judged without it, until then:
+  until its effect is read off a totem out of a fight, or it was seen to land
+  on totems twice. `/se immune forget <skill>` starts that over. Where a
+  client does not say during a fight what sort of creature an enemy is, a
+  totem put down in the fight is judged like any enemy, as before 0.5.28. The
+  record says what your client does (`combat`, under `sorts`).
 - **How far off an enemy stands is only known through the ranges of your own
   skills** (see [Enemies out of reach](#enemies-out-of-reach)). With nothing
   but melee skills on the bars an enemy 6 yards off and one 30 yards off look

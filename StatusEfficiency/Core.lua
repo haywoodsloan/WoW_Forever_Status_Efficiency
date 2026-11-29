@@ -1151,8 +1151,8 @@ local function NoteSpell(info, kind, source)
 end
 
 local VERDICTS = {
-    "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "out of reach", "unproven", "unclear",
-    "assumed", "unknown",
+    "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "out of reach", "taken as immune",
+    "unproven", "unclear", "assumed", "unknown",
 }
 
 -- Whose effects each kind of unit token reports changes to, for a line in chat.
@@ -1534,10 +1534,81 @@ local function Keep(lines, text)
     end
 end
 
+-- Totems. Most of what a skill leaves on an enemy will not go on a totem,
+-- and a skill that hits every enemy around you passes a totem by without the
+-- game saying a word: left to the rules above, a totem would never be found
+-- immune to such a skill, and would keep its icon on the half circle for as
+-- long as it stood. So a totem is taken to be immune to a skill from the
+-- start, and judged like any other enemy for it only once the skill's effect
+-- has been seen on a totem (see "Creatures that are immune" in Spells.lua).
+-- The game says which units are totems: it has a number for each sort of
+-- creature (see ns.IsTotem).
+do
+    local totemOf = {} -- unit key -> true for a totem, false for any other unit; nothing while the game has not said
+
+    --- How often the game said what sort of creature an enemy is, for the
+    --- saved report: with details open (`calm`) and hidden, how often it
+    --- did (`told`) and did not (`unsaid`), and how many of the ones it told
+    --- of were totems.
+    local function Sorts()
+        local said = Said()
+        local sorts = said.sorts
+        if type(sorts) ~= "table" then
+            sorts = {
+                calm = { told = 0, unsaid = 0, totems = 0 },
+                hidden = { told = 0, unsaid = 0, totems = 0 },
+            }
+            said.sorts = sorts
+        end
+        return sorts
+    end
+
+    --- Finds out whether a unit is a totem: when it is first met (`first`),
+    --- and where the game would not say then, once more when nothing is
+    --- hidden. An answer is kept for as long as the unit's kind is.
+    function ns.KnowTotem(unit, key, first)
+        if totemOf[key] ~= nil then
+            return
+        end
+        local calm = not ns.AurasSecret()
+        if not (first or calm) then
+            return
+        end
+        local told = ns.IsTotem(unit)
+        if first then
+            local count = calm and Sorts().calm or Sorts().hidden
+            if told == nil then
+                count.unsaid = count.unsaid + 1
+            else
+                count.told = count.told + 1
+                if told then
+                    count.totems = count.totems + 1
+                end
+            end
+        end
+        if told == nil and calm then
+            told = false -- not said with nothing hidden: it is not asked again
+        end
+        totemOf[key] = told
+    end
+
+    --- True for a unit the game called a totem.
+    function ns.TotemKey(key)
+        return totemOf[key] == true
+    end
+
+    --- Forgets which units are totems: they are asked about again when
+    --- they are next met.
+    function ns.ForgetTotems()
+        ns.Wipe(totemOf)
+    end
+end
+
 --- Finds out what kind of creature a unit is, once: what is learned of one
 --- holds for the others of its kind.
 local function Know(unit, key)
     local kind = kindOf[key]
+    ns.KnowTotem(unit, key, kind == nil)
     if kind == false or (kind and kindName[kind]) then
         return
     end
@@ -1545,6 +1616,7 @@ local function Know(unit, key)
     if kind == nil then
         if kindsKept >= KINDS_KEPT then
             ns.Wipe(kindOf) -- the ones still about are learned again at the next look
+            ns.ForgetTotems()
             kindsKept = 0
         end
         kindsKept = kindsKept + 1
@@ -1574,13 +1646,17 @@ end
 ns.EnemyName = Named
 
 --- Is the enemy behind this key immune to the spell, as far as is known: by
---- the game's word of it, or of its kind of creature?
+--- the game's word of it, or of its kind of creature, or as a totem that no
+--- totem has been seen to carry the spell's effect?
 local function ImmuneTo(key, name, now)
     if Tracker:IsImmune(key, name, now) then
         return true
     end
     local kind = kindOf[key]
-    return kind and Spells:KindImmune(name, kind) or false
+    if kind and Spells:KindImmune(name, kind) then
+        return true
+    end
+    return ns.TotemKey(key) and Spells:TotemsImmune(name) or false
 end
 
 --- The game said what an attack or a spell did to the unit behind a token.
@@ -1748,23 +1824,38 @@ function ns.NoteShieldGone(name, key, when)
 end
 
 --- An enemy was seen to carry a spell's effect: its kind is not immune to
---- it by nature, whatever the game said of it before.
-function ns.NoteTaken(name, key)
+--- it by nature, whatever the game said of it before. And where it is a
+--- totem, totems are not: at once with `sure`, when the effect was read off
+--- it, and otherwise the second time a cast is seen to land on one.
+function ns.NoteTaken(name, key, sure)
     local kind = kindOf[key]
     if kind and Spells:Takes(name, kind) then
         Keep(Said().learned, format("%s %s on %s: seen to carry it after all, so its kind is not counted as immune",
             Stamp(ns.Now()), name, Named(key)))
         stateDirty = true
     end
+    if ns.TotemKey(key) then
+        local now = ns.Now()
+        local settled = Spells:TotemTook(name, sure, now)
+        if settled then
+            Keep(Said().learned, format("%s %s on %s: %s, so totems are judged like any other enemy for it from now on",
+                Stamp(now), name, Named(key),
+                sure and "its effect was read off a totem" or "seen to land on a totem for the second time"))
+            stateDirty = true
+        elseif settled == false then
+            Keep(Said().learned, format("%s %s on %s: seen to land on a totem once, which may have been something "
+                .. "else: totems stay left out until it is seen again", Stamp(now), name, Named(key)))
+        end
+    end
 end
 
 --- Forgets what was learned of immune enemies, for one spell or for all of
 --- them with no name given. Returns how many kinds of creature were dropped.
 function ns.ForgetImmune(name)
-    local dropped = Spells:ForgetImmune(name)
+    local dropped, totems = Spells:ForgetImmune(name)
     Tracker:ForgetImmune(name)
     stateDirty = true
-    return dropped
+    return dropped, totems
 end
 
 --- Marks the kind of creature you have targeted as immune to a spell, on
@@ -3205,6 +3296,9 @@ local function Snapshot(info, area, now, late, kind)
         }, unit)
         return snapshot
     end
+    -- And one that is taken to be immune to the spell is marked as well
+    -- (`spared`): nothing is to be expected of the cast there either.
+    local name = info.name
     local unit = PrimaryEnemy()
     if unit then
         local key = ns.UnitKey(unit)
@@ -3214,6 +3308,7 @@ local function Snapshot(info, area, now, late, kind)
             pre = not late and Sample(unit, now, calm, kind) or nil,
             engaged = ns.IsEngaged(unit),
             far = reach and Reach.Beyond(unit, key, reach) or nil,
+            spared = ImmuneTo(key, name, now) or nil,
         }, unit)
     end
     if area then
@@ -3229,6 +3324,7 @@ local function Snapshot(info, area, now, late, kind)
                         pre = not late and Sample(token, now, calm, kind) or nil,
                         engaged = ns.IsEngaged(token),
                         far = reach and Reach.Beyond(token, key, reach) or nil,
+                        spared = ImmuneTo(key, name, now) or nil,
                     }, token)
                 end
             end
@@ -3246,6 +3342,7 @@ local function Snapshot(info, area, now, late, kind)
                         pre = not late and Sample(token, now, calm, kind) or nil,
                         engaged = true,
                         far = reach and Reach.Beyond(token, key, reach) or nil,
+                        spared = ImmuneTo(key, name, now) or nil,
                     }, token)
                 end
             end

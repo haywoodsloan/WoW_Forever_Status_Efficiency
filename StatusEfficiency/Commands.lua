@@ -727,6 +727,18 @@ function commands.same(rest)
     end)
 end
 
+--- What is said of totems wherever the immune enemies are listed: they are
+--- on no list, and count as immune all the same.
+local function TotemNote()
+    local names = Spells:TotemSpells()
+    local always = "Totems count as immune to every skill without being listed, because most skills do nothing to "
+        .. "a totem. "
+    if #names == 0 then
+        return always .. "That ends for a skill once the addon sees its effect on a totem."
+    end
+    return always .. "That has ended for " .. Row(names) .. ", whose effect the addon has seen on a totem."
+end
+
 --- /se immune: what was learned of immune creatures, by skill.
 local function ListImmune()
     local names = Spells:ImmuneSpells()
@@ -755,7 +767,7 @@ local function ListImmune()
             .. "sure the enemy was not just shielded for a moment, it does the same for every enemy of that kind. "
             .. "It is sure at once when you fight alone and your other hits land on that enemy, and otherwise when "
             .. "the game says \"Immune\" of that kind a second time. To add a kind of enemy yourself, target one "
-            .. "and type /se immune <skill>.")
+            .. "and type /se immune <skill>. " .. TotemNote())
         return
     end
     if #sure > 0 then
@@ -776,6 +788,7 @@ local function ListImmune()
     print("  Type /se immune forget to clear the list, or /se immune forget <skill> to clear it for one skill. An "
         .. "enemy that the addon added also comes off the list by itself when the skill is seen to work on one of "
         .. "its kind.")
+    print("  " .. TotemNote())
 end
 
 --- How many kinds of enemy a cleared list held, as a sentence.
@@ -792,21 +805,25 @@ function commands.immune(rest)
     local word, more = rest:match("^(%S+)%s*(.*)$")
     if word:lower() == "forget" then
         if more == "" then
-            local dropped = ns.ForgetImmune()
+            local dropped, totems = ns.ForgetImmune()
             ns.Options.RefreshAll()
+            -- (Totems were known to take a skill's effect, which is
+            -- forgotten too.)
+            local again = totems and " Totems count as immune to every skill again." or ""
             if dropped > 0 then
-                Print("The list of immune enemies is cleared for every skill. " .. Held(dropped))
+                Print("The list of immune enemies is cleared for every skill. " .. Held(dropped) .. again)
             else
-                Print("The list of immune enemies was already empty.")
+                Print("The list of immune enemies was already empty." .. again)
             end
             return
         end
         WithSpell(more, function(name)
-            local dropped = ns.ForgetImmune(name)
+            local dropped, totems = ns.ForgetImmune(name)
+            local again = totems and (" Totems count as immune to " .. name .. " again.") or ""
             if dropped > 0 then
-                Print("The list of enemies immune to " .. name .. " is cleared. " .. Held(dropped))
+                Print("The list of enemies immune to " .. name .. " is cleared. " .. Held(dropped) .. again)
             else
-                Print("No enemy was on the list as immune to " .. name .. ".")
+                Print("No enemy was on the list as immune to " .. name .. "." .. again)
             end
         end)
         return

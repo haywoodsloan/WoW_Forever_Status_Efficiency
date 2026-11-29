@@ -93,6 +93,19 @@
 --   settingEvents  false: CVAR_UPDATE is not sent when a setting changes.
 --                  "secret": it is sent with the setting's name unreadable.
 --   noCreatureID   true: UnitCreatureID does not exist.
+--   creatureTypes  what the client says of the sort of creature a unit is
+--                  (UnitCreatureType: a word for it and the game's number for
+--                  it; a totem is "Totem", 11, see world:addMob). Default: both
+--                  plainly, and both as secret values where a creature's
+--                  number is one (see combatIdentity). "words": the word
+--                  only, as older clients do. "secret": secret values at all
+--                  times. "calm": secret values while details are hidden,
+--                  whatever is told of a creature's number then. "none": the
+--                  function does not exist.
+--   totemWord      the game's word for a totem in the player's language
+--                  (default "Totem"), which C_CreatureInfo.GetCreatureTypeInfo
+--                  gives as well; noCreatureInfo = true: C_CreatureInfo does
+--                  not exist.
 --   noApplications true: an aura does not say how many times over it is on
 --                  the unit.
 --   maxStacks      how the client answers when asked how many times over a
@@ -499,6 +512,46 @@ function Mock.new(options)
             end
             return mob.kind
         end
+    end
+
+    -- The sorts of creature the game knows, by its number for each.
+    local SORTS = {
+        "Beast", "Dragonkin", "Demon", "Elemental", "Giant", "Undead", "Humanoid", "Critter", "Mechanical",
+        "Not specified", options.totemWord or "Totem",
+    }
+    local TOTEM_SORT = 11
+
+    if options.creatureTypes ~= "none" then
+        --- What sort of creature a unit is: the game's word for it and its
+        --- number. A totem is one sort, a player is a humanoid, and any
+        --- other creature is a beast unless the mob says otherwise (sort =
+        --- the number).
+        function env.UnitCreatureType(unit)
+            local mob = Resolve(unit)
+            if not mob then
+                return nil
+            end
+            local sort = mob.sort or (mob.totem and TOTEM_SORT) or (mob.npc and 1) or 7
+            local word, number = SORTS[sort], sort
+            if options.creatureTypes == "words" then
+                number = nil
+            end
+            world.sortsAsked = (world.sortsAsked or 0) + 1
+            if options.creatureTypes == "secret" or (options.creatureTypes == "calm" and AurasHidden())
+                or (mob.npc and IdentityHidden(mob) and options.combatIdentity ~= "ids") then
+                return Secret(word), number and Secret(number) or nil
+            end
+            return word, number
+        end
+    end
+
+    if not options.noCreatureInfo then
+        env.C_CreatureInfo = {
+            GetCreatureTypeInfo = function(sort)
+                world.sortWordsAsked = (world.sortWordsAsked or 0) + 1
+                return SORTS[sort] and { id = sort, name = SORTS[sort] } or nil
+            end,
+        }
     end
 
     function env.UnitIsPlayer(unit)
@@ -2512,6 +2565,12 @@ function Mock.new(options)
     --- distance = how many yards off it stands, which decides whether your
     --- skills reach it (see ByDistance); left out, nothing is said of range
     --- but what world:setRange says.
+    ---
+    --- totem = true makes it a totem: the game says so when asked what sort of
+    --- creature it is, a skill that hits every enemy passes it by without a
+    --- word, and one aimed at it is turned away with "IMMUNE". takes = true,
+    --- or a set of effect names, are the effects that land on it all the
+    --- same, like on any enemy.
     function world:addMob(name, fields)
         local kind = (fields and fields.kind) or self.kinds[name]
         if not kind then
@@ -2849,7 +2908,14 @@ function Mock.new(options)
     --- True for a unit that is immune to an effect by this name.
     local function Immune(mob, name)
         local immune = mob.immune
-        return immune == true or (type(immune) == "table" and immune[name] == true)
+        if immune == true or (type(immune) == "table" and immune[name] == true) then
+            return true
+        end
+        if mob.totem then
+            local takes = mob.takes
+            return not (takes == true or (type(takes) == "table" and takes[name] == true))
+        end
+        return false
     end
 
     --- The game says what an attack or a spell just did to a unit: "IMMUNE",
@@ -2958,6 +3024,17 @@ function Mock.new(options)
                 end
             else
                 victims = { opts.on or target }
+            end
+            if effect.area and not effect.buff then
+                -- A totem is passed by: not hit, and nothing is said of it.
+                local reached = {}
+                for i = 1, #victims do
+                    local mob = victims[i]
+                    if not (mob.totem and Immune(mob, effect.name or data.name)) then
+                        reached[#reached + 1] = mob
+                    end
+                end
+                victims = reached
             end
             return victims
         end

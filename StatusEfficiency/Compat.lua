@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.27"
+ns.VERSION = "0.5.28"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -526,6 +526,41 @@ function ns.UnitKind(unit, key)
         return name, name
     end
     return nil, player == true and "player" or "hidden"
+end
+
+--- The game sorts every creature into one of a few sorts (beasts, undead,
+--- totems and so on) and has a number for each: 11 is its number for totems,
+--- in every language. Returns true for a totem, false for a unit of another
+--- sort, and nil when the game will not say what sort it is: in a fight it
+--- may keep that back, as it may a creature's number (see ns.UnitKind).
+---
+--- A client that answers with its word for the sort only, as older ones did,
+--- has that word compared with its own word for sort 11.
+local TOTEMS = 11
+local totemWord -- the game's word for a totem in your language; false when it gives none
+
+function ns.IsTotem(unit)
+    local ok, word, sort = pcall(UnitCreatureType, unit)
+    if not ok then
+        return nil -- (also on a client without the call)
+    end
+    sort = PlainNumber(sort)
+    if sort then
+        return sort == TOTEMS
+    end
+    word = PlainString(word)
+    if not word or word == "" then
+        return nil
+    end
+    if totemWord == nil then
+        local info = type(C_CreatureInfo) == "table" and Call(C_CreatureInfo.GetCreatureTypeInfo, TOTEMS)
+        local own = type(info) == "table" and PlainString((Call(Index, info, "name")))
+        totemWord = own and own ~= "" and own or false
+    end
+    if not totemWord then
+        return nil
+    end
+    return word == totemWord
 end
 
 --------------------------------------------------------------------------------

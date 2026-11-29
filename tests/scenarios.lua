@@ -294,7 +294,8 @@ local OPTIONAL_READS = {
     Settings = true,
     InterfaceOptions_AddCategory = true, GetSpellTexture = true, SOUNDKIT = true, PlaySound = true,
     IsUsableAction = true, IsActionInRange = true, C_Texture = true, UnitIsVisible = true,
-    UnitCreatureID = true, C_CVar = true, GetCVar = true, SetCVar = true,
+    UnitCreatureID = true, UnitCreatureType = true, C_CreatureInfo = true, C_CVar = true, GetCVar = true,
+    SetCVar = true,
     -- Fonts, which the settings panel looks for before it borrows one.
     GameFontNormal = true, GameFontNormalLarge = true, GameFontNormalSmall = true, GameFontHighlight = true,
     GameFontHighlightSmall = true, GameFontHighlightHuge = true, GameFontHighlightLarge = true,
@@ -7867,7 +7868,8 @@ test("/se immune lists what was learned, marks a kind by hand and forgets", func
         .. "is sure the enemy was not just shielded for a moment, it does the same for every enemy of that kind. It "
         .. "is sure at once when you fight alone and your other hits land on that enemy, and otherwise when the game "
         .. "says \"Immune\" of that kind a second time. To add a kind of enemy yourself, target one and type /se "
-        .. "immune <skill>.")
+        .. "immune <skill>. Totems count as immune to every skill without being listed, because most skills do "
+        .. "nothing to a totem. That ends for a skill once the addon sees its effect on a totem.")
 
     w:cast(REND)
     w:advance(0.3)
@@ -19965,6 +19967,666 @@ test("place: an effect that was only heard of in a fight teaches nothing when it
     eq(w:icon("ActionButton1"), "cross")
     eq(next(ns.db.alike), nil, "whether Bellow was ever read there is not known, so nothing is made of its going")
     Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Totems
+--------------------------------------------------------------------------------
+
+--- An enemy's totem, put down in the middle of the fight: in the fight, with
+--- its nameplate showing. `takes` names the effects that land on it all the
+--- same (true for every one).
+local function Totem(w, name, takes)
+    local totem = w:addMob(name or "Searing Totem", { totem = true, takes = takes, engaged = true })
+    w:showPlate(totem)
+    return totem
+end
+
+--- What the addon has on its books for an effect by this name on one
+--- creature, as Booked has it for any.
+local function BookedOn(ns, mob, name)
+    for _, effect in ipairs(ns.Tracker:Describe(ns.Now())) do
+        if effect.name == name and effect.key == mob.guid then
+            return effect
+        end
+    end
+    return nil
+end
+
+--- What the addon keeps of totems for a spell.
+local function OfTotems(ns, spell)
+    local kinds = ns.db.immune[spell]
+    return kinds and kinds["*totems"] or nil
+end
+
+test("totem: a skill that hits every enemy around you leaves a totem out from the start", function()
+    local w, ns = Bar({ saved = Framed() }, CLAP, REND)
+    local kobolds = { w:addMob("Kobold"), w:addMob("Kobold") }
+    w:showPlate(kobolds[1])
+    w:showPlate(kobolds[2])
+    w:target(kobolds[1])
+    local totem = Totem(w)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(CLAP, { hits = { kobolds[1], kobolds[2], totem } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "both kobolds have it, and the totem never will")
+    local report = ns.db.report
+    check(Last(report.casts):find("Thunder Clap (debuff, hidden, waited for a report): changed x2, taken as immune, "
+        .. "0.00s after the cast", 1, true), Last(report.casts))
+    eq(report.verdicts["taken as immune"], 1)
+    eq(report.verdicts.silent, nil, "the totem's silence is no cast that left nothing")
+    eq(#report.combat.learned, 0, "nothing was said, and nothing learned")
+    eq(ns.db.immune["Thunder Clap"], nil, "nothing is kept of it either")
+
+    -- A kobold without it is a reason to cast, as ever.
+    kobolds[3] = w:addMob("Kobold", { engaged = true })
+    w:showPlate(kobolds[3])
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial", "a third kobold has joined the fight without it")
+    w:cast(CLAP, { hits = { kobolds[1], kobolds[2], kobolds[3], totem } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(29)
+    eq(w:icon("ActionButton1"), "cross", "for as long as the kobolds carry it")
+    w:advance(1.5)
+    eq(w:icon("ActionButton1"), "check", "it has run out on the kobolds: worth casting for them")
+
+    -- With only the totem left, there is nobody to cast it for.
+    w:kill(kobolds[3])
+    w:kill(kobolds[2])
+    w:kill(kobolds[1])
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "only the totem is left")
+    Clean(w)
+end)
+
+test("totem: a skill for one enemy shows the red X on a totem before the first cast", function()
+    local w, ns = Bar({ saved = Framed() }, REND, SUNDER, HEROIC)
+    local kobold = Meet(w, "Kobold")
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    local totem = Totem(w)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "a totem does not bleed")
+    eq(w:icon("ActionButton2"), "cross", "and no stack of Sunder Armor will ever be on it")
+    eq(w:icon("ActionButton3"), nil, "a skill without an effect has no icon, as on any enemy")
+    eq(Booked(ns, "Sunder Armor"), nil)
+    w:target(kobold)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "check", "the kobold is another matter")
+
+    -- Cast through the red X: the game says what the icon said.
+    w:target(totem)
+    w:advance(0.3)
+    w:cast(SUNDER)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross")
+    local report = ns.db.report
+    check(Last(report.casts):find("Sunder Armor (debuff, hidden, waited for a report): immune; the game said IMMUNE",
+        1, true), Last(report.casts))
+    eq(OfTotems(ns, "Sunder Armor"), nil)
+
+    -- With no enemy targeted in the fight, a totem is nobody to use it for.
+    w:kill(kobold)
+    w:target(nil)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "only the totem is in sight, and Rend does nothing for it")
+    local second = w:addMob("Kobold")
+    second.engaged = true
+    w:showPlate(second)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "another kobold has come: Rend may go to it next")
+    Clean(w)
+end)
+
+test("totem: casting at a totem again and again costs a skill nothing", function()
+    local w, ns = Bar({ saved = Proven() }, CLAP, REND)
+    local totem = Totem(w, "Stoneclaw Totem")
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    for _ = 1, 8 do
+        w:cast(CLAP, { hits = { totem } })
+        w:advance(3)
+        w:cast(REND, { word = false })
+        w:advance(3)
+    end
+    eq(w:icon("ActionButton1"), "cross", "Thunder Clap has its icon still")
+    eq(w:icon("ActionButton2"), "cross", "and so has Rend")
+    local report = ns.db.report
+    eq(report.verdicts["taken as immune"], 16, "nothing was expected of any of them")
+    eq(report.verdicts.silent, nil)
+    local learned = ns.db.learned
+    eq(learned["Thunder Clap"] and learned["Thunder Clap"].casts, nil, "and nothing was held against the skills")
+    eq(learned.Rend and learned.Rend.casts, nil)
+    eq(Booked(ns, "Thunder Clap"), nil, "nor was anything taken to have landed")
+    eq(Booked(ns, "Rend"), nil)
+    Clean(w)
+end)
+
+test("totem: a skill seen to land on totems twice is judged on a totem like on any enemy from then on", function()
+    local takes = { ["Thunder Clap"] = true }
+    local w, ns = Bar({ saved = Framed() }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    local first = Totem(w, "Earthbind Totem", takes)
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { kobold, first } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    local report = ns.db.report
+    check(Last(report.casts):find("Thunder Clap (debuff, hidden, waited for a report): changed x2, 0.00s after the "
+        .. "cast", 1, true), Last(report.casts))
+    eq(OfTotems(ns, "Thunder Clap").took, 1)
+    eq(OfTotems(ns, "Thunder Clap").passes, nil)
+    check(Last(report.combat.learned):find("Thunder Clap on Earthbind Totem: seen to land on a totem once, which may "
+        .. "have been something else: totems stay left out until it is seen again", 1, true),
+        Last(report.combat.learned))
+    w:drain()
+    local list = Answer(w, "immune")
+    check(list:find("That ends for a skill once the addon sees its effect on a totem.", 1, true), list)
+    Replies(w, "immune forget rend", "No enemy was on the list as immune to Rend.")
+
+    -- The next totem is left out still: one change in the moment of a cast
+    -- may have been something else.
+    local second = Totem(w, "Earthbind Totem", takes)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the kobold has it, and a totem counts as immune still")
+    w:cast(CLAP, { hits = { kobold, first, second } })
+    w:advance(0.3)
+    eq(OfTotems(ns, "Thunder Clap").took, 2, "it landed on another totem, on another occasion")
+    eq(OfTotems(ns, "Thunder Clap").passes, true)
+    check(Last(report.combat.learned):find("Thunder Clap on Earthbind Totem: seen to land on a totem for the second "
+        .. "time, so totems are judged like any other enemy for it from now on", 1, true),
+        Last(report.combat.learned))
+    eq(#report.combat.learned, 2)
+
+    -- From now on a totem without it is a reason to cast.
+    local third = Totem(w, "Stoneskin Totem", takes)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial", "the third totem does not have it yet")
+    w:cast(CLAP, { hits = { kobold, first, second, third } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(OfTotems(ns, "Thunder Clap").took, 2, "nothing is left to learn")
+    eq(#report.combat.learned, 2)
+    w:target(third)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross", "which says nothing of Rend: a totem counts as immune to that still")
+    eq(OfTotems(ns, "Rend"), nil)
+    Clean(w)
+
+    -- It is kept with the settings.
+    local w2, ns2 = Bar({ saved = w.env.StatusEfficiencyDB }, CLAP, REND)
+    local boar = Meet(w2, "Boar")
+    local totem = Totem(w2, "Stoneskin Totem", takes)
+    w2:advance(0.3)
+    w2:cast(CLAP, { hits = { boar } })
+    w2:advance(0.3)
+    eq(w2:icon("ActionButton1"), "partial", "known from the first moment of the next session")
+    eq(OfTotems(ns2, "Thunder Clap").passes, true)
+    w2:target(totem)
+    w2:advance(0.3)
+    eq(w2:icon("ActionButton2"), "cross")
+    Clean(w2)
+end)
+
+test("totem: several totems that change in the moment of one cast are one occasion", function()
+    local takes = { ["Thunder Clap"] = true }
+    local w, ns = Bar({ saved = Framed() }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    local totems = { Totem(w, "Searing Totem", takes), Totem(w, "Stoneskin Totem", takes) }
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { kobold, totems[1], totems[2] } })
+    w:advance(0.3)
+    eq(OfTotems(ns, "Thunder Clap").took, 1, "whatever else it may have been, it was the same for both")
+    eq(OfTotems(ns, "Thunder Clap").passes, nil)
+    eq(#ns.db.report.combat.learned, 1)
+    local third = Totem(w, "Healing Ward", takes)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "a totem counts as immune still")
+    w:cast(CLAP, { hits = { kobold, totems[1], totems[2], third } })
+    w:advance(0.3)
+    eq(OfTotems(ns, "Thunder Clap").took, 2)
+    eq(OfTotems(ns, "Thunder Clap").passes, true)
+    Clean(w)
+end)
+
+test("totem: a skill's effect read off a totem settles it at once", function()
+    local w, ns = Bar({ saved = Framed() }, REND, SUNDER)
+    local totem = w:addMob("Searing Totem", { totem = true })
+    w:showPlate(totem)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "a totem counts as immune")
+    -- Out of a fight everything on it can be read, and there is a Rend.
+    w:applyAura(totem, "Rend", 21, true)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "it has Rend")
+    eq(OfTotems(ns, "Rend").passes, true)
+    check(Last(ns.db.report.combat.learned):find("Rend on Searing Totem: its effect was read off a totem, so totems are "
+        .. "judged like any other enemy for it from now on", 1, true), Last(ns.db.report.combat.learned))
+    local second = w:addMob("Stoneclaw Totem", { totem = true })
+    w:showPlate(second)
+    w:target(second)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "the next totem can take a Rend, as far as is known now")
+    eq(w:icon("ActionButton2"), "cross", "and no Sunder Armor, as far as is known")
+    Clean(w)
+
+    -- A cast seen to land on a totem in a fight is one occasion. The effect
+    -- read off that totem when the fight is over settles it.
+    w, ns = Bar({ saved = Framed() }, REND, SUNDER)
+    local kobold = Meet(w, "Kobold")
+    w:cast(SUNDER)
+    w:advance(0.3)
+    totem = Totem(w, "Searing Totem", true)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:cast(REND) -- through the red X
+    w:advance(0.3)
+    eq(OfTotems(ns, "Rend").took, 1)
+    eq(OfTotems(ns, "Rend").passes, nil)
+    w:kill(kobold)
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(OfTotems(ns, "Rend").passes, true, "now it can be read there")
+    eq(OfTotems(ns, "Rend").took, 1)
+    eq(#ns.db.report.combat.learned, 2)
+    Clean(w)
+end)
+
+test("totem: with enemy nameplates off, a totem the game names in another way is left out as well", function()
+    local w, ns = Unplated()
+    local bandit = Foe(w, "Bandit", 3)
+    local totem = w:addMob("Searing Totem", { totem = true, distance = 3, engaged = true })
+    w:target(bandit)
+    w:focus(totem)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(totem.plate, nil, "no nameplates")
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(CLAP)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "the bandit has it, and your focus is a totem")
+    w:advance(3)
+    check(Last(ns.db.report.casts):find("Thunder Clap (debuff, hidden, waited for a report): changed, taken as immune",
+        1, true), Last(ns.db.report.casts))
+    eq(w:icon("ActionButton2"), "check", "Demoralizing Shout is not on the bandit")
+    Clean(w)
+end)
+
+test("totem: where casts are taken to land for want of reports, none is taken to land on a totem", function()
+    -- A client that never reports a unit's effects changing: every cast is taken to have landed.
+    local quiet = { doubt = { player = BUILD, target = BUILD, softenemy = BUILD, plate = BUILD } }
+    local w, ns = Bar({ auraEvents = false, saved = quiet }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    local totem = Totem(w)
+    w:cast(REND) -- the fight is on
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { kobold, totem } })
+    w:advance(0.05)
+    check(BookedOn(ns, kobold, "Thunder Clap"), "taken to be on the kobold from the moment of the cast")
+    eq(BookedOn(ns, totem, "Thunder Clap"), nil, "and not on the totem")
+    w:advance(3)
+    eq(BookedOn(ns, totem, "Thunder Clap"), nil)
+    eq(w:icon("ActionButton1"), "cross")
+    w:target(totem)
+    w:advance(0.3)
+    w:cast(REND, { word = false })
+    w:advance(0.05)
+    eq(BookedOn(ns, totem, "Rend"), nil, "nor is a Rend aimed at it")
+    w:advance(3)
+    eq(BookedOn(ns, totem, "Rend"), nil)
+    eq(w:icon("ActionButton2"), "cross")
+    Clean(w)
+end)
+
+test("totem: when the list of remembered enemies starts over, a totem still about is asked about again", function()
+    local w, ns = Bar({ saved = Framed() }, CLAP, REND)
+    local totem = w:addMob("Searing Totem", { totem = true })
+    w:showPlate(totem)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w.sortsAsked, 1)
+    for i = 1, 210 do
+        local mob = w:addMob("Critter " .. i)
+        w:target(mob)
+        w:advance(0.1)
+        w:kill(mob)
+    end
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross", "known for a totem still")
+    eq(w.sortsAsked, 212, "each critter once, and the totem a second time: nothing is kept for good")
+    Clean(w)
+end)
+
+test("totem: a change on a totem a moment after a cast is not the cast landing late", function()
+    local w, ns = Spoken()
+    local totem = Totem(w)
+    w:target(totem)
+    w:advance(0.3)
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.2)
+    w:applyAura(totem, "Thorns", 30, false)
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(Booked(ns, "Rend"), nil, "no Rend is taken to be on the totem")
+    eq(OfTotems(ns, "Rend"), nil, "and nothing was seen to land on a totem")
+    eq(ns.db.report.verdicts["taken as immune"], 1)
+    Clean(w)
+end)
+
+test("totem: a totem that goes out of sight with a cast waiting is not taken to carry the effect", function()
+    local w, ns = Bar({ saved = Proven() }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    local totem = Totem(w)
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { kobold, totem } })
+    w:advance(0.05)
+    w:hidePlate(totem)
+    w:advance(3)
+    check(BookedOn(ns, kobold, "Thunder Clap"), "it is on the kobold")
+    eq(BookedOn(ns, totem, "Thunder Clap"), nil, "and nothing is in the books for the totem")
+    w:showPlate(totem)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(OfTotems(ns, "Thunder Clap"), nil)
+    Clean(w)
+end)
+
+test("totem: where the game keeps back in a fight what sort of creature an enemy is, a totem is known once the fight is over", function()
+    local w, ns = Bar({ saved = Framed(), creatureTypes = "calm" }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    -- A totem that stood there before the fight is known in it.
+    local early = w:addMob("Searing Totem", { totem = true, engaged = true })
+    w:showPlate(early)
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { kobold, early } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the kobold has it, and the totem was known for one before the fight")
+    -- One that is put down in the fight is not: it is judged like any enemy.
+    local late = Totem(w, "Stoneskin Totem")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial", "nothing says that the newcomer is a totem")
+    local sorts = ns.db.report.combat.sorts
+    eq(sorts.calm.told, 2)
+    eq(sorts.calm.totems, 1)
+    eq(sorts.hidden.unsaid, 1)
+    eq(sorts.hidden.told, 0)
+    w:target(late)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "check", "nor for Rend")
+    local asked = w.sortsAsked
+    w:advance(5)
+    eq(w.sortsAsked, asked, "while the game keeps it back, it is not asked again")
+    -- After the fight the game says so, and it is asked once more.
+    w:target(kobold)
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "both totems are left out now")
+    eq(w.sortsAsked, asked + 1)
+    w:target(late)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross")
+    eq(sorts.hidden.unsaid, 1, "an enemy is counted when it is first met, and not again")
+    eq(sorts.calm.told, 2)
+    eq(sorts.calm.totems, 1)
+    Clean(w)
+
+    -- The same where the game keeps a creature's own name for it back in a
+    -- fight as well: under the name it has afterwards, the totem is an enemy
+    -- met anew.
+    w, ns = Bar({ saved = Framed(), combatIdentity = false }, CLAP, REND)
+    kobold = Meet(w, "Kobold")
+    w:cast(CLAP, { hits = { kobold } })
+    w:advance(0.3)
+    late = Totem(w, "Stoneskin Totem")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial")
+    eq(ns.db.report.combat.sorts.hidden.unsaid, 1)
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(ns.db.report.combat.sorts.calm.totems, 1)
+    Clean(w)
+end)
+
+test("totem: a client that does not say what sort of creature an enemy is judges a totem like any enemy", function()
+    for _, how in ipairs({ "none", "secret" }) do
+        local w, ns = Bar({ saved = Framed(), creatureTypes = how }, CLAP, REND)
+        local kobold = Meet(w, "Kobold")
+        local totem = Totem(w)
+        w:advance(0.3)
+        w:cast(CLAP, { hits = { kobold, totem } })
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "partial", how .. ": the totem is an enemy without the effect")
+        w:target(totem)
+        w:advance(0.3)
+        eq(w:icon("ActionButton2"), "check", how)
+        local sorts = ns.db.report.combat.sorts
+        eq(sorts.calm.unsaid, 2, how)
+        eq(sorts.calm.told, 0, how)
+        local asked = w.sortsAsked
+        eq(asked, how == "secret" and 2 or nil, how .. ": each enemy was asked about once")
+        w:advance(10)
+        eq(w.sortsAsked, asked, how .. ": and not again while it was in sight")
+        Clean(w)
+    end
+end)
+
+test("totem: a client that names the sort of creature in a word only has the word compared with its own for a totem", function()
+    for _, word in ipairs({ "Totem", "Tótem" }) do
+        local w, ns = Bar({ saved = Framed(), creatureTypes = "words", totemWord = word }, CLAP, REND)
+        local kobold = Meet(w, "Kobold")
+        local totems = { Totem(w), Totem(w, "Stoneskin Totem") }
+        w:advance(0.3)
+        w:cast(CLAP, { hits = { kobold, totems[1], totems[2] } })
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", word .. ": both totems are left out")
+        eq(w.sortWordsAsked, 1, word .. ": the game's word for a totem was asked for once")
+        eq(ns.db.report.combat.sorts.calm.totems, 2, word)
+        Clean(w)
+    end
+    -- Without the game's own word to compare with, nothing is made of it.
+    local w, ns = Bar({ saved = Framed(), creatureTypes = "words", noCreatureInfo = true }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    local totem = Totem(w)
+    w:advance(0.3)
+    w:cast(CLAP, { hits = { kobold, totem } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial")
+    eq(ns.db.report.combat.sorts.calm.unsaid, 2)
+    Clean(w)
+end)
+
+test("totem: the game is asked once what sort of creature an enemy is", function()
+    local w, ns = Bar({ saved = Framed() }, CLAP, REND)
+    local kobold = Meet(w, "Kobold")
+    local totem = Totem(w)
+    w:advance(0.3)
+    eq(w.sortsAsked, 2, "the kobold and the totem")
+    w:cast(CLAP, { hits = { kobold, totem } })
+    w:advance(10)
+    w:target(totem)
+    w:advance(10)
+    eq(w.sortsAsked, 2, "whatever names they go by, and however long they stay")
+    eq(w.sortWordsAsked, nil, "told by its number, a totem needs no word compared")
+    local sorts = ns.db.report.combat.sorts
+    eq(sorts.calm.told, 2)
+    eq(sorts.calm.totems, 1)
+    eq(sorts.calm.unsaid, 0)
+    eq(sorts.hidden.told + sorts.hidden.unsaid + sorts.hidden.totems, 0)
+    Clean(w)
+end)
+
+test("totem: an enemy that already counts as immune to a skill is expected nothing of either", function()
+    local w, ns = Bar({ saved = Proven() }, CLAP, REND)
+    local elemental = Meet(w, "Stone Elemental", { immune = { ["Thunder Clap"] = true } })
+    w:slash("immune thunder clap")
+    w:drain()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "its kind is on the list")
+    for _ = 1, 8 do
+        w:cast(CLAP, { hits = { elemental }, word = false }) -- and the game says nothing of it
+        w:advance(3)
+    end
+    eq(w:icon("ActionButton1"), "cross", "Thunder Clap has its icon still")
+    eq(ns.db.report.verdicts["taken as immune"], 8)
+    eq(ns.db.report.verdicts.silent, nil)
+    local learned = ns.db.learned["Thunder Clap"]
+    eq(learned and learned.casts, nil, "nothing was held against the skill")
+    Clean(w)
+end)
+
+test("/se immune says how totems are treated, and forgetting what was learned makes them count as immune again", function()
+    local TOTEMS = "Totems count as immune to every skill without being listed, because most skills do nothing to "
+        .. "a totem. "
+    local w, ns = Bar({ saved = Framed() }, REND, SUNDER, CLAP)
+    w:drain()
+    local list = Answer(w, "immune")
+    check(list:find(TOTEMS .. "That ends for a skill once the addon sees its effect on a totem.", 1, true), list)
+
+    local totem = w:addMob("Searing Totem", { totem = true })
+    w:showPlate(totem)
+    w:target(totem)
+    w:applyAura(totem, "Rend", 21, true)
+    w:advance(0.3)
+    list = Answer(w, "immune")
+    check(list:find(TOTEMS .. "That has ended for Rend, whose effect the addon has seen on a totem.", 1, true), list)
+    w:applyAura(totem, "Sunder Armor", 30, true)
+    w:advance(0.3)
+    list = Answer(w, "immune")
+    check(list:find(TOTEMS .. "That has ended for Rend and Sunder Armor, whose effect the addon has seen on a totem.",
+        1, true), list)
+
+    -- With enemies on the list, it is said after them.
+    local elemental = Meet(w, "Fire Elemental")
+    w:slash("immune rend")
+    w:drain()
+    w:slash("immune")
+    list = w:drain()
+    check(list:find("  Rend: Fire Elemental (added by you)", 1, true), list)
+    check(list:find("\n  " .. TOTEMS .. "That has ended for Rend and Sunder Armor, whose effect the addon has seen on a "
+        .. "totem.", 1, true), list)
+
+    -- Forgetting for one skill. (The totem that showed it is gone: with the
+    -- effect still in sight, it would be learned again at once.)
+    w:kill(totem)
+    w:advance(0.3)
+    Replies(w, "immune forget sunder armor", "No enemy was on the list as immune to Sunder Armor. Totems count as "
+        .. "immune to Sunder Armor again.")
+    local second = Meet(w, "Stoneclaw Totem", { totem = true })
+    eq(w:icon("ActionButton2"), "cross", "a totem counts as immune to Sunder Armor again")
+    eq(w:icon("ActionButton1"), "check", "and Rend still goes on one")
+    Replies(w, "immune forget rend", "The list of enemies immune to Rend is cleared. It held 1 kind of enemy. Totems "
+        .. "count as immune to Rend again.")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    Replies(w, "immune forget rend", "No enemy was on the list as immune to Rend.")
+
+    -- And for all of them.
+    w:applyAura(second, "Rend", 21, true)
+    w:advance(0.3)
+    eq(OfTotems(ns, "Rend").passes, true)
+    Replies(w, "immune forget", "The list of immune enemies was already empty. Totems count as immune to every skill "
+        .. "again.")
+    eq(next(ns.db.immune), nil)
+    Replies(w, "immune forget", "The list of immune enemies was already empty.")
+    w:target(elemental)
+    w:advance(0.3)
+    w:slash("immune rend")
+    w:drain()
+    w:target(second)
+    w:removeAura(second, "Rend")
+    w:advance(0.3)
+    w:applyAura(second, "Rend", 21, true)
+    w:advance(0.3)
+    Replies(w, "immune forget", "The list of immune enemies is cleared for every skill. It held 1 kind of enemy. "
+        .. "Totems count as immune to every skill again.")
+
+    -- Nothing is said of totems where nothing was known of them. (The
+    -- totem with the Rend on it is gone.)
+    w:kill(second)
+    w:target(elemental)
+    w:advance(0.3)
+    w:slash("immune sunder armor")
+    w:slash("immune rend")
+    w:drain()
+    Replies(w, "immune forget sunder armor", "The list of enemies immune to Sunder Armor is cleared. It held 1 kind "
+        .. "of enemy.")
+    Replies(w, "immune forget", "The list of immune enemies is cleared for every skill. It held 1 kind of enemy.")
+    Clean(w)
+
+    -- Nor where a cast was seen to land on a totem once, which settles nothing.
+    w, ns = Bar({ saved = Framed() }, REND, SUNDER)
+    local kobold = Meet(w, "Kobold")
+    w:cast(SUNDER)
+    w:advance(0.3)
+    totem = Totem(w, "Searing Totem", true)
+    w:target(totem)
+    w:advance(0.3)
+    w:cast(REND)
+    w:advance(0.3)
+    eq(OfTotems(ns, "Rend").took, 1)
+    w:drain()
+    Replies(w, "immune forget rend", "No enemy was on the list as immune to Rend.")
+    eq(OfTotems(ns, "Rend"), nil, "though the one time is forgotten")
+    w:target(kobold)
+    w:advance(0.3)
+    Clean(w)
+end)
+
+test("totem: /se reset forgets what was seen on totems, and saved settings that are not the addon's do no harm", function()
+    local w, ns = Bar({ saved = Framed() }, REND, SUNDER)
+    local totem = w:addMob("Searing Totem", { totem = true })
+    w:showPlate(totem)
+    w:target(totem)
+    w:applyAura(totem, "Rend", 21, true)
+    w:advance(0.3)
+    eq(OfTotems(ns, "Rend").passes, true)
+    w:removeAura(totem, "Rend")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    w:slash("reset")
+    w:drain()
+    ns.SetAppear("always") -- as these scenarios have it
+    w:advance(0.5)
+    eq(next(ns.db.immune), nil)
+    eq(w:icon("ActionButton1"), "cross", "a totem counts as immune again")
+    Clean(w)
+
+    local broken = {
+        { Rend = { ["*totems"] = "yes" } },
+        { Rend = { ["*totems"] = { passes = "yes", took = "often" } } },
+        { Rend = { ["*totems"] = { took = -4 } } },
+        { Rend = { ["*totems"] = { took = 9 } } },
+    }
+    for i = 1, #broken do
+        local saved = Framed()
+        saved.immune = broken[i]
+        local w2, ns2 = Bar({ saved = saved }, REND, SUNDER)
+        local kobold = Meet(w2, "Kobold")
+        local mine = Totem(w2, "Searing Totem", true)
+        w2:target(mine)
+        w2:advance(0.3)
+        eq(w2:icon("ActionButton1"), "cross", "case " .. i .. ": nothing sound was kept, so a totem counts as immune")
+        w2:slash("immune")
+        w2:drain()
+        w2:cast(REND)
+        w2:advance(0.3)
+        eq(OfTotems(ns2, "Rend").passes == true, i == 4, "case " .. i)
+        eq(OfTotems(ns2, "Rend").took, i == 4 and 10 or 1, "case " .. i)
+        w2:target(kobold)
+        w2:advance(0.3)
+        Clean(w2)
+    end
 end)
 
 return tests
