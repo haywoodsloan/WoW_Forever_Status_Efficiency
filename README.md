@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.28 is an early draft. It loads and draws its icons in the real
+Version 0.5.29 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.28."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.29."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -253,7 +253,10 @@ skill's tooltip, the game, what the addon saw in your fights, or you.
   them and for which ones you added yourself. **Add target** marks the kind of
   enemy you have targeted as immune to the skill, like `/se immune <skill>`,
   and says so when there is nothing it can add. **Clear list** empties the list
-  for this skill, like `/se immune forget <skill>`, and asks first.
+  for this skill, like `/se immune forget <skill>`, and asks first. Totems are
+  on no list: they count as immune until the addon sees the skill work on one.
+  Once it has, the row says that totems do not count as immune to the skill,
+  and **Clear list** forgets that as well, also when no enemy is listed.
 - **Other effects**: how many other effects count as the skill's own, because
   they will not stack with it (see
   [Effects that take each other's place](#effects-that-take-each-others-place)).
@@ -329,7 +332,9 @@ a chat command only, and still is one as well:
   change shows after you type `/reload`, and the row says so until then.
 - **Immune enemies**: **Clear every list** empties the list of immune enemies
   for every skill at once, like `/se immune forget`. The line under it says
-  how many kinds of enemy are listed, and for how many skills. It asks first.
+  how many kinds of enemy are listed, and for how many skills. Where the addon
+  has seen a skill work on a totem, the line counts those skills too, and the
+  button forgets that with the lists. It asks first.
 - **The whole addon**: **Reset everything** puts every setting on every tab
   back to how it started and clears everything the addon has learned, like
   `/se reset`. It asks first.

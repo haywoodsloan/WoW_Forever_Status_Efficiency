@@ -2065,6 +2065,9 @@ local MARK_UNSAID = "Your target could not be added." -- for a reason this panel
 local IMMUNE_ROOM = 86 -- letters of names in the pane: two lines of it, also in a font a third wider
 local IMMUNE_NAMED = 6 -- at most this many names of either sort are tried
 local IMMUNE_LISTED = 30 -- enemies named in the tooltip
+-- Totems count as immune without being listed, until a skill is seen to work
+-- on one. Where it was, the line of enemies ends with this.
+local IMMUNE_TOTEMS = " Not immune: totems."
 
 -- What the Skills tab works out about a skill, and what it changes for one:
 -- the pane for one skill and the pane for a group both go through these.
@@ -2253,14 +2256,12 @@ local function Named(list, shown)
     return concat(names, ", ") .. (more > 0 and (" and " .. more .. " more") or "")
 end
 
---- The enemies a skill does nothing to, as a line for the pane: the ones the
---- addon leaves out first, then the ones the game called immune only once. As
---- many names as there is room for, the ones it leaves out before the others.
---- Where one name of each sort is already too much, the second sort is counted.
-local function ImmuneLine(kinds)
-    if #kinds == 0 then
-        return "The addon has not found an enemy that is immune to this skill."
-    end
+--- The enemies a skill does nothing to, as a line of at most `room` letters:
+--- the ones the addon leaves out first, then the ones the game called immune
+--- only once. As many names as there is room for, the ones it leaves out
+--- before the others. Where one name of each sort is already too much, the
+--- second sort is counted. Also returns whether the line kept to its room.
+local function ImmuneNames(kinds, room)
     local sure, once = {}, {}
     for i = 1, #kinds do
         local into = kinds[i].sure and sure or once
@@ -2272,23 +2273,42 @@ local function ImmuneLine(kinds)
         if b > 0 then
             line = line .. (a > 0 and " " or "") .. "Seen immune once so far: " .. Named(once, b) .. "."
         end
-        if #line <= IMMUNE_ROOM then
-            return line
+        if #line <= room then
+            return line, true
         elseif b > 1 then
             b = b - 1
         elseif a > 1 then
             a = a - 1
         elseif a == 1 and b == 1 then
-            return "Immune: " .. Named(sure, 1) .. ". " .. Many(#once, "other was", "others were")
+            line = "Immune: " .. Named(sure, 1) .. ". " .. Many(#once, "other was", "others were")
                 .. " seen immune once so far."
+            return line, #line <= room
         else
-            return line
+            return line, false
         end
     end
 end
 
---- The same as lines for a tooltip: every enemy, and how the addon came by it.
-local function ImmuneLines(kinds)
+--- What the pane says under Immune. `totems` is false for a skill the addon
+--- has seen work on a totem: totems no longer count as immune to it. With
+--- enemies listed that is said after them, as long as they leave it the room.
+local function ImmuneLine(kinds, totems)
+    if #kinds == 0 then
+        return totems and "The addon has not found an enemy that is immune to this skill."
+            or "Not even totems count as immune to this skill: the addon has seen it work on one."
+    end
+    if not totems then
+        local line, fits = ImmuneNames(kinds, IMMUNE_ROOM - #IMMUNE_TOTEMS)
+        if fits then
+            return line .. IMMUNE_TOTEMS
+        end
+    end
+    return (ImmuneNames(kinds, IMMUNE_ROOM))
+end
+
+--- The same as lines for a tooltip: every enemy, and how the addon came by
+--- it. The last line is about totems, where they no longer count as immune.
+local function ImmuneLines(kinds, totems)
     local lines = {}
     for i = 1, min(#kinds, IMMUNE_LISTED) do
         local kind = kinds[i]
@@ -2296,6 +2316,9 @@ local function ImmuneLines(kinds)
     end
     if #kinds > IMMUNE_LISTED then
         lines[#lines + 1] = "and " .. (#kinds - IMMUNE_LISTED) .. " more"
+    end
+    if not totems then
+        lines[#lines + 1] = "Totems are not immune: the addon has seen the skill work on one."
     end
     return lines
 end
@@ -2841,7 +2864,9 @@ local function BuildPane(view, page)
         "These are the enemies this skill does not work on. When the game says \"Immune\" after one of your "
             .. "casts, the icon stops asking you to cast the skill on that enemy. The addon also remembers what "
             .. "kind of enemy it was. Once it is sure the enemy was not just shielded for a moment, it does the "
-            .. "same for every enemy of that kind.")
+            .. "same for every enemy of that kind. Totems count as immune from the start without being listed, "
+            .. "because most skills do nothing to a totem. That ends for this skill once the addon sees it work on "
+            .. "one.")
     local mark = PushButton(pane, MARK_WIDTH, 22, "Add target")
     mark:SetPoint("TOPLEFT", pane, "TOPLEFT", control, PANE_ROWS.immune + 1)
     -- The enemies, under the two buttons like the sentence of any other row.
@@ -2878,14 +2903,18 @@ local function BuildPane(view, page)
             return
         end
         local skill = info.name
-        view.Ask("immune", "Clear the list of enemies immune to " .. skill .. "?", "Clear", function()
+        -- With no enemy listed, what is left to forget is what was seen on a totem.
+        local listed = #Spells:ImmuneKinds(skill) > 0
+        view.Ask("immune", listed and ("Clear the list of enemies immune to " .. skill .. "?")
+            or ("Forget that " .. skill .. " works on totems?"), listed and "Clear" or "Forget", function()
             Settled()
             ns.ForgetImmune(skill)
             Options.RefreshAll()
         end)
     end)
     Tip(forget, "Clear list", "Empties the list of enemies that are immune to this skill, including the ones you "
-        .. "added yourself. You are asked to confirm first.")
+        .. "added yourself. If the addon has seen the skill work on a totem, it forgets that as well, so that totems "
+        .. "count as immune again. You are asked to confirm first.")
 
     -- Which other effects count as the skill's own: what /se same lists. The
     -- list has a pane to itself, which the button opens, so here there are only
@@ -3057,8 +3086,10 @@ local function BuildPane(view, page)
         -- Only an effect that goes on enemies can meet an immune one.
         local hostile = tracked and kind ~= "buff"
         local kinds = hostile and Spells:ImmuneKinds(info.name) or NO_KINDS
+        -- Totems are on no list: they count as immune until the skill is seen to work on one.
+        local totems = not hostile or Spells:TotemsImmune(info.name)
         Able(mark, hostile)
-        Able(forget, #kinds > 0)
+        Able(forget, #kinds > 0 or not totems)
         if pane.problemAt == "immune" then
             immuneNote.Tell(pane.problem, BAD)
         elseif not tracked then
@@ -3066,10 +3097,10 @@ local function BuildPane(view, page)
         elseif not hostile then
             immuneNote.Tell("This skill is not used on enemies, so nothing can be immune to it.")
         else
-            immuneNote.Tell(ImmuneLine(kinds))
+            immuneNote.Tell(ImmuneLine(kinds, totems))
         end
         immuneArea.tipTitle = #kinds > 0 and ("Immune to " .. info.name) or nil
-        immuneArea.tipLines = ImmuneLines(kinds)
+        immuneArea.tipLines = ImmuneLines(kinds, totems)
 
         -- The other effects that count as this skill's own.
         local same = tracked and Spells:SameAs(info.name) or NO_KINDS
@@ -3981,7 +4012,8 @@ local function BuildAdvanced(view, page)
     view.immuneLabel = RowLabel(page, "Immune enemies", L.label, rows.immune, labelRoom,
         "The addon keeps a list of the kinds of enemy each skill does nothing to, so that an icon never tells you "
             .. "to use the skill on one of them. This clears the list of every skill at once. The Skills tab shows "
-            .. "the list of one skill and can clear only that.")
+            .. "the list of one skill and can clear only that. Totems count as immune without being listed, until "
+            .. "the addon sees a skill work on one. This also forgets which skills it has seen work on a totem.")
     local immune = PushButton(page, RESET_WIDTH, 22, "Clear every list")
     immune:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.immune)
     OnClick(immune, function()
@@ -3992,7 +4024,7 @@ local function BuildAdvanced(view, page)
         view.Refresh() -- the row says that it is waiting for the answer
     end)
     Tip(immune, "Clear every list", "Empties the list of immune enemies for every skill, including the enemies you "
-        .. "added yourself. You are asked to confirm first.")
+        .. "added yourself. Totems then count as immune to every skill again. You are asked to confirm first.")
     view.immuneAll = immune
     local immuneNote = Note(page, wide)
     immuneNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.immune - NOTE_DROP - 2)
@@ -4034,8 +4066,10 @@ local function BuildAdvanced(view, page)
         for i = 1, #names do
             kinds = kinds + #Spells:ImmuneKinds(names[i])
         end
+        -- The skills seen to work on a totem are on no list, and are forgotten with the lists.
+        local totems = #Spells:TotemSpells()
         local now = concat({ tostring(on), tostring(fighting), tostring(choice), tostring(keeps), tostring(plated),
-            tostring(logging), tostring(wants), kinds, #names, tostring(view.asking) }, "/")
+            tostring(logging), tostring(wants), kinds, #names, totems, tostring(view.asking) }, "/")
         if again and now == shown then
             return
         end
@@ -4078,9 +4112,13 @@ local function BuildAdvanced(view, page)
             plainNote.Tell("The game's controls fail here, so it draws its own.")
         end
 
-        Able(immune, kinds > 0)
+        Able(immune, kinds > 0 or totems > 0)
         if view.asking == "immuneAll" then
             immuneNote.Tell("Answer the question below.", WARN)
+        elseif totems > 0 then
+            immuneNote.Tell((kinds == 0 and "No kind of enemy is listed, but "
+                or (Many(kinds, "kind of enemy is", "kinds of enemy are") .. " listed. "))
+                .. Many(totems, "skill works", "skills work") .. " on totems.")
         elseif kinds == 0 then
             immuneNote.Tell("No kind of enemy is listed as immune to a skill.")
         else

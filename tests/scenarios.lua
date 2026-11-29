@@ -12147,7 +12147,8 @@ panel("Skills tab: the kinds of enemy found immune to a skill", function(options
     eq(says, "These are the enemies this skill does not work on. When the game says \"Immune\" after one of your casts, "
         .. "the icon stops asking you to cast the skill on that enemy. The addon also remembers what kind of enemy it "
         .. "was. Once it is sure the enemy was not just shielded for a moment, it does the same for every enemy of "
-        .. "that kind.")
+        .. "that kind. Totems count as immune from the start without being listed, because most skills do nothing "
+        .. "to a totem. That ends for this skill once the addon sees it work on one.")
 
     -- The ones the addon counts on come first, then the ones the game said once.
     eq(pane.immuneNote:GetText(), "Immune: Fire Elemental, Rock Elemental. Seen immune once so far: Water Elemental.")
@@ -12317,8 +12318,9 @@ panel("Skills tab: Clear list asks first, and clears the enemies found immune to
     local title, says = Says(w, pane.forget)
     eq(title, "Clear list")
     eq(Words(pane.forget), "Clear list")
-    eq(says, "Empties the list of enemies that are immune to this skill, including the ones you added yourself. You are "
-        .. "asked to confirm first.")
+    eq(says, "Empties the list of enemies that are immune to this skill, including the ones you added yourself. If "
+        .. "the addon has seen the skill work on a totem, it forgets that as well, so that totems count as immune "
+        .. "again. You are asked to confirm first.")
 
     w:click(pane.forget)
     eq(view.confirm.frame:IsShown(), true, "it asks first")
@@ -12368,6 +12370,192 @@ panel("Skills tab: Clear list asks first, and clears the enemies found immune to
     eq(ns.db.spells["Sunder Armor"], nil)
     eq(pane.immuneNote:GetText(), "Immune: Mud Golem.")
     Clean(w)
+end)
+
+-- Totems are on no list: they count as immune to a skill until the addon has
+-- seen the skill work on one. Where it has, the row says so.
+local NONE_IMMUNE = "The addon has not found an enemy that is immune to this skill."
+local NOT_TOTEMS = "Not even totems count as immune to this skill: the addon has seen it work on one."
+local WHY_NOT_TOTEMS = "Totems are not immune: the addon has seen the skill work on one."
+
+panel("Skills tab: a skill the addon has seen work on a totem says so under Immune, and Clear list forgets it",
+    function(options)
+        local saved = Proven()
+        saved.immune = {
+            Rend = { ["*totems"] = { took = 1, passes = true } },
+            ["Sunder Armor"] = { ["#2004"] = { seen = 2, name = "Mud Golem" }, ["*totems"] = { passes = true } },
+            -- One cast seen to land on a totem settles nothing.
+            ["Demoralizing Shout"] = { ["*totems"] = { took = 1 } },
+            -- And nothing is made of it for a skill that is not used on enemies, or has no icon.
+            ["Battle Shout"] = { ["*totems"] = { passes = true } },
+            ["Heroic Strike"] = { ["*totems"] = { passes = true } },
+        }
+        options.saved = saved
+        local w, ns = Party(options, REND, SUNDER, DEMO, SHOUT, HEROIC)
+        Meet(w, "Stoneclaw Totem", { totem = true })
+        eq(w:icon("ActionButton1"), "check", "Rend goes on a totem, as far as is known")
+        eq(w:icon("ActionButton2"), "check", "and so does Sunder Armor")
+        local view = w:openSettings().view
+        w:drain()
+
+        -- No enemy is listed for Rend. The line says where totems stand, and that can be forgotten.
+        local pane = Pane(w, view, "Rend")
+        eq(pane.immuneNote:GetText(), NOT_TOTEMS)
+        check(#NOT_TOTEMS <= 86, "which two lines of the pane hold, also in a font a third wider")
+        eq(pane.mark:IsEnabled(), true)
+        eq(pane.forget:IsEnabled(), true, "there is something to forget")
+        eq((w:hover(pane.immuneArea)), nil, "no tooltip with no enemy listed: the line has said it all")
+        w:unhover(pane.immuneArea)
+
+        -- There is no list to clear, so the question says what a yes forgets.
+        w:click(pane.forget)
+        eq(view.confirm.frame:IsShown(), true, "it asks first")
+        eq(view.question:GetText(), "Forget that Rend works on totems?")
+        eq(Words(view.confirm.yes), "Forget", "the button says what a yes does")
+        w:click(view.confirm.no)
+        eq(pane.immuneNote:GetText(), NOT_TOTEMS, "Cancel leaves it")
+        eq(ns.Spells:TotemsImmune("Rend"), false)
+        w:click(pane.forget)
+        w:click(view.confirm.yes)
+        eq(view.confirm.frame:IsShown(), false)
+        eq(pane.immuneNote:GetText(), NONE_IMMUNE)
+        eq(pane.forget:IsEnabled(), false, "nothing is left to forget")
+        eq(ns.db.immune.Rend, nil)
+        eq(ns.Spells:TotemsImmune("Rend"), true, "totems count as immune to Rend again")
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", "so Rend is not worth casting at the totem")
+        eq(w:icon("ActionButton2"), "check", "Sunder Armor keeps what was seen of it")
+        eq(w:drain(), "", "the panel says nothing in chat")
+
+        -- With an enemy on the list, totems are named after it, and the tooltip says why.
+        pane = Pane(w, view, "Sunder Armor")
+        eq(pane.immuneNote:GetText(), "Immune: Mud Golem. Not immune: totems.")
+        local head, lines = w:hover(pane.immuneArea)
+        eq(head, "Immune to Sunder Armor")
+        eq(#lines, 2, "the enemy, and a line about totems")
+        eq(lines[1], "Mud Golem")
+        eq(lines[2], WHY_NOT_TOTEMS)
+        w:unhover(pane.immuneArea)
+        -- There the question is about the list. A yes forgets both.
+        w:click(pane.forget)
+        eq(view.question:GetText(), "Clear the list of enemies immune to Sunder Armor?")
+        eq(Words(view.confirm.yes), "Clear")
+        w:click(view.confirm.yes)
+        eq(pane.immuneNote:GetText(), NONE_IMMUNE)
+        eq(pane.forget:IsEnabled(), false)
+        eq(ns.db.immune["Sunder Armor"], nil)
+        w:advance(0.3)
+        eq(w:icon("ActionButton2"), "cross", "totems count as immune to Sunder Armor again")
+
+        -- What is seen in play shows in the open pane without a click. (Out
+        -- of a fight a totem's effects can be read.)
+        local second = Meet(w, "Searing Totem", { totem = true })
+        w:applyAura(second, "Sunder Armor", 30, true)
+        w:advance(1.2)
+        eq(pane.immuneNote:GetText(), NOT_TOTEMS)
+        eq(pane.forget:IsEnabled(), true)
+
+        -- A cast seen to land on a totem once settles nothing, so there is nothing to say or to forget.
+        pane = Pane(w, view, "Demoralizing Shout")
+        eq(pane.immuneNote:GetText(), NONE_IMMUNE)
+        eq(pane.forget:IsEnabled(), false)
+        eq(ns.db.immune["Demoralizing Shout"]["*totems"].took, 1, "the one time is kept")
+        -- A skill that meets no enemy has nothing to forget, whatever the saved file holds.
+        pane = Pane(w, view, "Battle Shout")
+        eq(pane.immuneNote:GetText(), "This skill is not used on enemies, so nothing can be immune to it.")
+        eq(pane.forget:IsEnabled(), false)
+        pane = Pane(w, view, "Heroic Strike")
+        eq(pane.immuneNote:GetText(), "")
+        eq(pane.forget:IsEnabled(), false)
+        Clean(w)
+    end)
+
+panel("Skills tab: the names of immune enemies make room for the word on totems, as long as the list can still be told",
+    function(options)
+        local saved = FoundImmune()
+        saved.immune.Rend["*totems"] = { passes = true }
+        local four, same = { ["*totems"] = { passes = true } }, {}
+        for i, name in ipairs({ "Fire Elemental", "Rock Elemental", "Storm Elemental", "Water Elemental" }) do
+            four["#" .. (2010 + i)] = { seen = 2, name = name }
+            same["#" .. (2010 + i)] = { seen = 2, name = name }
+        end
+        saved.immune["Sunder Armor"], saved.immune["Demoralizing Shout"] = four, same
+        -- Three kinds of each sort, with short names for the ones the game said twice.
+        local few = { ["*totems"] = { passes = true } }
+        for i, name in ipairs({ "Bat", "Rat", "Cat" }) do
+            few["#" .. (3200 + i)] = { seen = 2, name = name }
+            few["#" .. (3300 + i)] = { seen = 1, name = string.format("Mist Walker %02d", i) }
+        end
+        saved.immune["Thunder Clap"] = few
+        -- And one kind with a name that leaves the totems no room.
+        local long = "Grand Overseer of the Seventh Molten Reach of the Burning Deeps"
+        saved.immune["Mortal Strike"] = { ["#2020"] = { seen = 2, name = long }, ["*totems"] = { passes = true } }
+        options.saved = saved
+        local w = Party(options, REND, SUNDER, DEMO, CLAP, MORTAL)
+        local view = w:openSettings().view
+
+        -- Four names fit the two lines by themselves. Two of them make room for the totems.
+        local pane = Pane(w, view, "Demoralizing Shout")
+        eq(pane.immuneNote:GetText(), "Immune: Fire Elemental, Rock Elemental, Storm Elemental, Water Elemental.")
+        pane = Pane(w, view, "Sunder Armor")
+        eq(pane.immuneNote:GetText(), "Immune: Fire Elemental, Rock Elemental and 2 more. Not immune: totems.")
+        local head, lines = w:hover(pane.immuneArea)
+        eq(head, "Immune to Sunder Armor")
+        eq(#lines, 5, "the tooltip names all four, and then the totems")
+        eq(lines[4], "Water Elemental")
+        eq(lines[5], WHY_NOT_TOTEMS)
+        w:unhover(pane.immuneArea)
+
+        -- So does the count of the ones seen once, where that is short enough.
+        pane = Pane(w, view, "Thunder Clap")
+        eq(pane.immuneNote:GetText(), "Immune: Bat and 2 more. 3 others were seen immune once so far. Not immune: totems.")
+        check(#pane.immuneNote:GetText() <= 86, "which two lines of the pane hold, also in a font a third wider")
+
+        -- Where even that is too long, the list is told as it would be
+        -- without the totems, and they are left to the tooltip.
+        pane = Pane(w, view, "Rend")
+        eq(pane.immuneNote:GetText(), "Immune: Fire Elemental, Rock Elemental. Seen immune once so far: Water Elemental.")
+        head, lines = w:hover(pane.immuneArea)
+        eq(head, "Immune to Rend")
+        eq(#lines, 4)
+        eq(lines[3], "Water Elemental (seen once so far)")
+        eq(lines[4], WHY_NOT_TOTEMS)
+        w:unhover(pane.immuneArea)
+        eq(pane.forget:IsEnabled(), true)
+        -- The same for a single name that is too long to share its lines.
+        pane = Pane(w, view, "Mortal Strike")
+        eq(pane.immuneNote:GetText(), "Immune: " .. long .. ".")
+        head, lines = w:hover(pane.immuneArea)
+        eq(#lines, 2)
+        eq(lines[2], WHY_NOT_TOTEMS)
+        w:unhover(pane.immuneArea)
+        Clean(w)
+    end)
+
+test("settings, Immune: what the row says of totems is drawn at full size, also in letters a third wider", function()
+    for _, wider in ipairs({ 1, 1.2, 1.35 }) do
+        local what = "letters " .. wider .. " times as wide"
+        local saved = Proven()
+        local few = { ["*totems"] = { passes = true } }
+        for i, name in ipairs({ "Bat", "Rat", "Cat" }) do
+            few["#" .. (3200 + i)] = { seen = 2, name = name }
+            few["#" .. (3300 + i)] = { seen = 1, name = string.format("Mist Walker %02d", i) }
+        end
+        saved.immune = { Rend = { ["*totems"] = { passes = true } }, ["Thunder Clap"] = few }
+        local w = Bar({ fontWidth = wider, saved = saved }, REND, CLAP)
+        local view = w:openSettings().view
+        for skill, text in pairs({
+            Rend = NOT_TOTEMS,
+            ["Thunder Clap"] = "Immune: Bat and 2 more. 3 others were seen immune once so far. Not immune: totems.",
+        }) do
+            local note = Pane(w, view, skill).immuneNote
+            eq(note:GetText(), text)
+            eq(note.textScale or 1, 1, "\"" .. text .. "\" is drawn at full size, with " .. what)
+            eq(note.fitLines, 2, "in its two lines")
+            eq(note.maxLines, 2)
+        end
+        Clean(w)
+    end
 end)
 
 --------------------------------------------------------------------------------
@@ -14513,12 +14701,13 @@ panel("Advanced tab, Immune enemies: one button clears the list of every skill, 
         eq(title, "Immune enemies")
         eq(says, "The addon keeps a list of the kinds of enemy each skill does nothing to, so that an icon never "
             .. "tells you to use the skill on one of them. This clears the list of every skill at once. The Skills tab "
-            .. "shows the list of one skill and can clear only that.")
+            .. "shows the list of one skill and can clear only that. Totems count as immune without being listed, "
+            .. "until the addon sees a skill work on one. This also forgets which skills it has seen work on a totem.")
         eq(Words(view.immuneAll), "Clear every list")
         title, says = Says(w, view.immuneAll)
         eq(title, "Clear every list")
-        eq(says, "Empties the list of immune enemies for every skill, including the enemies you added yourself. You "
-            .. "are asked to confirm first.")
+        eq(says, "Empties the list of immune enemies for every skill, including the enemies you added yourself. "
+            .. "Totems then count as immune to every skill again. You are asked to confirm first.")
 
         -- With nothing listed there is nothing to clear: the button is greyed and the line says why.
         eq(view.immuneAllNote:GetText(), nobody)
@@ -14591,6 +14780,68 @@ panel("Advanced tab, Immune enemies: one button clears the list of every skill, 
         w:click(view.confirm.yes)
         w:click(view.tabs.spells)
         eq(view.pane.immuneNote:GetText(), "The addon has not found an enemy that is immune to this skill.")
+        Clean(w)
+    end)
+
+panel("Advanced tab, Immune enemies: the skills seen to work on a totem are counted, and forgotten with the lists",
+    function(options)
+        local saved = Proven()
+        saved.immune = { Rend = { ["*totems"] = { took = 2, passes = true } } }
+        options.saved = saved
+        local w, ns, view, window, boar = Advanced(options)
+        local nobody = "No kind of enemy is listed as immune to a skill."
+
+        -- No enemy is listed, and still there is something to forget.
+        eq(view.immuneAllNote:GetText(), "No kind of enemy is listed, but 1 skill works on totems.")
+        eq(view.immuneAll:IsEnabled(), true)
+
+        -- The line follows what is seen in play within a moment. (Out of a
+        -- fight a totem's effects can be read.)
+        local totem = w:addMob("Searing Totem", { totem = true })
+        w:showPlate(totem)
+        w:target(totem)
+        w:advance(0.3)
+        w:applyAura(totem, "Sunder Armor", 30, true)
+        w:advance(0.6)
+        eq(view.immuneAllNote:GetText(), "No kind of enemy is listed, but 2 skills work on totems.")
+        eq(window.immuneAllNote:GetText(), "No kind of enemy is listed, but 2 skills work on totems.", "in both copies")
+        w:target(boar)
+        w:advance(0.3)
+        w:slash("immune rend")
+        w:advance(0.6)
+        eq(view.immuneAllNote:GetText(), "1 kind of enemy is listed. 2 skills work on totems.")
+        w:drain()
+
+        -- One yes forgets all of it. (The totem that showed it is gone: with
+        -- the effect still in sight, it would be learned again at once.)
+        w:kill(totem)
+        w:advance(0.3)
+        w:click(view.immuneAll)
+        eq(view.question:GetText(), "Clear the list of immune enemies for every skill?")
+        eq(view.immuneAllNote:GetText(), "Answer the question below.")
+        w:click(view.confirm.yes)
+        eq(next(ns.db.immune), nil, "nothing is kept")
+        eq(ns.Spells:TotemsImmune("Rend"), true, "totems count as immune to Rend again")
+        eq(ns.Spells:TotemsImmune("Sunder Armor"), true)
+        eq(view.immuneAllNote:GetText(), nobody)
+        eq(window.immuneAllNote:GetText(), nobody, "in both copies")
+        eq(view.immuneAll:IsEnabled(), false)
+        eq(w:drain(), "", "the panel says nothing in chat")
+        Clean(w)
+
+        -- Without an enemy on any list: the button is live for the totems alone.
+        saved = Proven()
+        saved.immune = { Rend = { ["*totems"] = { passes = true } }, ["Sunder Armor"] = { ["*totems"] = { took = 1 } } }
+        options.saved = saved
+        w, ns, view = Advanced(options)
+        eq(view.immuneAllNote:GetText(), "No kind of enemy is listed, but 1 skill works on totems.",
+            "one time on a totem settles nothing, and is not counted")
+        w:click(view.immuneAll)
+        eq(view.confirm.frame:IsShown(), true)
+        w:click(view.confirm.yes)
+        eq(next(ns.db.immune), nil)
+        eq(view.immuneAllNote:GetText(), nobody)
+        eq(view.immuneAll:IsEnabled(), false)
         Clean(w)
     end)
 
@@ -14712,6 +14963,10 @@ test("settings, Advanced tab: every sentence a row can say fits its room, also i
             "No kind of enemy is listed as immune to a skill.",
             "1 kind of enemy is listed as immune, for 1 skill.",
             "888 kinds of enemy are listed as immune, for 88 skills.",
+            "No kind of enemy is listed, but 1 skill works on totems.",
+            "No kind of enemy is listed, but 88 skills work on totems.",
+            "1 kind of enemy is listed. 1 skill works on totems.",
+            "888 kinds of enemy are listed. 88 skills work on totems.",
         }) do
             Whole(view.immuneAllNote, text)
         end
