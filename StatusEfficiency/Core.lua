@@ -101,14 +101,6 @@ local function Defaults()
         -- When enemy nameplates are off: "on" turns them back on and says
         -- so in chat, "tell" only says so, "off" does nothing.
         nameplates = "on",
-        -- While the game's Cooldown Manager is switched off: "on" switches
-        -- it on and keeps it out of sight, "off" leaves it alone (see "The
-        -- game's own tracker, out of sight" in Compat.lua).
-        manager = "on",
-        -- Whose Cooldown Manager the addon switched on itself, by the name
-        -- the game keeps the setting under: true, or false once the player
-        -- switched it off again. Not a setting: /se reset leaves it.
-        borrowed = {},
         corner = "TOPLEFT",
         size = 0, -- 0 sizes the icon from the button
         plain = false, -- draw the settings panel without the game's own controls
@@ -156,9 +148,9 @@ local function LoadSettings()
     if not ns.NAMEPLATE_CHOICES[saved.nameplates] then
         saved.nameplates = "on"
     end
-    if not ns.MANAGER_CHOICES[saved.manager] then
-        saved.manager = "on"
-    end
+    -- 0.5.19 and 0.5.20 kept two settings for the game's Cooldown Manager,
+    -- which the addon no longer uses.
+    saved.manager, saved.borrowed = nil, nil
     if saved.size > SIZE_MAX and saved.size <= OLD_SIZE_MAX then
         saved.size = SIZE_MAX -- chosen when sizes went further: keep it as big as it can be
     elseif saved.size ~= 0 and (saved.size < SIZE_MIN or saved.size > SIZE_MAX) then
@@ -1823,160 +1815,8 @@ local function AddToFight(unit, key)
     enemy.unit, enemy.key = unit, key
 end
 
---------------------------------------------------------------------------------
--- The game's own tracker
---
--- In a fight nothing an addon may read says which effects an enemy carries
--- (see Tracker.lua). The game knows, and one part of its own interface shows
--- it: the cooldown tracker, which can list a skill among its tracked effects
--- and then keeps watch on your effect of that skill on you and on your
--- target (see "The game's own tracker" in Compat.lua). What it shows is read
--- off the effects themselves. So it is asked about every skill that is
--- judged on your target or on you, and its answer stands above the books.
---
--- It can only answer for a skill it has an item for, while it is on screen,
--- and for your target and you: not for the other enemies an area skill hits.
---
--- "There" is believed whenever it is said: the item found your effect on the
--- unit. "None there" is only believed of an item that has shown this skill's
--- effect before, in this session: one that lists the skill under a spell
--- number its effect does not carry would say "none" for ever. And for a
--- skill whose effect a unit carries only once, whoever casts it, "none of
--- yours" says less while you are in a group: someone else's may be there in
--- its place. It still tells of a cast of yours that was not known to have
--- landed, and nothing more (see Tracker:Shown).
---
--- "None there" just after a cast was seen to land, with nothing said against
--- it, is two answers that each deserve belief. The tracker may only be a
--- moment behind, so the landing is the best guess for that moment and the
--- effect stays in the books. If the tracker still shows none once the moment
--- is over, the tracker is believed. The second time running that happens
--- with a skill it is the tracker that is no longer believed of it, until it
--- next shows the effect.
---
--- What it said and what that changed in the books is kept in the saved
--- report by skill, with what the game's tracker lists at all. On a client
--- nobody has looked at yet, that is how it is found out afterwards.
---
--- It is asked from the pass that runs every frame and from nowhere else:
--- inside the handling of an event it may not have heard of that event yet.
---------------------------------------------------------------------------------
-do
-    local proven = {} -- skill -> true once the tracker has shown its effect in this session
-    local clashes = {} -- skill -> how often running it said "none" of a landing that had just been seen
-    local CLASHES = 2
-
-    --- The report's line for a skill, made on first use: where the game's
-    --- data lists it, and which of the tracker's items is on screen for it.
-    local function Line(name)
-        local journal = Journal()
-        local tracker = journal.tracker
-        if type(tracker) ~= "table" then
-            tracker = { game = ns.TrackerProbe(), skills = {} }
-            journal.tracker = tracker
-        end
-        local line = tracker.skills[name]
-        if not line then
-            line = { listed = ns.TrackerLists(name) or "nowhere" }
-            tracker.skills[name] = line
-        end
-        local item, loose = ns.TrackerItem(name)
-        if item then
-            line.item = loose and (item .. ", which also lights for " .. loose) or item
-        end
-        return line
-    end
-
-    local function Count(line, what)
-        line[what] = (line[what] or 0) + 1
-    end
-
-    --- Asks the game's own tracker about a skill on a unit, and brings the
-    --- books in line with an answer that can be believed.
-    function ns.AskTracker(unit, key, name, kind, anyone, now)
-        local which
-        if kind == "buff" then
-            which = unit == "player" and "player" or nil
-        elseif unit == "target" then
-            which = "target"
-        end
-        if not which then
-            return -- it watches nobody else
-        end
-        local shown, why = ns.GameTracker(name, which)
-        local line = Line(name)
-        if shown == nil then
-            Count(line, why or "unread")
-            return
-        end
-        if shown then
-            Count(line, "there")
-            proven[name] = true
-            clashes[name] = nil
-        else
-            Count(line, "none")
-            if not proven[name] then
-                Count(line, "unproven")
-                return
-            end
-        end
-        local info = barInfo[name]
-        local lasts, shared
-        if shown then
-            if info then
-                local _, _, duration = Spells:Tracking(info)
-                lasts = duration
-            end
-        elseif anyone and ns.GroupState() ~= "alone" then
-            -- Another player's copy may be there in place of yours, unless
-            -- it is a buff nobody else can put on you.
-            shared = not (kind == "buff" and info and info.selfOnly == true)
-        end
-        local did = Tracker:Shown(key, name, shown, now, lasts, shared)
-        if did == "early" then
-            ns.MarkDirty() -- asked again as soon as the moment of the cast is over
-            return
-        end
-        if did then
-            Count(line, did)
-        end
-        if did == "clashed" then
-            -- It shows none of a cast that had just been seen to land.
-            clashes[name] = (clashes[name] or 0) + 1
-            if clashes[name] >= CLASHES then
-                -- The second time running: it is the tracker that is not
-                -- believed of this skill, and the landing stands.
-                proven[name] = nil
-                clashes[name] = nil
-                Count(line, "doubted")
-            else
-                Tracker:Unsettle(key, name, now)
-            end
-        end
-    end
-
-    --- Brings what the saved report says of the game's tracker up to date:
-    --- whether it is on screen, whether the addon keeps it out of sight, and
-    --- the room it takes.
-    function ns.NoteManager()
-        local journal = Journal()
-        if type(journal.tracker) ~= "table" then
-            journal.tracker = { game = ns.TrackerProbe(), skills = {} }
-        else
-            journal.tracker.game = ns.TrackerProbe()
-        end
-    end
-
-    --- Whether the tracker's "none" is believed of a skill right now, for
-    --- /se debug.
-    function ns.TrackerProven(name)
-        return proven[name] == true
-    end
-end
-
 --- Does this unit have the spell's effect? While details are hidden, an effect
---- the client still shows by name is read directly and overrides the books,
---- and so does what the game's own tracker shows of it.
+--- the client still shows by name is read directly and overrides the books.
 --- With `anyone` set, another player's effect of that name counts as well.
 local function HasEffect(unit, key, name, now, calm, kind, anyone)
     if not calm then
@@ -2006,9 +1846,6 @@ local function HasEffect(unit, key, name, now, calm, kind, anyone)
             end
         elseif aura == false and readable[name] == combatEpoch then
             Tracker:Absent(key, name)
-        end
-        if not aura then
-            ns.AskTracker(unit, key, name, kind, anyone, now)
         end
     end
     return Tracker:Has(key, name, now)
@@ -3426,12 +3263,6 @@ local function Tick()
 end
 
 local function OnUpdate()
-    -- Whatever else goes on: a Cooldown Manager the addon switched on stays
-    -- out of sight.
-    local kept, problem = pcall(ns.KeepManager, ns.Now())
-    if not kept then
-        Report(problem)
-    end
     if ns.halted then
         return
     end
@@ -3488,13 +3319,10 @@ end
 
 function ns.ResetSettings()
     local saved = ns.db
-    local borrowed = saved.borrowed -- what the addon did to the game's settings is no setting of its own
     ns.Wipe(saved)
     for key, value in pairs(Defaults()) do
         saved[key] = value
     end
-    saved.borrowed = borrowed
-    ns.ManagerChanged()
     Tracker:Reset()
     Spells:Reset()
     Spells:ForgetImmune()
@@ -3538,12 +3366,6 @@ function handlers.PLAYER_LOGIN()
         ns.Options.Register()
     end
     -- Nothing is said in chat for loading. /se gives the version.
-end
-
---- Logging out, or loading the interface anew: a Cooldown Manager the addon
---- switched on is switched off again before the game writes its settings.
-function handlers.PLAYER_LOGOUT()
-    ns.ManagerLeaving()
 end
 
 function handlers.PLAYER_ENTERING_WORLD()
@@ -3607,8 +3429,6 @@ end
 function handlers.PLAYER_REGEN_ENABLED()
     NewFight()
     Reach.Fight(false)
-    ns.ManagerChanged() -- what had to wait for the fight to end
-    ns.NoteManager() -- and what the game's tracker looked like in it
 end
 
 --- One of the game's settings changed: the one for enemy nameplates is the
@@ -3617,7 +3437,6 @@ function handlers.CVAR_UPDATE(name)
     if ns.IsPlatesSetting(name) then
         Reach.Watch()
     end
-    ns.ManagerChanged() -- the one for the Cooldown Manager is looked at again
 end
 
 -- The other names the game gives an enemy each move to another unit now and

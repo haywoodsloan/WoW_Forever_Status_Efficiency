@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.20 is an early draft. It loads and draws its icons in the real
+Version 0.5.21 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.20."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.21."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -83,14 +83,6 @@ circle when some of them carry every stack and others do not.
 
 During a fight the game hides an enemy's effects from addons, so the addon
 works them out from signs (see [How it knows what is there](#how-it-knows-what-is-there)).
-One part of the game reads them directly: its own **Cooldown Manager**. While
-that is on screen and has a skill among its items, the addon takes what it
-shows of that skill on your target, and on you, over its own reckoning (see
-[The game's own Cooldown Manager](#the-games-own-cooldown-manager)).
-If you have the Cooldown Manager switched off, the addon switches it on and
-keeps it out of sight, so that there is something to ask (see
-[The Cooldown Manager, out of sight](#the-cooldown-manager-out-of-sight)).
-`/se tracker` says what it has for each of your skills.
 
 An enemy that is immune to a skill does not count for it. Use Rend on an
 elemental that cannot bleed and the game says "Immune". From then on Rend
@@ -328,8 +320,6 @@ line saying so (since 0.5.17; it used to print the whole list of commands).
 | `/se usable <on\|off>` | `on` (the default) shows an icon only on a skill you can use right now. `off` shows it on every skill. |
 | `/se nameplates <on\|tell\|off>` | What the addon does when enemy nameplates are off: `on` (the default) turns them back on and says so in chat, `tell` only says so, `off` does nothing. Without a word it says which of the three is set and whether nameplates are on right now. |
 | `/se list` | Lists the skills on your action bars and says of each what its icon checks and why it has one, or why it has none. |
-| `/se tracker` | Says whether the game's own Cooldown Manager is on screen, and for each skill with an icon whether it has an item the addon can ask (see [The game's own Cooldown Manager](#the-games-own-cooldown-manager)). `/se cooldowns` is the same. |
-| `/se tracker <on\|off>` | Sets what the addon does while the game's Cooldown Manager is switched off: `on` (the default) switches it on and keeps it out of sight, `off` leaves it alone and puts it back as it was (see [The Cooldown Manager, out of sight](#the-cooldown-manager-out-of-sight)). |
 | `/se track <skill>` | Puts the skill on Always, so it has an icon. The answer says what the icon will check. |
 | `/se buff <skill>` | Puts the skill on Always, and treats its effect as a buff on you. |
 | `/se debuff <skill>` | Puts the skill on Always, and treats its effect as a debuff on enemies. |
@@ -645,9 +635,8 @@ The guess only shows where the two answers differ:
 
 What settles it, and is believed over the guess: the next cast of the skill
 that plainly lands (for an effect that stacks, the count stays a guess until
-both counts would be full), the game's Cooldown Manager showing the effect or
-showing none, the effects being read once the fight is over, and the end of
-the time the effect could have lasted. A second cast the game says two things
+both counts would be full), the effects being read once the fight is over, and
+the end of the time the effect could have lasted. A second cast the game says two things
 about goes by the guess about the first.
 
 A cast the game said two things about is counted neither for nor against its
@@ -655,123 +644,6 @@ skill, and teaches nothing about how soon the skill shows. The record writes
 it down as "unsure", and keeps the guess and what it went by under "guesses".
 `/se debug` says how many such casts the session has had and which way the
 guesses went.
-
-Two more cases left a button bare from 0.5.12 to 0.5.17, and no longer do:
-
-- **A cast was seen to land, and the game's own Cooldown Manager shows none
-  of the effect just after** (see
-  [The game's own Cooldown Manager](#the-games-own-cooldown-manager)). The
-  manager may only be a moment behind, so the landing is believed for one
-  second. If the manager still shows none after that, the effect is taken off.
-- **An effect is only known from the game's Cooldown Manager, and that has
-  stopped answering** (it went off the screen, or you changed target). The
-  effect counts as there for as long as one could last.
-
-### The game's own Cooldown Manager
-
-The game has a cooldown tracker of its own, the Cooldown Manager. Among its
-items are "tracked buffs": an item for a skill, lit while your effect of that
-skill is on you or on your target. It is part of the game, so it reads the
-effects on a unit during a fight, which no addon may. Its items are ordinary
-parts of the interface, and an item says plainly whether it is lit and for
-whom. Since 0.5.9 the addon asks it, for every skill with an icon:
-
-- **When an item shows your effect on your target, the effect is there.** A
-  green check does not stay up over it, whatever the addon made of your cast.
-- **When an item shows none, there is none**, and a red X does not stay on a
-  cast that left nothing, nor on an effect that was removed early. This is
-  only believed once that item has been seen to show the skill's effect in
-  the same session: an item that could never light for it would say "none"
-  for ever.
-- A cast the game gave two answers about is settled by what the item shows.
-
-What it cannot do:
-
-- **It only watches you and your target.** The other enemies a skill like
-  Thunder Clap hits, and an enemy you are no longer targeting, are judged as
-  before.
-- **It has to be shown by the game, with the skill among its items.** While
-  it is switched off, or set to hide in the game's Edit Mode, its items are
-  not kept up to date, and the addon does not ask them. One that is switched
-  off is switched on by the addon and kept out of sight (see
-  [The Cooldown Manager, out of sight](#the-cooldown-manager-out-of-sight)).
-  `/se tracker` says what it has for each of your skills. Which skills it
-  can show is the game's choice, not the addon's.
-- **It only shows your own effect.** For an effect a unit carries once,
-  whoever puts it there (see [Other players' effects](#other-players-effects)),
-  "none of yours" does not mean "none" while you are in a group: another
-  player's may have taken its place. There it is only used to settle a cast of
-  yours that was in doubt.
-- **An item that also lights for another skill's effect is not asked**: it
-  could be showing that one.
-- It does not say how many stacks there are, nor when an effect ends.
-
-If the two ever disagree about a cast that was plainly seen to land, the
-addon keeps the landing for one second and then goes by the item. The second
-time running it stops believing that item's "none", until the item shows the
-effect again.
-
-The addon only reads what the items say of themselves. It never looks into
-the parts of the Cooldown Manager the game closes to addons.
-
-### The Cooldown Manager, out of sight
-
-The Cooldown Manager only keeps watch while it is switched on in the game's
-settings. With it off there is nothing to ask, and the addon is left with its
-own reckoning and its best guesses.
-
-So since 0.5.19, where you have it switched off, the addon switches it on and
-keeps it out of sight: every part of it is made fully see-through, and its
-icons do not take the mouse, so that no tooltip comes up from nowhere. To the
-game it is shown, so it keeps watch, and the addon asks it as described
-above. Nothing is said in chat for it. `/se tracker` says how things stand.
-
-- **Only a Cooldown Manager that was off is treated like this.** One you have
-  switched on yourself is yours: the addon reads it as it is and never hides
-  any of it.
-- **`/se tracker off` puts it back.** The addon switches the game's setting
-  off again and leaves it alone from then on. `/se tracker on` goes back to
-  switching it on and keeping it out of sight.
-- **Switching it off yourself, in the game's settings, is taken as a no.**
-  The addon does not switch it on again until you type `/se tracker on`. If
-  you then switch it on yourself, it is yours, and it shows.
-- **While you lay it out**, in the game's Edit Mode or in the Cooldown
-  Manager's own settings window, it is shown as the game has it.
-- **The game's setting is never changed during a fight.** What is due then is
-  done when the fight ends.
-- **When you log out or reload, the addon switches the setting off again**,
-  and on again the next time it runs. So with the addon disabled or removed,
-  the Cooldown Manager is off, as you left it. Two things can get in the way.
-  Logging out in the middle of a fight leaves the setting on: the addon has
-  that written down, and keeps the Cooldown Manager out of sight from the
-  first moment the next time. And if the game ends without a logout (a
-  crash), it may keep the setting on with nothing written down: the Cooldown
-  Manager then shows as if you had switched it on. Switch it off in the
-  game's options, and the addon takes it from there.
-- **The addon first sees that it can make the Cooldown Manager see-through,
-  and only then switches it on.** If the game ever stops letting it, the
-  addon switches the setting off again, and leaves it off until the game is
-  next loaded.
-- **The game keeps that setting for one character or for the whole account,
-  and says which.** The addon notes in the same way where it was the one to
-  switch it on, so that a Cooldown Manager you use on another character is
-  not hidden there. Where the game does not say which, the addon leaves the
-  setting alone.
-
-One thing still shows. While they are shown, the game keeps room for three
-parts of the Cooldown Manager (its essential cooldowns, its utility cooldowns
-and its tracked buffs) in the stack of frames above the action bars, also
-when they are see-through. Whatever else the game puts in that stack can sit
-higher than it did. A part that you move somewhere else in Edit Mode is no
-longer in the stack, and neither is one whose visibility you set to "Hidden"
-there. A part that is set to "Hidden" tells the addon nothing, and for a
-warrior's skills the tracked buffs are the part that matters, so leave those
-shown. The saved record keeps how much room each part takes
-(`tracker.game.room`).
-
-Sounds are not hidden either. If you once gave a skill an alert with a sound
-in the Cooldown Manager's own settings, the game plays it again while the
-Cooldown Manager is on, seen or not.
 
 ### Who is looked at
 
@@ -1047,11 +919,8 @@ window gave the page, and which skills the game had no picture for.
   so the button shows the likelier answer, which is wrong about one time in
   ten (see
   [When the game says two things at once](#when-the-game-says-two-things-at-once)).
-  For your target the game's own Cooldown Manager settles it, when it is on
-  screen with the skill among its items (see
-  [The game's own Cooldown Manager](#the-games-own-cooldown-manager)). On your
-  own buffs this is weaker still, because your effects come and go all through
-  a fight.
+  On your own buffs this is weaker still, because your effects come and go all
+  through a fight.
 - **On a client that does not show what kind of change a report is, an effect
   going is told from a cast landing only by its timing.** Build 71139 shows
   the kind, so there this is left for the rare report that says nothing (one
@@ -1082,8 +951,7 @@ window gave the page, and which skills the game had no picture for.
   A member the game will not answer about is not counted: whether they are in
   combat, or whether they are close by. `/se debug` says what was found, under
   "Your group".
-- **An effect that ends early in combat is only noticed through the game's
-  Cooldown Manager.** Without an item for the skill there, a debuff that is
+- **An effect that ends early in combat is not noticed.** A debuff that is
   dispelled or used up, or a buff that is removed, keeps its red X until its
   timer runs out or the fight ends. The game says that an effect went from the
   unit, and not which one. A buff you already had when the fight began keeps
@@ -1094,8 +962,7 @@ window gave the page, and which skills the game had no picture for.
   that is your target, the game's pick, or showing a nameplate). In a group
   the opposite can then happen too: somebody else's attack missing that enemy
   in the very moment of your cast leaves the green check on a cast that
-  landed. On your target the game's Cooldown Manager puts both right, where it
-  has an item for the skill. That covers three cases:
+  landed. That covers three cases:
   - an enemy that is neither your target nor showing a nameplate;
   - a client that has been found not to report changes in combat (see
     [Checking it against your client](#checking-it-against-your-client));
