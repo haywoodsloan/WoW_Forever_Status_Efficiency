@@ -27,7 +27,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.14 is an early draft. It loads and draws its icons in the real
+Version 0.5.15 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -120,9 +120,9 @@ the icons appear** in the settings or with `/se when`.
 
 The addon reads the enemies around you from their nameplates, so it keeps
 enemy nameplates on. If it finds them off, it turns them back on and says so
-in chat. The game does not let an addon do that during a fight: there the
-addon says once what the icons go by until then, and turns them on when the
-fight ends. You can have it only tell you, or do nothing, with
+in chat, in one sentence. The game does not let an addon do that during a
+fight: there the addon waits, and turns them on and says so when the fight
+ends. You can have it only tell you, or do nothing, with
 `/se nameplates` (see [Without enemy nameplates](#without-enemy-nameplates)).
 
 A skill you cannot use right now shows no icon either, whatever the icon would
@@ -726,9 +726,16 @@ with three choices:
 
 - `/se nameplates on` (the default): it turns them back on and says so in
   chat.
-- `/se nameplates tell`: it leaves them off, and says in chat what that means
-  for the icons.
+- `/se nameplates tell`: it leaves them off, and says in chat that they are
+  disabled.
 - `/se nameplates off`: it does nothing and says nothing.
+
+All it ever says about them without being asked is one sentence. After
+turning them back on: "Enemy nameplates have been re-enabled, they are
+required for Status Efficiency to accurately detect the statuses on enemies
+around you." Where they stay off, because the addon is only to tell or the
+game did not let it turn them on, the same sentence with "are disabled" in
+place of "have been re-enabled".
 
 `/se nameplates` alone says which is set. The setting it looks at is the
 game's own for enemy nameplates, the one the V key switches. The addon never
@@ -737,13 +744,12 @@ turned off.
 
 This happens every time nameplates go off, not only when you log in. The game
 does not let an addon change this setting during a fight. Found off in a
-fight, the addon says so, with what the icons go by until then, and turns
-nameplates on when the fight ends. It says so once for each time they go off:
-switched on and off again in the same fight, they are announced again. Should the game
-refuse out of a fight as well, the addon says that once and tries again every
+fight, the addon says nothing yet: it turns nameplates on when the fight
+ends, and says its sentence then. Should the game refuse out of a fight as
+well, the addon says once that they are disabled and tries again every
 minute. Nameplates that were off when you logged in are turned on then, with
-the one line in chat that says so. Where the addon only tells, it says
-nothing for logging in and waits for your next fight to begin.
+the same sentence. Where the addon only tells, it says nothing for logging in
+and waits for your next fight to begin.
 
 While no enemy has a nameplate, a skill that hits every enemy around you is
 judged on the enemies the game still names: your target, your focus, the

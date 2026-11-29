@@ -14193,13 +14193,13 @@ end)
 -- What the icons go by while there are no nameplates, as the addon says it.
 local BLIND = "a skill that hits every enemy around you is only checked on your target, your focus, the enemy "
     .. "under your mouse, the enemy the game picks for you and your party's targets"
-local TURNED_ON = "Enemy nameplates were off, so the addon turned them on: it reads the enemies around you from them. "
-    .. "Type /se nameplates to change what it does when they are off."
-local TURNED_AGAIN = "The addon turned enemy nameplates back on. Type /se nameplates to change what it does when they "
-    .. "are off."
-local IN_A_FIGHT = "Enemy nameplates are off, and the game does not let an addon turn them on during a fight: the "
-    .. "addon does it when your fight ends. Until then, " .. BLIND .. ". "
-local WENT_OFF = "Enemy nameplates are off. While they are, " .. BLIND .. ". "
+-- The one sentence the addon says about nameplates without being asked, each
+-- time it has turned them back on. And the same sentence for where they stay
+-- off: it is only to tell, or the game did not let it.
+local PLATES_BACK = "Enemy nameplates have been re-enabled, they are required for Status Efficiency to accurately "
+    .. "detect the statuses on enemies around you."
+local PLATES_OFF = "Enemy nameplates are disabled, they are required for Status Efficiency to accurately detect the "
+    .. "statuses on enemies around you."
 local TO_CHANGE = " It reads the enemies around you from them. To change what it does, type /se nameplates on (it "
     .. "turns them back on and says so), /se nameplates tell (it only says so) or /se nameplates off (it does nothing)."
 
@@ -14214,14 +14214,16 @@ test("nameplates: switched off, the addon turns them back on and says so", funct
 
     w:setPlates(false) -- the key that hides them, pressed by mistake
     eq(w:platesShown(), true, "back on in the same moment")
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
+    eq(ns.PLATES_BACK, "Enemy nameplates have been re-enabled, they are required for Status Efficiency to accurately "
+        .. "detect the statuses on enemies around you.", "the sentence that was asked for, word for word")
     eq(bandit.plate ~= nil, true, "and the enemy has its nameplate again")
     w:advance(3)
     eq(w:drain(), "", "said once")
 
     w:setPlates(false)
     eq(w:platesShown(), true)
-    eq(w:drain(), SAID .. TURNED_AGAIN, "the second time in fewer words")
+    eq(w:drain(), SAID .. PLATES_BACK, "the same one sentence every time")
     eq(w.platesAsked, 2, "the game was asked twice in all")
     eq(w.platesBlocked, 0)
     local sight = ns.db.report.sight
@@ -14239,13 +14241,13 @@ test("nameplates: off when you log in, they are turned on and that is said", fun
     local w, ns = Warband({ plates = false })
     w:advance(0.5)
     eq(w:platesShown(), true)
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     eq(w.platesAsked, 1)
     eq(ns.KeepsNameplates(), "on")
     Clean(w)
 end)
 
-test("nameplates: in a fight the game refuses, so it is said what the icons go by, and they are turned on when the fight ends", function()
+test("nameplates: in a fight the game refuses, so nothing is said until they are turned on when the fight ends", function()
     local w, ns, bandit = Skirmish()
     w:cast(CLAP)
     w:advance(0.5)
@@ -14253,7 +14255,7 @@ test("nameplates: in a fight the game refuses, so it is said what the icons go b
     w:drain()
 
     w:setPlates(false)
-    eq(w:drain(), SAID .. IN_A_FIGHT .. "Press V to show them.")
+    eq(w:drain(), "", "nothing is said while they cannot be turned on: the one sentence comes when they are back")
     eq(w:platesShown(), false)
     eq(w.platesAsked, 0)
     eq(w.platesBlocked, 0, "not tried in a fight: the game would show you an error")
@@ -14263,7 +14265,7 @@ test("nameplates: in a fight the game refuses, so it is said what the icons go b
     eq(bandit.plate, nil, "no enemy has a nameplate now")
     eq((ns.SightProbe()), true, "the addon knows at once that it has no nameplates to go by")
     w:advance(5)
-    eq(w:drain(), "", "said once in a fight")
+    eq(w:drain(), "", "nor later in the fight")
     eq(w.platesAsked, 0)
     eq(w.platesBlocked, 0)
 
@@ -14278,28 +14280,29 @@ test("nameplates: in a fight the game refuses, so it is said what the icons go b
 
     w:leaveCombat()
     eq(w:platesShown(), true, "turned on in the moment the fight ends")
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     eq(w.platesBlocked, 0)
     eq(ns.KeepsNameplates(), "on")
     check(bandit.plate ~= nil and thug.plate ~= nil, "the enemies have their nameplates again")
     w:advance(0.5)
 
-    -- Off again in the next fight: said again, once.
+    -- Off again in the next fight, and a second time in it: still nothing
+    -- until the fight is over, and then the one sentence, once.
     w:cast(REND)
     w:advance(0.5)
     eq((ns.SightProbe()), false, "the addon sees them")
     w:drain()
     w:setPlates(false)
-    eq(w:drain(), SAID .. IN_A_FIGHT .. "Press V to show them.")
-    -- Each time they go off, also a second time in one fight.
-    w:setPlates(true)
     eq(w:drain(), "")
+    w:setPlates(true)
+    eq(w:drain(), "", "you turned them on yourself: nothing to say")
     w:setPlates(false)
-    eq(w:drain(), SAID .. IN_A_FIGHT .. "Press V to show them.", "said again")
     w:advance(5)
-    eq(w:drain(), "", "and not again while they stay off")
+    eq(w:drain(), "")
     w:leaveCombat()
-    eq(w:drain(), SAID .. TURNED_AGAIN)
+    eq(w:drain(), SAID .. PLATES_BACK)
+    w:advance(5)
+    eq(w:drain(), "", "once")
     local sight = ns.db.report.sight
     eq(sight.switched, 2)
     eq(sight.blind.off, 3, "three times the setting went off")
@@ -14311,12 +14314,14 @@ test("nameplates: a game that does not say what kind of setting it is, is not as
     local w, ns = Skirmish({ noCVarInfo = true })
     w:drain()
     w:setPlates(false)
-    eq(w:drain(), SAID .. IN_A_FIGHT .. "Press V to show them.")
+    eq(w:drain(), "")
+    eq(ns.KeepsNameplates(), "later")
     eq(w.platesAsked, 0)
     eq(w.platesBlocked, 0)
     eq(ns.db.report.sight.secure, nil)
     w:leaveCombat()
     eq(w:platesShown(), true)
+    eq(w:drain(), SAID .. PLATES_BACK)
     Clean(w)
 end)
 
@@ -14325,7 +14330,7 @@ test("nameplates: a game that calls the setting an ordinary one has it changed i
     w:drain()
     w:setPlates(false)
     eq(w:platesShown(), true, "turned back on at once")
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     eq(w.platesBlocked, 0)
     eq(ns.db.report.sight.secure, false)
     Clean(w)
@@ -14336,8 +14341,7 @@ test("nameplates: a game that will not let the addon turn them on is asked once 
     w:advance(0.5)
     w:setPlates(false)
     eq(w:platesShown(), false)
-    eq(w:drain(), SAID .. "Enemy nameplates are off, and the game did not let the addon turn them on. Press V to show "
-        .. "them.")
+    eq(w:drain(), SAID .. PLATES_OFF, "not re-enabled, so the sentence says disabled")
     eq(ns.KeepsNameplates(), "refused")
     eq(w.platesAsked, 1)
     w:advance(50)
@@ -14358,12 +14362,15 @@ test("nameplates: a game that will not let the addon turn them on is asked once 
     eq(ns.KeepsNameplates(), "on")
     Clean(w)
 
-    -- With no key bound to it, the game's Options are named instead.
+    -- With no key bound to it, the sentence is the same, and the answer to
+    -- /se nameplates names the game's Options instead of a key.
     w = Warband({ platesLocked = true, platesKey = false })
     w:advance(0.5)
     w:setPlates(false)
-    eq(w:drain(), SAID .. "Enemy nameplates are off, and the game did not let the addon turn them on. You can show "
-        .. "them in the game's Options, under Nameplates.")
+    eq(w:drain(), SAID .. PLATES_OFF)
+    Replies(w, "nameplates", "When enemy nameplates are off, the addon turns them back on and says so in chat. They "
+        .. "are off right now, and the game did not let the addon turn them on. You can show them in the game's "
+        .. "Options, under Nameplates." .. TO_CHANGE)
     Clean(w)
 end)
 
@@ -14383,7 +14390,7 @@ test("nameplates: told only to say so, the addon leaves them off and says so whe
 
     w:setPlates(false)
     eq(w:platesShown(), false, "left off")
-    eq(w:drain(), SAID .. WENT_OFF .. "Press V to show them, or type /se nameplates on to have the addon turn them on.")
+    eq(w:drain(), SAID .. PLATES_OFF)
     w:advance(10)
     w:enterCombat()
     w:advance(3)
@@ -14397,7 +14404,7 @@ test("nameplates: told only to say so, the addon leaves them off and says so whe
     w:setPlates(true)
     eq(w:drain(), "")
     w:setPlates(false)
-    check(w:drain():find(WENT_OFF, 1, true), "said again")
+    eq(w:drain(), SAID .. PLATES_OFF, "said again")
 
     -- Choosing to have them turned on turns them on.
     Replies(w, "nameplates on", "When enemy nameplates are off, the addon now turns them back on and says so in chat. "
@@ -14410,14 +14417,13 @@ test("nameplates: told only to say so, the addon leaves them off and says so whe
         .. "are on right now." .. TO_CHANGE)
     Clean(w)
 
-    -- With no key bound to it, the game's Options are named.
+    -- With no key bound to it, the sentence is the same.
     local saved = Seasoned()
     saved.nameplates = "tell"
     w = Warband({ platesKey = false, saved = saved })
     w:advance(0.5)
     w:setPlates(false)
-    eq(w:drain(), SAID .. WENT_OFF .. "You can show them in the game's Options, under Nameplates, or type /se "
-        .. "nameplates on to have the addon turn them on.")
+    eq(w:drain(), SAID .. PLATES_OFF)
     Clean(w)
 end)
 
@@ -14431,7 +14437,7 @@ test("nameplates: off already when you log in, the addon that only tells says so
     local bandit = Foe(w, "Bandit", 3)
     w:target(bandit)
     w:enterCombat()
-    eq(w:drain(), SAID .. WENT_OFF .. "Press V to show them, or type /se nameplates on to have the addon turn them on.")
+    eq(w:drain(), SAID .. PLATES_OFF)
     w:advance(3)
     w:leaveCombat()
     w:enterCombat()
@@ -14512,11 +14518,11 @@ test("nameplates: chosen in a fight, turning them on is promised for when the fi
         .. "are off right now, and the game does not let an addon turn them on during a fight, so the addon does that "
         .. "when your fight ends." .. TO_CHANGE)
     w:advance(3)
-    eq(w:drain(), "", "you were told when you chose: the notice is not given on top of it")
+    eq(w:drain(), "", "nothing more is said while the fight lasts")
     w:leaveCombat()
     eq(w:platesShown(), true)
     eq(ns.KeepsNameplates(), "on")
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     Clean(w)
 end)
 
@@ -14527,7 +14533,7 @@ test("nameplates: a game that does not announce the change is caught up with in 
     eq(w:platesShown(), false, "nothing told the addon")
     w:advance(2.3)
     eq(w:platesShown(), true)
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     Clean(w)
 
     -- One that announces it without saying which setting changed is taken at its word.
@@ -14535,7 +14541,7 @@ test("nameplates: a game that does not announce the change is caught up with in 
     w:advance(0.5)
     w:setPlates(false)
     eq(w:platesShown(), true)
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     Clean(w)
 end)
 
@@ -14580,7 +14586,7 @@ test("nameplates: with the icons turned off, the addon leaves nameplates alone",
     w:drain()
     w:advance(2.5)
     eq(w:platesShown(), true, "turned on once the icons are back")
-    eq(w:drain(), SAID .. TURNED_ON)
+    eq(w:drain(), SAID .. PLATES_BACK)
     Clean(w)
 end)
 

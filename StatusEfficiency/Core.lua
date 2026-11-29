@@ -2268,6 +2268,11 @@ do
     --     "on" turns them back on and says so in chat, "tell" only says so,
     --     "off" does nothing. The game refuses the change during a fight, so
     --     then it is made when the fight ends. The addon never turns them off.
+    --   * What is said without being asked is one sentence, each time the
+    --     addon has turned them back on (ns.PLATES_BACK), and nothing before
+    --     that. Where they stay off, because the addon is only to tell or
+    --     the game did not let it, the same sentence with that one fact
+    --     changed (ns.PLATES_OFF).
     --   * Knowing it. Reach.blind is true while there are no nameplates to go
     --     by: because the setting reads off, or because you have stood in a
     --     fight next to your target for a while and not one enemy had a
@@ -2289,7 +2294,16 @@ do
 
     Reach.events = {} -- event -> whether this client lets it be listened for
 
-    -- What the icons go by while there are no nameplates, for a line of chat.
+    -- The one thing the addon says in chat about nameplates without being
+    -- asked, in the words its player asked for. And the same sentence for
+    -- where they are off and stay off.
+    ns.PLATES_BACK = "Enemy nameplates have been re-enabled, they are required for Status Efficiency to accurately "
+        .. "detect the statuses on enemies around you."
+    ns.PLATES_OFF = "Enemy nameplates are disabled, they are required for Status Efficiency to accurately detect the "
+        .. "statuses on enemies around you."
+
+    -- What the icons go by while there are no nameplates, for the answer to
+    -- /se nameplates and the settings window.
     ns.BLIND_WORDS = "a skill that hits every enemy around you is only checked on your target, your focus, the enemy "
         .. "under your mouse, the enemy the game picks for you and your party's targets"
 
@@ -2317,8 +2331,7 @@ do
     --- Said where the addon only tells: enemy nameplates are off.
     local function TellOff()
         sighting.owed = nil
-        Announce("Enemy nameplates are off. While they are, " .. ns.BLIND_WORDS .. ". " .. ShowThem()
-            .. ", or type /se nameplates on to have the addon turn them on.")
+        Announce(ns.PLATES_OFF)
     end
 
     --- The saved report's part on what the addon gets to see of the enemies.
@@ -2363,9 +2376,6 @@ do
                 end
             end
             sighting.offSince = on == false and now or nil
-            if on ~= false then
-                sighting.toldFight = nil -- off again in the same fight is said again
-            end
             if on == false and not Keeps() then
                 if sighting.read then
                     TellOff() -- they went off just now
@@ -2418,15 +2428,9 @@ do
             return "on"
         end
         if Locked() then
+            -- Nothing is said yet: the one sentence comes when the fight is
+            -- over and they are back on.
             sighting.pending = true
-            if asked then
-                sighting.toldFight = combatEpoch -- the answer to what you typed says it
-            elseif sighting.toldFight ~= combatEpoch then
-                sighting.toldFight = combatEpoch
-                Announce("Enemy nameplates are off, and the game does not let an addon turn them on during a fight: "
-                    .. "the addon does it when your fight ends. Until then, " .. ns.BLIND_WORDS .. ". " .. ShowThem()
-                    .. ".")
-            end
             return "later"
         end
         sighting.pending = nil
@@ -2439,22 +2443,15 @@ do
             ReadSetting(now)
             sight.switched = sight.switched + 1
             if not asked then
-                if sighting.switched then
-                    Announce("The addon turned enemy nameplates back on. Type /se nameplates to change what it does "
-                        .. "when they are off.")
-                else
-                    Announce("Enemy nameplates were off, so the addon turned them on: it reads the enemies around "
-                        .. "you from them. Type /se nameplates to change what it does when they are off.")
-                end
+                Announce(ns.PLATES_BACK)
             end
-            sighting.switched = true
             return "on", true
         end
         sight.refused = sight.refused + 1
         sighting.refusedAt = now
         if not asked and not sighting.toldRefused then
             sighting.toldRefused = true
-            Announce("Enemy nameplates are off, and the game did not let the addon turn them on. " .. ShowThem() .. ".")
+            Announce(ns.PLATES_OFF)
         end
         return "refused"
     end
