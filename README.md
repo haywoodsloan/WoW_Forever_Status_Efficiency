@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.26 is an early draft. It loads and draws its icons in the real
+Version 0.5.27 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.26."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.27."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -253,6 +253,17 @@ skill's tooltip, the game, what the addon saw in your fights, or you.
   enemy you have targeted as immune to the skill, like `/se immune <skill>`,
   and says so when there is nothing it can add. **Clear list** empties the list
   for this skill, like `/se immune forget <skill>`, and asks first.
+- **Other effects**: how many other effects count as the skill's own, because
+  they will not stack with it (see
+  [Effects that take each other's place](#effects-that-take-each-others-place)).
+  Hover the words for their names. **Edit list** shows the list in place of
+  the pane, each effect with who put it there: you, or the game by showing
+  that the two take each other's place. To name one yourself, type its name
+  in the box and press Enter or click **Add**, like
+  `/se same <skill> = <effect>`. **Remove** takes one off the list, like
+  `/se same forget <skill> = <effect>`, and **Clear list** takes all of them
+  off after asking, like `/se same forget <skill>`. One that the game showed
+  then stays off until you name it. **Back** shows the skill again.
 - **Reset this skill** undoes your own changes to the skill, so that the addon
   works it out by itself again. What it learned about the skill in your fights
   stays, and so do the enemies found immune to it. **Defaults** on this tab
@@ -260,8 +271,9 @@ skill's tooltip, the game, what the addon saw in your fights, or you.
 - **Forget what it saw** is what the same button reads once none of your
   changes are left, for a skill the addon has learned something about. It
   makes the addon forget that (whether your casts leave an effect, how long
-  the effect lasts, how high it stacks) and learn it again as you play, and it
-  asks first. The two clicks together are what `/se auto <skill>` does.
+  the effect lasts, how high it stacks, which other effects take its place)
+  and learn it again as you play, and it asks first. The two clicks together
+  are what `/se auto <skill>` does.
 
 Pressing Enter in a box you did not change leaves the addon's figure the
 addon's own.
@@ -588,6 +600,8 @@ such effects in two ways:
   side do go together: they stop counting for each other, for good.
 
 `/se same` and `/se list` show what counts for each skill and who said so.
+So does the row **Other effects** of a skill on the Skills tab of the
+settings, where you can also name an effect and take one off the list.
 
 Whether the other effect is on a unit is known the way everything else is.
 Outside a fight it is read off the unit. That reading is counted on through

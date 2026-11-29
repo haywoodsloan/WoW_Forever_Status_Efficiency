@@ -9633,6 +9633,20 @@ local function Tour(w)
         end
         w:click(view.defaults)
         w:click(view.confirm.no)
+        -- A skill's list of other effects: one named and taken off again, its question up once.
+        for _, info in ipairs(view.spells.items) do
+            if w.ns.Spells:Tracking(info) then
+                view.Select(info.name)
+                w:click(view.pane.listed)
+                local list = view.samePane
+                w:type(list.box, "Expose Armor")
+                w:click(list.clear)
+                w:click(view.confirm.no)
+                w:click(list.lines[1].remove)
+                w:click(list.back)
+                break
+            end
+        end
         -- The Advanced tab, with each of its three questions up once.
         w:click(view.tabs.advanced)
         w:click(view.defaults)
@@ -12061,9 +12075,18 @@ test("settings: the list of the Skills tab and the pane beside it keep clear of 
             { "Lasts", pane.lasts, pane.lasts:GetWidth(), pane.lastsNote, 1 },
             { "Stacks up to", pane.stacks, pane.stacks:GetWidth(), pane.stacksNote, 1 },
             { "Other players", pane.shared.frame, pane.shared.width, pane.sharedNote, 3 },
-            { "Immune", pane.mark, pane.forget.point[4] + pane.forget.width - pane.mark.point[4], pane.immuneNote, 3 },
+            { "Immune", pane.mark, pane.forget.point[4] + pane.forget.width - pane.mark.point[4], pane.immuneNote, 2 },
         }
         local button = -pane.height + 4 + pane.reset.height -- the top of the button at the bottom of the pane
+        -- The last row has its few words beside its button, and the button at the bottom under it.
+        local listed, few = pane.listed, pane.sameNote
+        check(listed.point[4] >= names + 8, "Other effects starts clear of the names, with " .. what)
+        eq(listed.point[4], pane.mark.point[4], "where the buttons of the row above start")
+        eq(few.point[1], "LEFT", "its words are beside its button")
+        eq(few.point[2], listed)
+        check(listed.point[4] + listed.width + few.point[4] + few.fitRoom <= pane.width + 0.01,
+            "and end inside the pane, with " .. what)
+        check(listed.point[5] - listed.height >= button + 6, "the button at the bottom is clear of it")
         for i, part in ipairs(parts) do
             local name, control, width, note, lines = part[1], part[2], part[3], part[4], part[5]
             local left, top = control.point[4], control.point[5]
@@ -12072,7 +12095,8 @@ test("settings: the list of the Skills tab and the pane beside it keep clear of 
             eq(note.point[4], 0, name .. ": its sentence starts at the pane's left edge")
             check(note.point[5] <= top - 22, name .. ": under its control")
             check(note.fitRoom <= pane.width + 0.01, name .. ": and no wider than the pane, with " .. what)
-            local under = parts[i + 1] and parts[i + 1][2].point[5] or button
+            eq(note.fitLines or 1, lines, name .. ": the lines its sentence may take")
+            local under = parts[i + 1] and parts[i + 1][2].point[5] or listed.point[5]
             check(note.point[5] - lines * 13 >= under + 2, name .. ": its sentence ends above what is under it")
         end
         -- The words at the left of the button at the bottom end before it.
@@ -12177,15 +12201,24 @@ panel("Skills tab: a long list of immune enemies is cut short, in the pane and i
     for i = 1, 23 do
         kinds["#" .. (3100 + i)] = { seen = 1, name = string.format("Mist Walker %02d", i) }
     end
+    -- For Sunder Armor three of each, with short names for the ones the game said twice.
+    local few = {}
+    for i, name in ipairs({ "Bat", "Rat", "Cat" }) do
+        few["#" .. (3200 + i)] = { seen = 2, name = name }
+        few["#" .. (3300 + i)] = { seen = 1, name = string.format("Mist Walker %02d", i) }
+    end
     local saved = Proven()
-    saved.immune = { Rend = kinds }
+    saved.immune = { Rend = kinds, ["Sunder Armor"] = few }
     options.saved = saved
-    local w, ns = Party(options, REND)
+    local w, ns = Party(options, REND, SUNDER)
     local view = w:openSettings().view
-    local pane = Pane(w, view, "Rend")
-    eq(pane.immuneNote:GetText(), "Immune: Ashen Colossus, Bog Lurker, Cinder Wraith and 6 more. Seen immune once so far: "
-        .. "Mist Walker 01 and 22 more.", "as many names as there is room for, and how many more")
-    check(#pane.immuneNote:GetText() <= 120, "which is what three lines of the pane hold in a font a third wider")
+    local pane = Pane(w, view, "Sunder Armor")
+    eq(pane.immuneNote:GetText(), "Immune: Bat, Cat, Rat. Seen immune once so far: Mist Walker 01 and 2 more.",
+        "the names of the ones seen once give way first")
+    pane = Pane(w, view, "Rend")
+    eq(pane.immuneNote:GetText(), "Immune: Ashen Colossus and 8 more. 23 others were seen immune once so far.",
+        "where one name of each sort is too much already, the ones seen once are only counted")
+    check(#pane.immuneNote:GetText() <= 86, "which is what two lines of the pane hold in a font a third wider")
     local head, lines = w:hover(pane.immuneArea)
     eq(head, "Immune to Rend")
     eq(#lines, 31, "thirty kinds and a line for the rest")
@@ -13429,8 +13462,8 @@ panel("Skills tab: with no change of yours left, the button at the foot forgets 
         local title, says = Says(w, pane.reset)
         eq(title, "Forget what it saw")
         eq(says, "Makes the addon forget what it has learned about this skill from seeing you use it: whether your "
-            .. "casts leave an effect, how long the effect lasts and how high it stacks. It learns all of that again "
-            .. "as you play. You are asked to confirm first.")
+            .. "casts leave an effect, how long the effect lasts, how high it stacks and which other effects take its "
+            .. "place. It learns all of that again as you play. You are asked to confirm first.")
 
         -- A skill the addon has learned nothing about has nothing to forget.
         pane = Pane(w, view, "Heroic Strike")
@@ -13572,6 +13605,611 @@ test("settings, Skills tab: whatever the button at the foot of a skill's pane sa
                 eq(states, 3, "changes of yours, only what the addon learned, and neither")
                 pane.resetNote.Tell("Answer the question below.")
                 Whole(pane.resetNote, "Answer the question below.")
+                view.Refresh()
+                Clean(w)
+            end
+        end
+    end)
+
+--------------------------------------------------------------------------------
+-- The settings panel, Skills tab: the other effects that count as a skill's own
+--------------------------------------------------------------------------------
+
+local SAME_HINT = "Type the effect's name as the game shows it. Capital letters do not matter."
+
+--- Opens a skill's list of other effects with the button of its pane, as the mouse would.
+local function Listing(w, view, name)
+    local pane = Pane(w, view, name)
+    w:click(pane.listed)
+    local list = view.samePane
+    eq(list:IsShown(), true, "the list shows")
+    eq(view.pane:IsShown(), false, "in place of the skill's pane")
+    eq(list.name:GetText(), name, "and is about the skill whose button was clicked")
+    return list
+end
+
+--- The effects a list's pane shows, top to bottom, as "name / who put it there".
+local function Listed(list)
+    local out = {}
+    for _, line in ipairs(list.lines) do
+        if line:IsShown() then
+            out[#out + 1] = line.effect:GetText() .. " / " .. line.who:GetText()
+        end
+    end
+    return table.concat(out, "; ")
+end
+
+--- Whether a note is in the colour of something that went wrong.
+local function Wrong(note)
+    return note.textColor[1] == 1 and math.abs(note.textColor[2] - 0.35) < 0.01
+end
+
+panel("Skills tab: the last row of a skill's pane says how many other effects count as its own, and opens their list",
+    function(options)
+        options.saved = Proven()
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        local pane = Pane(w, view, "Rend")
+        eq(pane.sameLabel.label:GetText(), "Other effects")
+        local title, says = Says(w, pane.sameLabel)
+        eq(title, "Other effects")
+        eq(says, "Some effects will not stack with this skill's effect: the new one only takes the place of the old "
+            .. "one, or is kept off by it. While such an effect is there, the icon shows what it would show for the "
+            .. "skill's own effect. The addon learns of one by itself once it has twice seen the two take each other's "
+            .. "place, and you can name one yourself.")
+        eq(Words(pane.listed), "Edit list")
+        title, says = Says(w, pane.listed)
+        eq(title, "Edit list")
+        eq(says, "Shows the other effects that count as this skill's own. There you can name another one, and take "
+            .. "one off the list again.")
+        eq(pane.listed:IsEnabled(), true)
+        eq(pane.sameNote:GetText(), "None listed yet.", "beside the button: how many there are")
+        eq((w:hover(pane.sameArea)), nil, "with none, the mouse on those words has nothing to add")
+        w:unhover(pane.sameArea)
+
+        -- One is named in chat: the words follow, and the mouse on them names it.
+        w:slash("same rend = Deep Wounds")
+        w:advance(1.1)
+        eq(pane.sameNote:GetText(), "1 effect listed.")
+        local head, lines = w:hover(pane.sameArea)
+        eq(head, "Counts as Rend")
+        eq(#lines, 1)
+        eq(lines[1], "Deep Wounds (named by you)")
+        w:unhover(pane.sameArea)
+        w:slash("same rend = Rupture")
+        w:advance(1.1)
+        eq(pane.sameNote:GetText(), "2 effects listed.")
+        eq(pane.resetNote:GetText(), "You have changed this skill.", "naming one is a change of yours to the skill")
+
+        -- A skill with no icon has no use for such a list.
+        pane = Pane(w, view, "Heroic Strike")
+        eq(pane.listed:IsEnabled(), false)
+        eq(pane.sameNote:GetText(), "")
+        eq(pane.onNote:GetText(), "This skill has no icon, so the settings below are not used.", "the pane says why")
+        if options.noTemplates then
+            near(pane.listed:GetAlpha(), 0.35, "a greyed button of the addon's own drawing looks greyed")
+        end
+
+        -- The button puts the list in the place of the skill's pane, and Back brings that again.
+        local list = Listing(w, view, "Rend")
+        eq(list.icon.path, 130000 + REND, "the list has the skill's picture at its head, like the pane")
+        eq(list.summary:GetText(), "Other effects that count as its own")
+        eq(list.intro:GetText(), "While one of these effects is on the enemy, the icon shows the same as for Rend, "
+            .. "because the two will not stack.")
+        eq(Listed(list), "Deep Wounds / named by you; Rupture / named by you")
+        eq(Words(list.back), "Back")
+        title, says = Says(w, list.back)
+        eq(title, "Back")
+        eq(says, "Goes back to everything else about this skill.")
+        w:click(list.back)
+        eq(list:IsShown(), false)
+        eq(view.pane:IsShown(), true, "Back shows the skill's pane again")
+        eq(view.pane.name:GetText(), "Rend")
+
+        -- So does a click on the skill's line in the list of skills, and on another skill's.
+        Listing(w, view, "Rend")
+        pane = Pane(w, view, "Rend")
+        eq(list:IsShown(), false, "a click on the skill's own line goes back to its pane")
+        Listing(w, view, "Rend")
+        pane = Pane(w, view, "Battle Shout")
+        eq(list:IsShown(), false, "another skill shows its pane, and not its list")
+        eq(pane.sameNote:GetText(), "None listed yet.", "each skill has its own list")
+        list = Listing(w, view, "Battle Shout")
+        eq(list.intro:GetText(), "While one of these effects is on you, the icon shows the same as for Battle Shout, "
+            .. "because the two will not stack.", "an effect of your own goes on you")
+        eq(Listed(list), "")
+
+        -- A skill that loses its icon while its list is open goes back to its pane, which says why.
+        list = Listing(w, view, "Rend")
+        w:slash("ignore rend")
+        w:advance(1.1)
+        eq(list:IsShown(), false)
+        eq(view.pane:IsShown(), true)
+        eq(view.pane.name:GetText(), "Rend")
+        eq(view.pane.listed:IsEnabled(), false)
+        w:slash("auto rend")
+        w:drain()
+        Clean(w)
+    end)
+
+panel("Skills tab: a group's line puts a skill's list of other effects away", function(options)
+    options.saved = Proven()
+    local w = Bar(options, REND, SUNDER, DEMO, SHOUT)
+    local view = w:openSettings().view
+    local list = Listing(w, view, "Rend")
+    Group(w, view, "offensive")
+    eq(list:IsShown(), false, "the group's pane takes its place")
+    local pane = Pane(w, view, "Rend")
+    eq(pane:IsShown(), true, "and the skill's line then shows the skill's pane")
+    eq(list:IsShown(), false)
+    Clean(w)
+end)
+
+panel("Skills tab, other effects: an effect is named in the box, taken off with its button, and the list emptied after a question",
+    function(options)
+        options.saved = Proven()
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        w:slash("options spells")
+        local window = w.env.StatusEfficiencyOptions.view
+        local list = Listing(w, view, "Rend")
+        eq(list.addLabel.label:GetText(), "Add an effect")
+        local title, says = Says(w, list.addLabel)
+        eq(title, "Add an effect")
+        local how = "Type the name of an effect that will not stack with this skill's effect, then press Enter or "
+            .. "click Add. The name has to be the one the game shows on the effect, though capital letters do not matter."
+        eq(says, how)
+        title, says = Says(w, list.box)
+        eq(title, "The name of an effect")
+        eq(says, how, "the box says the same as what its row is called")
+        eq(Words(list.add), "Add")
+        title, says = Says(w, list.add)
+        eq(says, "Puts the effect you typed on the list. Typing /se same, the skill's name, an equals sign and the "
+            .. "effect's name does the same.")
+        eq(list.addNote:GetText(), SAME_HINT)
+        eq(list.empty:IsShown(), true)
+        eq(list.empty:GetText(), "The list is empty. The addon adds an effect by itself once the game has shown twice "
+            .. "that it will not stack with Rend, and you can name one in the box above.")
+        eq(list.clear:IsEnabled(), false, "an empty list cannot be emptied")
+
+        -- Enter in the box names the effect: it is saved as /se same saves it, and the box is ready for the next.
+        w:type(list.box, "  Deep Wounds ")
+        eq(table.concat(ns.db.spells.Rend.same, ", "), "Deep Wounds", "spaces around the name are not part of it")
+        eq(Listed(list), "Deep Wounds / named by you")
+        eq(list.empty:IsShown(), false)
+        eq(list.box:GetText(), "")
+        eq(list.box:HasFocus(), false, "and gives the keys back to the game")
+        eq(list.addNote:GetText(), "Deep Wounds now counts as Rend's own effect.")
+        check(not Wrong(list.addNote))
+        eq(list.clear:IsEnabled(), true)
+
+        -- The Add button does the same as Enter.
+        list.box:SetFocus()
+        list.box:SetText("Rupture")
+        w:click(list.add)
+        eq(table.concat(ns.db.spells.Rend.same, ", "), "Deep Wounds, Rupture")
+        eq(Listed(list), "Deep Wounds / named by you; Rupture / named by you")
+        eq(list.addNote:GetText(), "Rupture now counts as Rend's own effect.")
+
+        -- What cannot be added is said under the box, in red, and nothing changes.
+        w:click(list.add)
+        eq(list.addNote:GetText(), "Type the name of an effect in the box first.")
+        check(Wrong(list.addNote), "in the colour of something that went wrong")
+        w:type(list.box, "Rend")
+        eq(list.addNote:GetText(), "That is the skill itself. Its own effect always counts.")
+        check(Wrong(list.addNote))
+        eq(list.box:GetText(), "Rend", "what was typed stays, to be put right")
+        eq(list.box:HasFocus(), true, "with the box still taking the keys")
+        w:type(list.box, "Rupture")
+        eq(list.addNote:GetText(), "Rupture is on the list already.")
+        check(not Wrong(list.addNote), "which is no mistake")
+        eq(list.box:GetText(), "", "so the box is ready for another name")
+        eq(list.box:HasFocus(), false)
+        eq(table.concat(ns.db.spells.Rend.same, ", "), "Deep Wounds, Rupture")
+
+        -- What was typed and what was said about it do not wait at another skill's list.
+        w:type(list.box, "Rend")
+        eq(list.box:GetText(), "Rend")
+        Listing(w, view, "Battle Shout")
+        eq(list.box:GetText(), "", "the box is empty for another skill")
+        eq(list.addNote:GetText(), SAME_HINT, "and the sentence under it starts over")
+        check(not Wrong(list.addNote))
+        Listing(w, view, "Rend")
+        eq(list.addNote:GetText(), SAME_HINT)
+
+        -- The other copy of the panel shows the same list.
+        local other = Listing(w, window, "Rend")
+        eq(Listed(other), "Deep Wounds / named by you; Rupture / named by you")
+        eq(other.addNote:GetText(), SAME_HINT, "and says nothing about what was done in the first")
+
+        -- Remove takes one off at once, and says how to put it back.
+        local first = list.lines[1]
+        eq(Words(first.remove), "Remove")
+        title, says = Says(w, first.remove)
+        eq(title, "Remove")
+        eq(says, "Takes this effect off the list, so that it no longer counts as the skill's own. One that the game "
+            .. "showed then stays off, whatever the game shows next, until you name it.")
+        w:click(first.remove)
+        eq(table.concat(ns.db.spells.Rend.same, ", "), "Rupture")
+        eq(Listed(list), "Rupture / named by you", "the line under it moves up")
+        eq(Listed(other), "Rupture / named by you")
+        eq(view.confirm.frame:IsShown(), false, "one effect goes without a question")
+        eq(list.addNote:GetText(), "Deep Wounds no longer counts. Type its name in the box to put it back.")
+
+        -- A second click that comes at once is the other half of a double click: it is not
+        -- meant for the effect that moved up under the mouse.
+        w:click(first.remove)
+        eq(Listed(list), "Rupture / named by you", "the effect that moved up stays")
+        w:advance(0.5)
+        w:click(first.remove)
+        eq(Listed(list), "", "a click a moment later is meant")
+        eq(ns.db.spells.Rend, nil, "and with nothing of yours left the skill is as if untouched")
+        eq(list.empty:IsShown(), true)
+
+        -- Clear list asks first.
+        w:type(list.box, "Deep Wounds")
+        w:type(list.box, "Rupture")
+        eq(Words(list.clear), "Clear list")
+        title, says = Says(w, list.clear)
+        eq(says, "Empties this list, including the effects you named yourself. What the game showed then stays off, "
+            .. "whatever the game shows next, until you name it. You are asked to confirm first.")
+        w:click(list.clear)
+        eq(view.confirm.frame:IsShown(), true, "it asks first")
+        eq(view.question:GetText(), "Clear the list of other effects for Rend?")
+        eq(Words(view.confirm.yes), "Clear")
+        eq(Listed(list), "Deep Wounds / named by you; Rupture / named by you", "and nothing is cleared yet")
+        w:click(view.confirm.no)
+        eq(view.confirm.frame:IsShown(), false)
+        eq(Listed(list), "Deep Wounds / named by you; Rupture / named by you", "Cancel leaves the list alone")
+
+        -- The question does not wait once the list is put away, or shows another skill's.
+        w:click(list.clear)
+        w:click(list.back)
+        eq(view.confirm.frame:IsShown(), false, "Back puts the question away")
+        Listing(w, view, "Rend")
+        w:click(list.clear)
+        Pane(w, view, "Battle Shout")
+        eq(view.confirm.frame:IsShown(), false, "and so does another skill")
+        Listing(w, view, "Rend")
+        w:click(list.clear)
+        w:slash("same forget rend")
+        w:advance(1.1)
+        eq(view.confirm.frame:IsShown(), false, "and a list that was emptied in chat meanwhile")
+        eq(Listed(list), "")
+
+        -- Yes empties it.
+        w:type(list.box, "Deep Wounds")
+        w:type(list.box, "Rupture")
+        w:click(list.clear)
+        w:click(view.confirm.yes)
+        eq(view.confirm.frame:IsShown(), false)
+        eq(ns.db.spells.Rend, nil)
+        eq(Listed(list), "")
+        eq(Listed(other), "")
+        eq(list.addNote:GetText(), SAME_HINT)
+        eq(list.clear:IsEnabled(), false)
+        Clean(w)
+    end)
+
+panel("Skills tab, other effects: Reset this skill takes the effects you named away with your other changes", function(options)
+    options.saved = Proven()
+    local w, ns = Simple(options)
+    local view = w:openSettings().view
+    local list = Listing(w, view, "Rend")
+    w:type(list.box, "Deep Wounds")
+    w:click(list.back)
+    local pane = view.pane
+    eq(pane.sameNote:GetText(), "1 effect listed.")
+    eq(Words(pane.reset), "Reset this skill")
+    eq(pane.resetNote:GetText(), "You have changed this skill.")
+    w:click(pane.reset)
+    eq(ns.db.spells.Rend, nil)
+    eq(pane.sameNote:GetText(), "None listed yet.")
+    eq(pane.resetNote:GetText(), "You have not changed this skill.")
+    Clean(w)
+end)
+
+panel("Skills tab, other effects: a skill can be given eight, and the ninth is told why not", function(options)
+    options.saved = Proven()
+    local w, ns = Simple(options)
+    local view = w:openSettings().view
+    local list = Listing(w, view, "Rend")
+    for i = 1, 8 do
+        w:type(list.box, "Bleed " .. i)
+    end
+    eq(#ns.db.spells.Rend.same, 8)
+    eq(list.lines[8].effect:GetText(), "Bleed 8")
+    w:type(list.box, "Bleed 9")
+    eq(#ns.db.spells.Rend.same, 8)
+    eq(list.addNote:GetText(), "You have named as many effects as one skill can have. Remove one first.")
+    check(Wrong(list.addNote))
+    eq(list.box:GetText(), "Bleed 9", "what was typed stays")
+    w:advance(0.5)
+    w:click(list.lines[1].remove)
+    w:type(list.box, "Bleed 9")
+    eq(list.lines[8].effect:GetText(), "Bleed 9", "with one taken off there is room again")
+    Clean(w)
+end)
+
+panel("Skills tab, other effects: what the game showed is listed beside what you named, and once taken off it stays off",
+    function(options)
+        -- Saved from earlier sessions: Deep Wounds and Rupture were each seen to take Rend's place
+        -- often enough to count, Garrote only once, and you named Rupture and Hemorrhage yourself.
+        options.saved = Proven()
+        options.saved.alike = { ["Deep Wounds"] = { Rend = { swaps = 2 } }, Garrote = { Rend = { swaps = 1 } },
+            Rend = { Rupture = { swaps = 3 } } }
+        options.saved.spells = { Rend = { same = { "Rupture", "Hemorrhage" } } }
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        local pane = Pane(w, view, "Rend")
+        eq(pane.sameNote:GetText(), "3 effects listed.", "what was seen only once does not count yet")
+        local head, lines = w:hover(pane.sameArea)
+        eq(head, "Counts as Rend")
+        eq(table.concat(lines, "; "), "Deep Wounds (shown by the game); Hemorrhage (named by you); Rupture (named by you)",
+            "every effect and who put it there, in the words /se list has for it")
+        w:unhover(pane.sameArea)
+
+        local list = Listing(w, view, "Rend")
+        eq(Listed(list), "Deep Wounds / shown by the game; Hemorrhage / named by you; Rupture / named by you",
+            "an effect you named is yours, also where the game showed it as well")
+        eq(list.empty:IsShown(), false)
+
+        -- One the game showed is taken off: it stays off, whatever the game shows next.
+        w:click(list.lines[1].remove)
+        eq(Listed(list), "Hemorrhage / named by you; Rupture / named by you")
+        eq(list.addNote:GetText(), "Deep Wounds no longer counts. Type its name in the box to put it back.")
+        eq(ns.db.alike["Deep Wounds"].Rend.apart, true, "the two are put down as effects that go together")
+        ns.Spells:SawSwap("Deep Wounds", "Rend")
+        view.Refresh()
+        eq(Listed(list), "Hemorrhage / named by you; Rupture / named by you", "so another such sight changes nothing")
+
+        -- Naming it brings it back, as yours.
+        w:type(list.box, "Deep Wounds")
+        eq(Listed(list), "Deep Wounds / named by you; Hemorrhage / named by you; Rupture / named by you")
+        eq(list.addNote:GetText(), "Deep Wounds now counts as Rend's own effect.")
+
+        -- One that is both yours and the game's goes altogether.
+        w:advance(0.5)
+        w:click(list.lines[3].remove)
+        eq(Listed(list), "Deep Wounds / named by you; Hemorrhage / named by you")
+        eq(table.concat(ns.db.spells.Rend.same, ", "), "Hemorrhage, Deep Wounds")
+        eq(ns.db.alike.Rend.Rupture.apart, true)
+
+        -- Clear list takes off what you named and what the game showed alike.
+        ns.db.alike.Rend.Rupture.apart = nil
+        ns.Spells:SawSwap("Rend", "Rupture")
+        view.Refresh()
+        eq(Listed(list), "Deep Wounds / named by you; Hemorrhage / named by you; Rupture / shown by the game")
+        w:click(list.clear)
+        w:click(view.confirm.yes)
+        eq(Listed(list), "")
+        eq(ns.db.spells.Rend, nil)
+        eq(ns.db.alike.Rend.Rupture.apart, true)
+        eq(list.empty:IsShown(), true)
+        Clean(w)
+    end)
+
+panel("Skills tab, other effects: with more effects than the list has lines, its last line says how many it leaves out",
+    function(options)
+        options.saved = Proven()
+        options.saved.spells = { Rend = { same = {} } }
+        options.saved.alike = { Rend = {} }
+        for i = 1, 8 do
+            options.saved.spells.Rend.same[i] = "Bleed " .. i
+        end
+        for _, name in ipairs({ "Tear", "Torn Flesh", "Wound", "Wrack" }) do
+            options.saved.alike.Rend[name] = { swaps = 2 }
+        end
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        eq(Pane(w, view, "Rend").sameNote:GetText(), "12 effects listed.")
+        local list = Listing(w, view, "Rend")
+        local function Lines()
+            local shown = 0
+            for _, line in ipairs(list.lines) do
+                shown = shown + (line:IsShown() and 1 or 0)
+            end
+            return shown
+        end
+        eq(Lines(), 9, "nine effects, and the tenth line for the rest")
+        eq(list.lines[9].effect:GetText(), "Tear")
+        eq(list.more:IsShown(), true)
+        eq(list.more:GetText(), "and 3 more. Type /se same to see every one.")
+        w:click(list.lines[1].remove)
+        eq(Lines(), 9)
+        eq(list.lines[9].effect:GetText(), "Torn Flesh", "taking one off lets the next one in")
+        eq(list.more:GetText(), "and 2 more. Type /se same to see every one.")
+        w:advance(0.5)
+        w:click(list.lines[1].remove)
+        eq(Lines(), 10, "ten effects have a line each")
+        eq(list.lines[10].effect:GetText(), "Wrack")
+        eq(list.lines[10].who:GetText(), "shown by the game")
+        eq(list.more:IsShown(), false, "and nothing is left out")
+        Clean(w)
+    end)
+
+panel("Skills tab, other effects: the icon goes by the list as soon as an effect is named in it or taken off it", function(options)
+    options.saved = Proven()
+    local w, ns, boar = Simple(options)
+    w:applyAura(boar, "Garrote", 60, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "Garrote on the boar is nothing to Rend")
+    local view = w:openSettings().view
+    local list = Listing(w, view, "Rend")
+    w:type(list.box, "garrote")
+    eq(Listed(list), "Garrote / named by you", "spelled as the game spells it on the boar, whatever was typed")
+    eq(list.addNote:GetText(), "Garrote now counts as Rend's own effect.")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "Rend would do no more for a boar that has Garrote")
+    w:advance(0.5)
+    w:click(list.lines[1].remove)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "taken off the list, Garrote is nothing to Rend again")
+    w:type(list.box, "Garrote")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:click(list.clear)
+    w:click(view.confirm.yes)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "and so it is with the list emptied")
+    Clean(w)
+end)
+
+panel("Skills tab, other effects: Forget what it saw also forgets which effects were seen to take the skill's place",
+    function(options)
+        options.saved = Proven()
+        options.saved.alike = { ["Deep Wounds"] = { Rend = { swaps = 2 } }, Garrote = { Rend = { swaps = 1 } },
+            ["Battle Shout"] = { ["Horn of Might"] = { swaps = 2 } } }
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        local pane = Pane(w, view, "Rend")
+        eq(ns.db.learned.Rend, nil, "nothing was learned of Rend's own casts")
+        eq(pane.sameNote:GetText(), "1 effect listed.")
+        eq(Words(pane.reset), "Forget what it saw", "what the game showed of other effects is something to forget")
+        eq(pane.reset:IsEnabled(), true)
+        w:click(pane.reset)
+        eq(view.question:GetText(), "Forget what the addon saw of Rend?")
+        w:click(view.confirm.no)
+        eq(ns.db.alike["Deep Wounds"].Rend.swaps, 2, "Cancel leaves it alone")
+        w:click(pane.reset)
+        w:click(view.confirm.yes)
+        eq(ns.db.alike["Deep Wounds"], nil, "what counted is forgotten")
+        eq(ns.db.alike.Garrote, nil, "and what was seen only once")
+        eq(ns.db.alike["Battle Shout"]["Horn of Might"].swaps, 2, "another skill's is kept")
+        eq(pane.sameNote:GetText(), "None listed yet.")
+        eq(Words(pane.reset), "Reset this skill")
+        eq(pane.reset:IsEnabled(), false, "nothing is left to forget")
+
+        -- An effect you took off the list is not something the addon has yet to forget.
+        pane = Pane(w, view, "Battle Shout")
+        eq(Words(pane.reset), "Forget what it saw")
+        local list = Listing(w, view, "Battle Shout")
+        eq(Listed(list), "Horn of Might / shown by the game")
+        w:click(list.lines[1].remove)
+        w:click(list.back)
+        eq(Words(view.pane.reset), "Reset this skill")
+        eq(view.pane.reset:IsEnabled(), false)
+        Clean(w)
+    end)
+
+test("settings, drawn without edit boxes: the list of other effects names the chat command in place of the box", function()
+    local w, ns = Simple({ noEditBox = true, saved = Proven() })
+    local view = w:openSettings().view
+    local list = Listing(w, view, "Rend")
+    eq(list.box, nil)
+    eq(list.add, nil)
+    eq(list.addNote:GetText(), "To name one, type /se same Rend = and the effect's name.")
+    local title, says = Says(w, list.addLabel)
+    eq(title, "Add an effect")
+    eq(says, "This client gives the addon no box to type in. The chat command below names an effect that will not "
+        .. "stack with this skill's effect.")
+    w:slash("same rend = Deep Wounds")
+    w:advance(1.1)
+    eq(Listed(list), "Deep Wounds / named by you", "what the command names shows in the list")
+    w:click(list.lines[1].remove)
+    eq(Listed(list), "", "and its button takes it off again")
+    Clean(w)
+end)
+
+test("settings, other effects: every sentence of the row and of the list fits its room, also in letters a third wider",
+    function()
+        for _, wider in ipairs({ 1, 1.2, 1.35 }) do
+            for _, drawn in ipairs({ false, true }) do
+                local what = "letters " .. wider .. " times as wide" .. (drawn and ", drawn by the addon" or "")
+                local w, ns = Bar({ fontWidth = wider, noTemplates = drawn, saved = Proven() }, REND, DEMO, SHOUT)
+                local view = w:openSettings().view
+                local function Whole(label, text)
+                    eq(label:GetText(), text)
+                    eq(label.textScale or 1, 1, "\"" .. text .. "\" is drawn at full size, with " .. what)
+                    check(not label.fitCut, "\"" .. text .. "\" is whole, with " .. what)
+                    if label.fitLines then
+                        eq(label.maxLines, label.fitLines, "lines \"" .. text .. "\" may take, with " .. what)
+                    elseif label.fitRoom then
+                        check(label:GetStringWidth() <= label.fitRoom + 0.5,
+                            "\"" .. text .. "\" is inside its room, with " .. what)
+                    end
+                end
+                local function Told(note, text)
+                    note.Tell(text)
+                    Whole(note, text)
+                end
+                -- The row of the skill's pane.
+                local pane = Pane(w, view, "Demoralizing Shout")
+                Whole(pane.sameLabel.label, "Other effects")
+                Whole(pane.listed.label, "Edit list")
+                for _, text in ipairs({ "None listed yet.", "1 effect listed.", "88 effects listed." }) do
+                    Told(pane.sameNote, text)
+                end
+                -- The list, with the longest of the three names on the bar.
+                local list = Listing(w, view, "Demoralizing Shout")
+                Whole(list.summary, "Other effects that count as its own")
+                Whole(list.intro, "While one of these effects is on the enemy, the icon shows the same as for "
+                    .. "Demoralizing Shout, because the two will not stack.")
+                Whole(list.empty, "The list is empty. The addon adds an effect by itself once the game has shown "
+                    .. "twice that it will not stack with Demoralizing Shout, and you can name one in the box above.")
+                Whole(list.addLabel.label, "Add an effect")
+                Whole(list.add.label, "Add")
+                Whole(list.back.label, "Back")
+                Whole(list.clear.label, "Clear list")
+                Whole(list.addNote, SAME_HINT)
+                for _, text in ipairs({
+                    "Type the name of an effect in the box first.",
+                    "That is the skill itself. Its own effect always counts.",
+                    "You have named as many effects as one skill can have. Remove one first.",
+                    "That effect could not be added.",
+                    "Curse of Recklessness now counts as Demoralizing Shout's own effect.",
+                    "Curse of Recklessness is on the list already.",
+                    "Curse of Recklessness no longer counts. Type its name in the box to put it back.",
+                    "To name one, type /se same Demoralizing Shout = and the effect's name.",
+                }) do
+                    Told(list.addNote, text)
+                end
+                Told(list.more, "and 88 more. Type /se same to see every one.")
+                -- A line of the list: a name of seventeen letters is whole beside either of the two sources.
+                w:type(list.box, "Demoralizing Roar")
+                local line = list.lines[1]
+                Whole(line.effect, "Demoralizing Roar")
+                Whole(line.who, "named by you")
+                Whole(line.remove.label, "Remove")
+                ns.Spells:SawSwap("Curse of Weakness", "Demoralizing Shout")
+                ns.Spells:SawSwap("Curse of Weakness", "Demoralizing Shout")
+                view.Refresh()
+                Whole(line.effect, "Curse of Weakness")
+                Whole(line.who, "shown by the game")
+                line = list.lines[2]
+                Whole(line.effect, "Demoralizing Roar")
+                Whole(line.who, "named by you")
+                line = list.lines[1]
+                check(line.effect.point[4] + line.effect.fitRoom + 8 <= list.width - line.remove.width - 8 - line.who.fitRoom + 0.01,
+                    "the name's room ends before the room of who put it there, with " .. what)
+                -- Top to bottom: the sentence about the list, the row an effect is named in with
+                -- its own sentence, the lines, the two buttons at the bottom.
+                local names = list.addLabel.label.fitRoom
+                eq(list.intro.fitLines, 3)
+                check(list.intro.point[5] - 3 * 13 >= list.addLabel.point[5] + 2, "the row is under the first sentence")
+                eq(list.box.point[5], list.addLabel.point[5], "the box is level with what the row is called")
+                check(list.box.point[4] >= names + 8, "and starts clear of it, with " .. what)
+                check(list.box.point[4] + list.box:GetWidth() + 4 <= list.add.point[4], "the button is beside the box")
+                check(list.add.point[4] + list.add.width <= list.width + 0.01, "and ends inside the pane")
+                eq(list.addNote.fitLines, 2)
+                check(list.addNote.point[5] <= list.box.point[5] - 22, "the row's sentence is under the box")
+                check(list.addNote.point[5] - 2 * 13 >= line.point[5], "and ends above the first effect")
+                eq(list.empty.point[5], line.point[5], "an empty list says so where the first effect would be")
+                local last = list.lines[#list.lines]
+                eq(#list.lines, 10, "ten effects have a line")
+                check(last.point[5] - last.height >= -list.height + 4 + list.back.height + 2,
+                    "the last line ends above the two buttons at the bottom")
+                eq(list.more.point[5] <= last.point[5] and list.more.point[5] - 13 >= last.point[5] - last.height, true,
+                    "the words for the effects that have no line take the last line's place")
+                eq(list.back.point[1], "BOTTOMLEFT", "Back is at the left, where the skill's pane has only words")
+                eq(list.clear.point[1], "BOTTOMRIGHT")
+                check(line.remove.point[1] == "RIGHT" and line.who.point[1] == "RIGHT", "who named it and Remove end at the right")
+                -- The question about the whole list.
+                w:click(list.clear)
+                local question = view.question
+                eq(question:GetText(), "Clear the list of other effects for Demoralizing Shout?")
+                check(question:GetStringWidth() <= question.fitRoom + 0.5, "the question is inside its room, with " .. what)
+                w:click(view.confirm.no)
                 view.Refresh()
                 Clean(w)
             end

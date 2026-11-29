@@ -94,9 +94,16 @@ local RESET_WIDTH, DEFAULTS_WIDTH = 170, 96
 local MARK_WIDTH, FORGET_WIDTH = 104, 104
 -- Where each row of the pane starts, from the pane's top, and how far under a
 -- row's top its sentence starts. A sentence has the pane's whole width, and two
--- lines, or one under a box, or three where it names a skill or lists enemies.
-local PANE_ROWS = { show = -52, on = -110, lasts = -168, stacks = -212, shared = -256, immune = -326 }
+-- lines, or one under a box, or three where it names a skill. The last row has
+-- its few words beside its button: what it is about has a pane to itself.
+local PANE_ROWS = { show = -52, on = -108, lasts = -164, stacks = -208, shared = -252, immune = -320, same = -376 }
 local NOTE_DROP = 24
+-- The other effects that count as a skill's own. On the skill's pane, the button
+-- that opens the list. In the list's pane: the row an effect is named in, with
+-- its box and its button, then where the first effect goes and how many fit,
+-- from one to the next, and the button that takes one off.
+local SAME = { open = 94, addTop = -96, box = 150, add = 66, top = -152, lines = 10, step = 24, remove = 70,
+    pause = 0.4 } -- and how soon after a click on Remove another one is taken for its double
 -- The pane for a group: a skill's picture in the group's line of the list, the
 -- pictures of its skills at the head of the pane, and from one row to the next.
 local GROUP_FACE, STRIP_FACE, STRIP_GAP, STRIP_LINES, GROUP_STEP = 12, 24, 4, 2, 58
@@ -2055,7 +2062,7 @@ local MARK_WHY = {
 }
 local MARK_UNSAID = "Your target could not be added." -- for a reason this panel has no words for
 
-local IMMUNE_ROOM = 120 -- letters of names in the pane: three lines of it, also in a font a third wider
+local IMMUNE_ROOM = 86 -- letters of names in the pane: two lines of it, also in a font a third wider
 local IMMUNE_NAMED = 6 -- at most this many names of either sort are tried
 local IMMUNE_LISTED = 30 -- enemies named in the tooltip
 
@@ -2154,6 +2161,13 @@ function Skill.SetShared(info, key)
     end
 end
 
+--- Whether the addon has learned anything about a skill in play: what its
+--- casts leave, or an effect that takes the place of its own. That is what
+--- /se auto clears besides your own choices.
+function Skill.Learned(name)
+    return ns.db.learned[name] ~= nil or Spells:Partners(name) ~= nil
+end
+
 --- "both" for two of something, "all 14" for more.
 function Skill.AllOf(count)
     return count == 2 and "both" or ("all " .. count)
@@ -2242,6 +2256,7 @@ end
 --- The enemies a skill does nothing to, as a line for the pane: the ones the
 --- addon leaves out first, then the ones the game called immune only once. As
 --- many names as there is room for, the ones it leaves out before the others.
+--- Where one name of each sort is already too much, the second sort is counted.
 local function ImmuneLine(kinds)
     if #kinds == 0 then
         return "The addon has not found an enemy that is immune to this skill."
@@ -2257,13 +2272,17 @@ local function ImmuneLine(kinds)
         if b > 0 then
             line = line .. (a > 0 and " " or "") .. "Seen immune once so far: " .. Named(once, b) .. "."
         end
-        if #line <= IMMUNE_ROOM or (a <= 1 and b <= 1) then
+        if #line <= IMMUNE_ROOM then
             return line
-        end
-        if b > 1 then
+        elseif b > 1 then
             b = b - 1
-        else
+        elseif a > 1 then
             a = a - 1
+        elseif a == 1 and b == 1 then
+            return "Immune: " .. Named(sure, 1) .. ". " .. Many(#once, "other was", "others were")
+                .. " seen immune once so far."
+        else
+            return line
         end
     end
 end
@@ -2277,6 +2296,23 @@ local function ImmuneLines(kinds)
     end
     if #kinds > IMMUNE_LISTED then
         lines[#lines + 1] = "and " .. (#kinds - IMMUNE_LISTED) .. " more"
+    end
+    return lines
+end
+
+-- Who put an effect on a skill's list of other effects that count as its own,
+-- in the words the chat has for it, and how many are on the list.
+local SAME_WHO = { told = "named by you", seen = "shown by the game" }
+
+local function SameCount(list)
+    return #list == 0 and "None listed yet." or (Many(#list, "effect", "effects") .. " listed.")
+end
+
+--- The list as lines for a tooltip: every effect, and who put it there.
+local function SameLines(list)
+    local lines = {}
+    for i = 1, #list do
+        lines[i] = list[i].name .. " (" .. (list[i].told and SAME_WHO.told or SAME_WHO.seen) .. ")"
     end
     return lines
 end
@@ -2379,8 +2415,8 @@ local RESET_SAYS = {
             .. "this button can clear that as well." },
     learned = { label = "Forget what it saw", note = "The addon has seen you use this skill.",
         body = "Makes the addon forget what it has learned about this skill from seeing you use it: whether your "
-            .. "casts leave an effect, how long the effect lasts and how high it stacks. It learns all of that "
-            .. "again as you play. You are asked to confirm first." },
+            .. "casts leave an effect, how long the effect lasts, how high it stacks and which other effects take "
+            .. "its place. It learns all of that again as you play. You are asked to confirm first." },
 }
 RESET_SAYS.none = { label = RESET_SAYS.yours.label, note = "You have not changed this skill.",
     body = RESET_SAYS.yours.body }
@@ -2810,10 +2846,10 @@ local function BuildPane(view, page)
     mark:SetPoint("TOPLEFT", pane, "TOPLEFT", control, PANE_ROWS.immune + 1)
     -- The enemies, under the two buttons like the sentence of any other row.
     -- The mouse on them lists every one.
-    local immuneNote = Note(pane, width, 3)
+    local immuneNote = Note(pane, width, 2)
     immuneNote:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, PANE_ROWS.immune - NOTE_DROP - 1)
     local immuneArea = CreateFrame("Frame", nil, pane)
-    immuneArea:SetSize(width, 38)
+    immuneArea:SetSize(width, 26)
     immuneArea:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, PANE_ROWS.immune - NOTE_DROP)
     immuneArea:EnableMouse(true)
     Tip(immuneArea, nil)
@@ -2851,6 +2887,33 @@ local function BuildPane(view, page)
     Tip(forget, "Clear list", "Empties the list of enemies that are immune to this skill, including the ones you "
         .. "added yourself. You are asked to confirm first.")
 
+    -- Which other effects count as the skill's own: what /se same lists. The
+    -- list has a pane to itself, which the button opens, so here there are only
+    -- a few words beside the button. The mouse on them names every effect.
+    local sameLabel = RowLabel(pane, "Other effects", 0, PANE_ROWS.same, labelRoom,
+        "Some effects will not stack with this skill's effect: the new one only takes the place of the old one, "
+            .. "or is kept off by it. While such an effect is there, the icon shows what it would show for the "
+            .. "skill's own effect. The addon learns of one by itself once it has twice seen the two take each "
+            .. "other's place, and you can name one yourself.")
+    local listed = PushButton(pane, SAME.open, 22, "Edit list")
+    listed:SetPoint("TOPLEFT", pane, "TOPLEFT", control, PANE_ROWS.same + 1)
+    OnClick(listed, function()
+        if pane.info then
+            view.Listing(pane.info.name)
+        end
+    end)
+    Tip(listed, "Edit list", "Shows the other effects that count as this skill's own. There you can name another "
+        .. "one, and take one off the list again.")
+    local sameRoom = width - control - SAME.open - 8
+    local sameNote = Note(pane, sameRoom)
+    sameNote:SetJustifyV("MIDDLE")
+    sameNote:SetPoint("LEFT", listed, "RIGHT", 8, 0)
+    local sameArea = CreateFrame("Frame", nil, pane)
+    sameArea:SetSize(sameRoom, 22)
+    sameArea:SetPoint("LEFT", listed, "RIGHT", 8, 0)
+    sameArea:EnableMouse(true)
+    Tip(sameArea, nil)
+
     -- Back to what the addon works out by itself: first your own changes
     -- go. With none of those left, the same button makes the addon forget
     -- what it has learned about the skill, which it asks about first. The
@@ -2867,10 +2930,11 @@ local function BuildPane(view, page)
             Settled()
             Unchoose(skill, info)
             SpellChanged()
-        elseif ns.db.learned[skill] then
+        elseif Skill.Learned(skill) then
             view.Ask("learned", "Forget what the addon saw of " .. skill .. "?", "Forget", function()
                 Settled()
                 ns.db.learned[skill] = nil
+                Spells:ForgetAlike(skill)
                 SpellChanged()
             end)
             view.Refresh() -- the line beside the button says that it is waiting for the answer
@@ -3007,9 +3071,16 @@ local function BuildPane(view, page)
         immuneArea.tipTitle = #kinds > 0 and ("Immune to " .. info.name) or nil
         immuneArea.tipLines = ImmuneLines(kinds)
 
+        -- The other effects that count as this skill's own.
+        local same = tracked and Spells:SameAs(info.name) or NO_KINDS
+        Able(listed, tracked)
+        sameNote.Tell(tracked and SameCount(same) or "")
+        sameArea.tipTitle = #same > 0 and ("Counts as " .. info.name) or nil
+        sameArea.tipLines = SameLines(same)
+
         -- The button undoes your changes while there are any, and then offers to
         -- forget what the addon has learned, while there is anything of that.
-        local says = RESET_SAYS[user ~= nil and "yours" or (ns.db.learned[info.name] ~= nil and "learned" or "none")]
+        local says = RESET_SAYS[user ~= nil and "yours" or (Skill.Learned(info.name) and "learned" or "none")]
         if view.asking == "learned" and says ~= RESET_SAYS.learned then
             view.Unask("learned") -- nothing is left to ask about
         end
@@ -3032,6 +3103,259 @@ local function BuildPane(view, page)
     pane.shared, pane.sharedNote, pane.reset, pane.resetNote = shared, sharedNote, reset, resetNote
     pane.immuneLabel, pane.immuneNote, pane.immuneArea = immuneLabel, immuneNote, immuneArea
     pane.mark, pane.forget = mark, forget
+    pane.sameLabel, pane.listed, pane.sameNote, pane.sameArea = sameLabel, listed, sameNote, sameArea
+    return pane
+end
+
+-- Why Add could not add what was typed, in a sentence.
+local SAME_WHY = {
+    empty = "Type the name of an effect in the box first.",
+    self = "That is the skill itself. Its own effect always counts.",
+    full = "You have named as many effects as one skill can have. Remove one first.",
+}
+local SAME_UNSAID = "That effect could not be added." -- for a reason this panel has no words for
+
+--- The pane for the other effects that count as one skill's own: what /se same
+--- does. A line for each effect with who put it on the list and a button that
+--- takes it off, a box to name another one in, a button that empties the list
+--- (it asks first) and one that goes back to the skill.
+local function BuildSamePane(view, page)
+    local width = L.right - L.paneLeft
+    local control = L.paneControl - L.paneLeft
+    local labelRoom = control - 8
+
+    local pane = CreateFrame("Frame", nil, page)
+    pane:SetSize(width, L.rows * L.rowHeight)
+    pane:SetPoint("TOPLEFT", page, "TOPLEFT", L.paneLeft, L.listTop)
+    pane:Hide()
+    pane.lines = {}
+
+    -- Which skill it is, as at the head of the skill's own pane.
+    local icon = pane:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(PANE_ICON, PANE_ICON)
+    icon:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
+    Try(icon, "SetTexCoord", 0.07, 0.93, 0.07, 0.93)
+    local nameRoom = width - PANE_ICON - 10
+    local name = Text(pane, "GameFontNormalLarge")
+    name:SetPoint("TOPLEFT", pane, "TOPLEFT", PANE_ICON + 10, -2)
+    local summary = Note(pane, nameRoom)
+    summary:SetPoint("TOPLEFT", pane, "TOPLEFT", PANE_ICON + 10, -22)
+    summary.Tell("Other effects that count as its own")
+    local rule = pane:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -(PANE_ICON + 8))
+    rule:SetSize(width, 1)
+    rule:SetColorTexture(0.4, 0.4, 0.45, 1)
+
+    local intro = Note(pane, width, 3)
+    intro:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, -52)
+
+    --- What the pane last did, or why it could not: said under the box until
+    --- the next thing is done, or another skill is shown.
+    local function Said(text, colour)
+        pane.said, pane.saidColour = text, colour
+    end
+
+    -- The effects, one to a line: the name, who put it on the list, and the
+    -- button that takes it off. The rooms are fixed, so that a font which is
+    -- only ready later is fitted into the same ones.
+    local whoRoom = 116
+    local effectRoom = width - SAME.remove - 8 - whoRoom - 8 - 2
+    for index = 1, SAME.lines do
+        local line = CreateFrame("Frame", nil, pane)
+        line:SetSize(width, SAME.step - 2)
+        line:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, SAME.top - (index - 1) * SAME.step)
+        line:Hide()
+        if index % 2 == 0 then
+            local stripe = line:CreateTexture(nil, "BACKGROUND")
+            stripe:SetAllPoints(line)
+            stripe:SetColorTexture(1, 1, 1, 0.04)
+        end
+        local effect = Text(line, "GameFontHighlight")
+        effect:SetJustifyV("MIDDLE")
+        effect:SetPoint("LEFT", line, "LEFT", 2, 0)
+        local who = Text(line, "GameFontDisableSmall")
+        who:SetJustifyV("MIDDLE")
+        who:SetPoint("RIGHT", line, "RIGHT", -(SAME.remove + 8), 0)
+        local remove = PushButton(line, SAME.remove, 20, "Remove")
+        remove:SetPoint("RIGHT", line, "RIGHT", 0, 0)
+        OnClick(remove, function()
+            local info, entry = pane.info, line.entry
+            if not info or not entry then
+                return
+            end
+            -- The lines under this one move up, so a second click that comes at
+            -- once is the other half of a double click, and not meant for the
+            -- effect that is now under the mouse.
+            local now = ns.Now()
+            if pane.removedAt and now >= pane.removedAt and now - pane.removedAt < SAME.pause then
+                return
+            end
+            pane.removedAt = now
+            Spells:NotSame(info.name, entry.name)
+            Said(entry.name .. " no longer counts. Type its name in the box to put it back.")
+            SpellChanged()
+        end)
+        Tip(remove, "Remove", "Takes this effect off the list, so that it no longer counts as the skill's own. "
+            .. "One that the game showed then stays off, whatever the game shows next, until you name it.")
+        line.effect, line.who, line.remove = effect, who, remove
+        pane.lines[index] = line
+    end
+    -- More effects than lines: the last line says how many it leaves out.
+    local more = Note(pane, width)
+    more:SetPoint("TOPLEFT", pane, "TOPLEFT", 2, SAME.top - (SAME.lines - 1) * SAME.step - 5)
+    local empty = Note(pane, width, 4)
+    empty:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, SAME.top)
+
+    -- Naming another one.
+    local function Add(box)
+        local info = pane.info
+        if not info then
+            return
+        end
+        local effect = (box:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if effect == "" then
+            Said(SAME_WHY.empty, BAD)
+        else
+            local added, why, kept = Spells:NameSame(info.name, effect)
+            if added then
+                box:SetText("")
+                -- Spelled as the game spells it, where that is known.
+                Said((kept or effect) .. " now counts as " .. info.name .. "'s own effect.")
+                ns.MarkBarsDirty()
+            elseif added == false then
+                box:SetText("")
+                Said(effect .. " is on the list already.")
+            else
+                Said(SAME_WHY[why] or SAME_UNSAID, BAD)
+            end
+            if added ~= nil then
+                box:ClearFocus() -- done: the keys are the game's again, as after a figure in the skill's pane
+            end
+        end
+        Options.RefreshAll()
+    end
+
+    local addLabel = RowLabel(pane, "Add an effect", 0, SAME.addTop, labelRoom,
+        "Type the name of an effect that will not stack with this skill's effect, then press Enter or click Add. "
+            .. "The name has to be the one the game shows on the effect, though capital letters do not matter.")
+    local built, box = pcall(Input, pane, SAME.box)
+    local add
+    if built and box then
+        box:SetPoint("TOPLEFT", pane, "TOPLEFT", control + 1, SAME.addTop)
+        box:SetMaxLetters(60)
+        box:SetScript("OnEnterPressed", function(self)
+            ns.Guard(Add, self)
+        end)
+        box:SetScript("OnEscapePressed", function(self)
+            self:ClearFocus()
+        end)
+        Tip(box, "The name of an effect", "Type the name of an effect that will not stack with this skill's "
+            .. "effect, then press Enter or click Add. The name has to be the one the game shows on the effect, "
+            .. "though capital letters do not matter.")
+        add = PushButton(pane, SAME.add, 22, "Add")
+        add:SetPoint("TOPLEFT", pane, "TOPLEFT", control + SAME.box + 8, SAME.addTop + 1)
+        OnClick(add, function()
+            Add(box)
+        end)
+        Tip(add, "Add", "Puts the effect you typed on the list. Typing /se same, the skill's name, an equals sign "
+            .. "and the effect's name does the same.")
+    else
+        -- No box can be made here: the sentence under the row names the chat command instead.
+        box = nil
+        addLabel.tipBody = "This client gives the addon no box to type in. The chat command below names an effect "
+            .. "that will not stack with this skill's effect."
+    end
+    local addNote = Note(pane, width, 2)
+    addNote:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, SAME.addTop - NOTE_DROP)
+
+    local back = PushButton(pane, MARK_WIDTH, 22, "Back")
+    back:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", 0, 4)
+    OnClick(back, function()
+        view.Listing(nil)
+    end)
+    Tip(back, "Back", "Goes back to everything else about this skill.")
+
+    local clear = PushButton(pane, FORGET_WIDTH, 22, "Clear list")
+    clear:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", 0, 4)
+    OnClick(clear, function()
+        local info = pane.info
+        if not info then
+            return
+        end
+        local skill = info.name
+        view.Ask("same", "Clear the list of other effects for " .. skill .. "?", "Clear", function()
+            Spells:NotSame(skill)
+            Said(nil)
+            SpellChanged()
+        end)
+    end)
+    Tip(clear, "Clear list", "Empties this list, including the effects you named yourself. What the game showed "
+        .. "then stays off, whatever the game shows next, until you name it. You are asked to confirm first.")
+
+    --- Shows a skill's list in the pane, or puts the pane away.
+    function pane.Bind(info)
+        local name1, name2 = pane.info and pane.info.name, info and info.name
+        if name1 ~= name2 then
+            Said(nil)
+            view.Unask("same") -- a question about the list that was shown
+            if box then
+                box:SetText("")
+                if box:HasFocus() then
+                    box:ClearFocus()
+                end
+            end
+        end
+        pane.info = info
+        Shown(pane, info ~= nil)
+        if not info then
+            return
+        end
+
+        local _, _, _, _, kind = Spells:Tracking(info)
+        local whom = kind == "buff" and "you" or "the enemy"
+        Wear(icon, info)
+        Say(name, info.name, nameRoom)
+        intro.Tell("While one of these effects is on " .. whom .. ", the icon shows the same as for " .. info.name
+            .. ", because the two will not stack.")
+
+        local list = Spells:SameAs(info.name)
+        local shown = #list > SAME.lines and SAME.lines - 1 or #list
+        for index = 1, SAME.lines do
+            local line = pane.lines[index]
+            local entry = index <= shown and list[index] or nil
+            line.entry = entry
+            Shown(line, entry ~= nil)
+            if entry then
+                Say(line.who, entry.told and SAME_WHO.told or SAME_WHO.seen, whoRoom)
+                Say(line.effect, entry.name, effectRoom)
+            end
+        end
+        Shown(more, #list > shown)
+        if #list > shown then
+            more.Tell("and " .. (#list - shown) .. " more. Type /se same to see every one.")
+        end
+        Shown(empty, #list == 0)
+        if #list == 0 then
+            empty.Tell("The list is empty. The addon adds an effect by itself once the game has shown twice that "
+                .. "it will not stack with " .. info.name .. ", and you can name one in the box above.")
+        end
+
+        Able(clear, #list > 0)
+        if view.asking == "same" and #list == 0 then
+            view.Unask("same") -- nothing is left to ask about
+        end
+        if pane.said then
+            addNote.Tell(pane.said, pane.saidColour)
+        elseif box then
+            addNote.Tell("Type the effect's name as the game shows it. Capital letters do not matter.")
+        else
+            addNote.Tell("To name one, type /se same " .. info.name .. " = and the effect's name.")
+        end
+    end
+
+    pane.icon, pane.name, pane.summary, pane.intro = icon, name, summary, intro
+    pane.more, pane.empty, pane.addLabel, pane.box, pane.add, pane.addNote = more, empty, addLabel, box, add, addNote
+    pane.back, pane.clear = back, clear
     return pane
 end
 
@@ -3366,6 +3690,8 @@ local function BuildSpells(view, page)
     view.pane = pane
     local groupPane = BuildGroupPane(view, page)
     view.groupPane = groupPane
+    local samePane = BuildSamePane(view, page)
+    view.samePane = samePane
 
     local empty = Text(page, "GameFontDisable", "The addon has not found any skills on your action bars yet.")
     empty:SetPoint("TOPLEFT", page, "TOPLEFT", L.left, L.listTop - 8)
@@ -3439,12 +3765,21 @@ local function BuildSpells(view, page)
             Shown(list.groups[key], #items > 0)
         end
         Shown(divider, #items > 0)
+        -- A skill's list of other effects takes the place of the skill's pane
+        -- while it is open, and only a skill with an icon has one.
+        local listing = not group and selected ~= nil and list.listing == selected.name
+            and (Spells:Tracking(selected)) and true or false
+        if not listing then
+            list.listing = nil
+        end
         if group then
             pane.Bind(nil)
+            samePane.Bind(nil)
             groupPane.Bind(group, members[group])
         else
             groupPane.Bind(nil)
-            pane.Bind(selected)
+            pane.Bind(not listing and selected or nil)
+            samePane.Bind(listing and selected or nil)
         end
 
         local tracked, yours = 0, 0
@@ -3476,7 +3811,15 @@ local function BuildSpells(view, page)
 
     --- Picks a skill by name: the pane then shows it.
     function view.Select(name)
-        list.selected, list.group = name, nil
+        list.selected, list.group, list.listing = name, nil, nil
+        Draw()
+    end
+
+    --- Opens the list of other effects that count as a skill's own, in place of
+    --- the pane of that skill, which has to be the one picked. With no name it
+    --- goes back to the pane.
+    function view.Listing(name)
+        list.listing = name
         Draw()
     end
 
