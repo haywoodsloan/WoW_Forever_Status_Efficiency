@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.30 is an early draft. It loads and draws its icons in the real
+Version 0.5.31 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.30."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.31."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -554,6 +554,28 @@ someone in your party or raid is heard casting a spell that is on your bars
 too (any rank of it), and in that very moment a unit it could land on reports
 a change. Then theirs is taken to have landed there. Nothing is taken on trust
 for a cast that is not yours: no change in that moment, no effect.
+
+Build 71139 does not say during a fight which spell someone in your group
+cast, so there their casts cannot be followed. Since 0.5.31 one case is still
+found out: their copy taking the place of yours. When another player's copy
+comes on a unit that carries yours, the unit reports a new effect coming as
+another one goes, in one moment. Yours, which went before its time, then
+reports nothing when it was due to run out. So when an effect of yours that a
+unit carries only once comes due, the unit is there to report it going, and
+it reports nothing, the addon looks back. If a new effect came there as
+another went at some moment since yours landed, and no cast of yours (or of
+your group that could be followed) landed there in that moment, yours is
+taken to have made way for theirs then. Theirs counts from that moment, for
+as long as their casts are given (below), and the red X stays on without a
+green flash in between. If there were several such moments, the first is
+taken, which gives theirs the least time left, and each moment answers for
+one effect only. For a skill that hits every enemy around its caster, theirs
+is also taken to be on every other enemy that reported an effect coming or
+being renewed in that same moment and had none of that skill counted on it.
+None of this is done for an effect each caster has their own of (Rend), for
+one that stacks, or for a buff that is only ever on you, and it needs a
+client that shows what kind of change a report is. The record counts how
+often it happened (`others.taken`, `others.spread`, `others.lines`).
 
 If you and they cast the same spell in the same moment, your cast is judged
 first and the effect is put down as yours. Which of the two is on the unit is
@@ -1065,7 +1087,10 @@ group (`others`): how many, for how many of those made in a fight the game
 said which spell it was and for how many it kept that back, how many were of a
 spell of yours that another player's copy counts for, how many of those were
 seen to land, how often another player's copy was read for how long it lasts,
-and how often the game said with it who had put it there. And the last 20
+and how often the game said with it who had put it there. With them, how often
+an effect of yours was found to have made way for someone else's (`taken`),
+on how many more enemies theirs was taken to be with it (`spread`), and a line
+for each of the last 20 times (`lines`). And the last 20
 changes that came too late for a cast held to its moment (`late`), each with
 whether it was taken for the cast landing late after all. And what
 the game said attacks did to enemies (`combat`): through how many unit names
@@ -1216,8 +1241,16 @@ window gave the page, and which skills the game had no picture for.
   leaves these gaps, and in each of them the button stays green or yellow
   where a red X would be right, never the other way round:
   - The game has to say which spell a group member cast. Its documentation
-    lets a client keep that back during a fight, and then their casts cannot
-    be followed at all. The record says what your client does, under `others`.
+    lets a client keep that back during a fight, and build 71139 does, so
+    there their casts cannot be followed. The record says what your client
+    does, under `others`.
+  - Where their casts cannot be followed, their copy is only found out once
+    it has taken the place of yours, and only when yours was due to run out
+    (since 0.5.31, see [Other players' effects](#other-players-effects)).
+    Their copy on an enemy that did not carry yours is not known, unless it
+    came in the same moment as one that did, for a skill that hits every
+    enemy. And when they renew their own copy, that is not seen either: the
+    red X can turn green before theirs runs out.
   - Only the casts of people in your party or raid are heard, and only a cast
     that the unit answers with a change in the same moment counts.
   - An effect that was already on an enemy when the fight began, and that the

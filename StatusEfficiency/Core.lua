@@ -973,11 +973,17 @@ local function OnAuraChange(token, shape, came, went, fresh)
                 kinds[how] = (kinds[how] or 0) + 1
             end
         end
-        if (came and went and fresh == nil) or (fresh == true and departures[token] == now)
-            or (came == false and changes[token] == now and arrivals[token] == true) then
+        local swapped = (came and went and fresh == nil) or (fresh == true and departures[token] == now)
+            or (came == false and changes[token] == now and arrivals[token] == true)
+        if swapped then
             -- An effect came new and one went, in one report or in two of
             -- one moment: kept for the saved report (see ns.NoteSwapped).
             ns.MarkSwap(token, now)
+        end
+        if came or swapped then
+            -- And kept by the tracker, for an effect of yours that turns out
+            -- to have made way for someone else's (see "Taken over" there).
+            ns.Arrived(token, now, swapped)
         end
     else
         count.calm = count.calm + 1
@@ -1837,6 +1843,16 @@ do
         local key = ns.Exists(token) and ns.UnitKey(token)
         if key then
             swapAt[key] = now
+        end
+    end
+
+    --- A report with details hidden showed an effect coming on the unit
+    --- behind a token, or being renewed there. `swapped` is true when a new
+    --- one came as another went.
+    function ns.Arrived(token, now, swapped)
+        local key = ns.Exists(token) and ns.UnitKey(token)
+        if key then
+            Tracker:Came(key, now, swapped == true, token ~= "player" and Attackable(token))
         end
     end
 
@@ -3352,7 +3368,8 @@ end
 --- many of those were seen to land (`landed`). And what was read off units of
 --- other players' copies of such a spell: how often that told something new
 --- of how long theirs lasts (`read`), and how often the game said with it
---- which group member had put it there (`sourced`).
+--- which group member had put it there (`sourced`). And how often an effect
+--- of yours was found to have made way for someone else's (see ns.NoteHeir).
 local function Others()
     local journal = Journal()
     local others = journal.others
@@ -3366,6 +3383,49 @@ end
 function ns.NoteOthers(what)
     local others = Others()
     others[what] = (others[what] or 0) + 1
+end
+
+--- For a skill of yours whose effect a unit carries only once, whoever casts
+--- it, and that does not stack: how long someone else's copy is taken to
+--- last where nothing says who put it there, and whether the skill hits
+--- every enemy around its caster. Nil for any other skill. (See "Taken over"
+--- in Tracker.lua.)
+function ns.Heir(name)
+    local info = barInfo[name]
+    if not info then
+        return nil
+    end
+    local _, area, duration, _, kind, followed = Spells:Tracking(info)
+    if not followed or type(duration) ~= "number" or not Spells:Shared(info) or Spells:Stacking(info) then
+        return nil
+    end
+    if kind == "buff" and info.selfOnly == true then
+        return nil -- nobody else's is ever on you
+    end
+    return Spells:CopyTime(info.name, duration, nil, false), area == true
+end
+
+--- An effect of yours on a unit reported nothing when it was due to end,
+--- and a new effect had come there as another went at `since`: it was taken
+--- for someone else's that took the place of yours then, and that lasts
+--- `lasts`. `kept` says whether theirs is still taken to be there, and
+--- `more` on how many other enemies it was put in the books with it. Kept
+--- for the saved report: how often (`taken`), on how many more enemies
+--- (`spread`), and the last of them in words (`lines`).
+function ns.NoteHeir(key, name, since, lasts, now, kept, more)
+    local others = Others()
+    others.taken = (others.taken or 0) + 1
+    others.spread = (others.spread or 0) + more
+    if type(others.lines) ~= "table" then
+        others.lines = {}
+    end
+    local unit = key:gsub("%+buffs$", "")
+    Keep(others.lines, format("%s %s on %s reported nothing when it was due to end, and a new effect had come there "
+        .. "as one went %.1fs before: taken for someone else's that took its place, %s%s", Stamp(now), name,
+        unit ~= key and "you" or Named(key), now - since,
+        kept and format("counted on for %.1fs more", since + lasts - now) or "and for over by now",
+        more > 0 and format(" (also on %d more of the enemies that reported in that moment)", more) or ""))
+    stateDirty = true
 end
 
 --- The unit token we listen to that shows the same unit as `unit`, if any.

@@ -224,6 +224,14 @@ local lastCast = {} -- unit key -> your last cast that could leave a debuff ther
 local about = {}
 local readAt = {} -- unit key -> when its effects were last read
 local spelled = {} -- effect name -> true once the game has been seen to spell it that way
+-- The moments at which a unit reported a new effect coming as another one
+-- went, and which no cast of yours answers for (see "Taken over"):
+-- swaps[unit] = { { when, units }, ... }, oldest first. `units` are all the
+-- units that reported an effect coming or being renewed in that moment, each
+-- with whether it is one your debuffs go on.
+local swaps = {}
+local swapsLost = {} -- unit -> the newest such moment that was dropped for want of room
+local arriving = { units = {} } -- the units that reported an effect coming at the moment `when`
 
 --------------------------------------------------------------------------------
 -- Records
@@ -233,10 +241,47 @@ local function IsLive(rec, now)
     return rec.pending ~= nil or now < rec.expires
 end
 
+--- The first moment since an effect of yours was put on a unit at which a new
+--- effect came there as another one went: what is kept of it, and its place
+--- in the unit's list. Nil when there was none, or when one that old may have
+--- been dropped (see "Taken over").
+local function Heir(key, rec)
+    local unit = key:gsub("%+buffs$", "")
+    local list = swaps[unit]
+    if not list then
+        return nil
+    end
+    local lost = swapsLost[unit]
+    if lost and lost > rec.applied then
+        return nil
+    end
+    for i = 1, #list do
+        local entry = list[i]
+        if entry.when > rec.applied + SLACK and entry.when < rec.expires then
+            return entry, i
+        end
+    end
+    return nil
+end
+
+--- True while an effect of yours that has run out by its timer is still
+--- waited on to report that, and may turn out to have made way for someone
+--- else's (see "Taken over"). It counts as there until that is settled: the
+--- icon does not show the green check for half a second in between.
+local function Handing(key, name, rec, now)
+    if not (rec.exact and not rec.moot and now <= rec.expires + LINGER) then
+        return false
+    end
+    local entry = Heir(key, rec)
+    local lasts = entry and ns.Heir(name)
+    -- (Not one whose heir would have run out by now as well.)
+    return lasts ~= nil and entry.when + lasts > now
+end
+
 local function Live(key, name, now)
     local set = records[key]
     local rec = set and set[name]
-    if rec and IsLive(rec, now) then
+    if rec and (IsLive(rec, now) or Handing(key, name, rec, now)) then
         return rec
     end
     return nil
@@ -759,6 +804,120 @@ local function Owner(key)
     return unit
 end
 
+--------------------------------------------------------------------------------
+-- Taken over
+--
+-- An effect a unit carries only once, whoever casts it, can be someone
+-- else's. Where the game names what a group member casts, their cast is
+-- followed (see Welcome). Build 71139 does not name it in a fight, and hides
+-- what is on the unit as well. Two things it does show:
+--
+--   * When another caster's copy takes the place of the one that is there,
+--     the unit reports a new effect coming as another one goes, in one
+--     moment. (The same caster's is renewed instead, and that is reported
+--     as a renewal.)
+--   * An effect of yours that has run its time is reported going just then.
+--     One that made way for someone else's before its time reports nothing
+--     when it was due.
+--
+-- So an effect of yours that was seen to land, that is one a unit carries
+-- only once, and that reports nothing when it is due although the unit is
+-- there to report it, is looked at again. If the unit reported a new effect
+-- coming as another went at some moment since yours landed, that is taken
+-- for someone else's taking its place: theirs is in the books from that
+-- moment, for as long as their copy is taken to last (see Spells:CopyTime),
+-- and the ending that was not reported is not held against the spell.
+--
+-- Which moment, if there were several: the first, which gives theirs the
+-- least time left. A red X that is wrong does more harm than a green check
+-- that is. Each such moment answers for one effect. One in which a cast of
+-- yours landed on that unit is no such moment at all: what went there made
+-- way for your cast.
+--
+-- A skill that hits every enemy around its caster has done so in that
+-- moment: every other enemy that reported an effect coming or being renewed
+-- just then, and of which the books hold nothing of that skill, carries
+-- theirs from then on as well.
+--
+-- What this does not reach: someone else's copy that came on a unit which
+-- did not carry yours. Nothing tells that one from any other effect arriving.
+--------------------------------------------------------------------------------
+
+local SWAPS_KEPT = 8 -- such moments kept for one unit, at the most
+
+--- The client reported that an effect came on a unit, or was renewed there
+--- (details hidden). `swapped` is true when a new one came as another went,
+--- in one report or in two of one moment. `foe` says whether the unit is one
+--- your debuffs go on. One change is reported under every name a unit goes by.
+function Tracker:Came(unit, when, swapped, foe)
+    if arriving.when ~= when then
+        arriving = { when = when, units = {} }
+    end
+    arriving.units[unit] = foe == true
+    if not swapped then
+        return
+    end
+    local list = swaps[unit]
+    if not list then
+        list = {}
+        swaps[unit] = list
+    end
+    local last = list[#list]
+    if last and last.when == when then
+        return
+    end
+    if #list >= SWAPS_KEPT then
+        swapsLost[unit] = remove(list, 1).when
+    end
+    list[#list + 1] = { when = when, units = arriving.units }
+end
+
+--- A cast landed on a unit at `when`, yours or one that someone in your
+--- group was heard to make: whatever went from the unit in that moment made
+--- way for that cast, and what came there was the cast's.
+local function Answer(unit, when)
+    for other, list in pairs(swaps) do
+        for i = #list, 1, -1 do
+            local entry = list[i]
+            if entry.when == when then
+                if other == unit then
+                    remove(list, i)
+                else
+                    entry.units[unit] = nil
+                end
+            end
+        end
+    end
+end
+
+--- An effect of yours ran its time and the unit, which was there to report
+--- it going, did not. Returns nil when nothing says that someone else's took
+--- its place. Otherwise the record is theirs from the moment theirs came,
+--- and what is returned is whether theirs is still taken to be there, then
+--- that moment, how long theirs is taken to last, and the units a skill that
+--- hits every enemy reached in that moment besides this one.
+local function HandOver(key, name, rec, now)
+    local entry, place = Heir(key, rec)
+    if not entry then
+        return nil
+    end
+    local lasts, wide = ns.Heir(name)
+    if not lasts then
+        return nil
+    end
+    local unit = Owner(key)
+    remove(swaps[unit], place) -- one such moment answers for one effect
+    local since = entry.when
+    local kept = since + lasts > now
+    if kept then
+        -- Theirs is in the books in the place of yours. How long their copy
+        -- lasts is not known the way yours is, so its ending is neither
+        -- waited for nor held for or against the spell.
+        Start(key, name, since, lasts).theirs = true
+    end
+    return kept, since, lasts, wide and entry.units or nil
+end
+
 --- True when a change on the unit at `when` was put down to one of your
 --- effects there running out.
 local function PutDown(unit, when)
@@ -924,6 +1083,7 @@ local function Witness(cast, key, unit, when, fresh)
     holders[key] = cast
     unit.signal = when
     cast.shown = true
+    Answer(Owner(key), when)
 
     local name = cast.name
     if cast.tracked then
@@ -1281,6 +1441,7 @@ end
 local function Welcome(guest, key, when, fresh)
     credited[key] = when
     holders[key] = guest
+    Answer(Owner(key), when)
 
     local name = guest.name
     if guest.alike then
@@ -2259,6 +2420,7 @@ function Tracker:Update(now, seen, engaged, direct)
         end
     end
 
+    local handed -- the effects found to have made way for someone else's in this pass
     for key, set in pairs(records) do
         for name, rec in pairs(set) do
             if not IsLive(rec, now) then
@@ -2266,17 +2428,49 @@ function Tracker:Update(now, seen, engaged, direct)
                 -- longer, dead, until the report of its ending has been heard.
                 local awaited = rec.exact and not rec.told
                 if not (awaited and now <= rec.expires + LINGER) then
-                    if awaited and not rec.moot and not rec.renewed and ns.InSight(key) then
+                    local kept
+                    if awaited and not rec.moot and ns.InSight(key) then
                         -- The unit was there to report it, and did not.
-                        ns.Spells:Ended(name, false)
+                        local since, lasts, reached
+                        kept, since, lasts, reached = HandOver(key, name, rec, now)
+                        if kept == nil then
+                            if not rec.renewed then
+                                ns.Spells:Ended(name, false)
+                            end
+                        else
+                            -- Someone else's took its place (see "Taken over").
+                            handed = handed or {}
+                            handed[#handed + 1] = { key = key, name = name, since = since, lasts = lasts,
+                                reached = reached, kept = kept }
+                        end
                     end
-                    set[name] = nil
+                    if not kept then
+                        set[name] = nil
+                    end
                 end
             end
         end
         if next(set) == nil then
             records[key] = nil
         end
+    end
+    for i = 1, handed and #handed or 0 do
+        local was = handed[i]
+        local more = 0
+        if was.reached and was.kept then
+            -- A skill that hits every enemy around its caster: theirs came
+            -- on the others that reported in that moment as well.
+            for other, foe in pairs(was.reached) do
+                local set = records[other]
+                if foe and other ~= was.key and not (set and set[was.name]) then
+                    Start(other, was.name, was.since, was.lasts).theirs = true
+                    more = more + 1
+                end
+            end
+        end
+        ns.NoteHeir(was.key, was.name, was.since, was.lasts, now, was.kept, more)
+        ns.Log("%s: nothing was reported when it was due to end, and a new effect had come there as one went: "
+            .. "taken for someone else's that took its place", was.name)
     end
 
     for key, when in pairs(lastChange) do
@@ -2342,6 +2536,19 @@ function Tracker:Update(now, seen, engaged, direct)
                 touched[key] = nil
                 immune[key] = nil
                 taken[key] = nil
+            end
+        end
+        for unit, list in pairs(swaps) do
+            while list[1] and now - list[1].when > STALE do
+                swapsLost[unit] = remove(list, 1).when
+            end
+            if list[1] == nil then
+                swaps[unit] = nil
+            end
+        end
+        for unit, when in pairs(swapsLost) do
+            if now - when > FOREVER then
+                swapsLost[unit] = nil
             end
         end
         for key, listed in pairs(about) do
@@ -2676,8 +2883,8 @@ end
 --- what it came on top of is what is there: that runs out when it would have.
 function Tracker:Ending(key, name, now, within)
     local rec = Live(key, name, now)
-    if not rec then
-        return false
+    if not rec or not IsLive(rec, now) then
+        return false -- (one that is only waited on to report its ending is not about to run out)
     end
     local left
     if rec.doubt == "missed" then
@@ -2782,6 +2989,7 @@ function Tracker:ForgetUnit(key)
     unheeded[key], refusedAt[key], lastCast[key], spoken[key] = nil, nil, nil, nil
     turned[key], turnedWord[key], missedAt[key] = nil, nil, nil
     about[key], readAt[key] = nil, nil
+    swaps[Owner(key)], swapsLost[Owner(key)] = nil, nil
     for i = 1, #pending do
         pending[i].units[key] = nil
     end
@@ -2822,7 +3030,7 @@ function Tracker:Reset()
         endings[unit] = nil
     end
     for _, tbl in pairs({ immune, taken, touched, unheeded, refusedAt, turned, turnedWord, missedAt, lastCast,
-        spoken, about, readAt }) do
+        spoken, about, readAt, swaps, swapsLost }) do
         for key in pairs(tbl) do
             tbl[key] = nil
         end

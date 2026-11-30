@@ -1252,6 +1252,12 @@ function commands.debug()
         -- How long theirs lasts is what their casts are given from then on.
         print(format("  Another player's copy read for how long it lasts: %d, and with who put it there: %d.",
             others.read or 0, others.sourced or 0))
+        -- Where neither is told, an effect of yours that went before its
+        -- time as a new one came is taken for theirs taking its place.
+        if (others.taken or 0) > 0 then
+            print(format("  An effect of yours found to have made way for someone else's: %d, and theirs taken to "
+                .. "be on %d more enemies with it.", others.taken, others.spread or 0))
+        end
     else
         print("  Casts heard from your group: none yet.")
     end

@@ -2711,7 +2711,9 @@ function Mock.new(options)
     --- Puts a debuff on a unit, or a buff when `helpful` is true. The unit is a
     --- mob, or world.player. `how` says how the effect behaves:
     ---   shared = true   a unit carries it once, whoever put it there: the
-    ---                   next caster's takes the place of the last one's.
+    ---                   next caster's takes the place of the last one's, as
+    ---                   a new effect where it is another caster's and
+    ---                   does not stack.
     ---                   Without it every caster has an effect of their own.
     ---   stacks = n      it can be on the unit up to n times over, and each
     ---                   application adds one
@@ -2736,6 +2738,14 @@ function Mock.new(options)
             if aura.name == name and (shared or (aura.fromPlayer == mine and aura.caster == caster))
                 and aura.harmful == harmful then
                 local replaced = self.options.refreshReplaces
+                if not replaced and shared and not most and not (how and how.charges)
+                    and not (aura.fromPlayer == mine and aura.caster == caster and aura.source == source) then
+                    -- Another caster's takes the place of the one that is
+                    -- there: a new effect, not the old one renewed. That is
+                    -- how build 71139 reports it (one effect went and one
+                    -- came), and an effect that stacks is renewed instead.
+                    replaced = true
+                end
                 if replaced then
                     aura.auraInstanceID = self.nextAura
                     self.nextAura = self.nextAura + 1

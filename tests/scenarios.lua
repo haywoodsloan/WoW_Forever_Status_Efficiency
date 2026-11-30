@@ -20618,4 +20618,437 @@ test("totem: /se reset forgets what was seen on totems, and saved settings that 
     end
 end)
 
+--------------------------------------------------------------------------------
+-- Someone else's effect taking the place of yours (0.5.31)
+--
+-- In a fight the game hides what is on an enemy, and on build 71139 it hides
+-- which skill someone in your group used as well. What it does show: a new
+-- effect coming on a unit as another one goes, which is how another caster's
+-- copy takes the place of yours, and an effect of yours that never reports
+-- running out, because it was gone before its time.
+--------------------------------------------------------------------------------
+
+--- A party's fight: Demoralizing Shout and Rend on the bars, the boar in the
+--- fight, and a client that keeps a group member's casts secret in a fight.
+local function Rivalry(options)
+    options = options or {}
+    options.groupCasts = options.groupCasts or "secret"
+    local w, ns, boar, warrior = Party(options, DEMO, REND)
+    Open(w)
+    return w, ns, boar, warrior
+end
+
+--- Puts an effect of nobody in your group on a unit, by someone else each
+--- time: from the second time on, the new one comes as the old one goes.
+local function Stranger(w, mob, n)
+    w:applyAura(mob, "Faerie Fire", 40, false, nil, nil, { shared = true, caster = "druid " .. n })
+end
+
+--- How often an effect of yours was taken to have made way for someone else's.
+local function Taken(ns)
+    local others = ns.db.report.others
+    return others and others.taken
+end
+
+--- How often the skill's endings went unreported when they were due.
+local function Unreported(ns, name)
+    local learned = ns.db.learned[name]
+    return learned and learned.late or 0
+end
+
+test("taken over: someone else's cast takes the place of yours, and the X stays for as long as theirs is taken to last", function()
+    local w, ns, boar, warrior = Rivalry()
+    w:cast(DEMO)
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "cross", "your shout is on the boar")
+    w:advance(19)
+    w:partyCast(warrior, DEMO) -- 20 seconds after yours: theirs takes its place, and the game does not say what they cast
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(#boar.auras > 0 and boar.auras[#boar.auras].fromPlayer, false, "the shout on the boar is theirs now")
+    w:advance(23.5)
+    eq(w:icon("ActionButton1"), "cross", "44.5 seconds after yours")
+    -- Yours was due to run out 45 seconds after your cast, and the boar
+    -- reports nothing then: it went 25 seconds before.
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "no gap where yours would have run out")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "45.8 seconds: theirs is taken to be there")
+    if KindsTold() then
+        local booked = Booked(ns, "Demoralizing Shout")
+        eq(booked and booked.how, "another player's", "in the books as someone else's")
+        -- Theirs is counted on for two thirds of the time yours lasts, from
+        -- the moment it came: until 50 seconds after your cast.
+        local before = Unreported(ns, "Demoralizing Shout")
+        w:advance(3.7)
+        eq(w:icon("ActionButton1"), "cross", "49.5 seconds")
+        w:advance(1)
+        eq(w:icon("ActionButton1"), "check", "50.5 seconds: no longer counted on")
+        w:advance(1)
+        eq(Unreported(ns, "Demoralizing Shout"), before, "nothing is waited for at the end of theirs")
+        eq(Taken(ns), 1)
+    end
+    Clean(w)
+end)
+
+test("taken over: what their copy was read to last before the fight is what it is counted on for", function()
+    local w, ns, boar, warrior = Party({ groupCasts = "secret" }, DEMO, REND)
+    warrior.lasts = { ["Demoralizing Shout"] = 20 }
+    w:partyCast(warrior, DEMO) -- before the fight: theirs is read off the boar
+    w:advance(0.3)
+    eq(ns.db.report.others.read, 1)
+    w:removeAura(boar, "Demoralizing Shout")
+    w:advance(0.3)
+    Open(w)
+    local wolf = w:addMob("Wolf", { engaged = true })
+    w:showPlate(wolf)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { boar } })
+    w:advance(10)
+    -- Theirs takes the place of yours, and runs out 30 seconds after your
+    -- cast. It reaches the wolf as well.
+    w:partyCast(warrior, DEMO, { hits = { boar, wolf } })
+    w:advance(34.7)
+    eq(w:icon("ActionButton1"), "partial", "44.7 seconds after yours: nothing says otherwise yet")
+    local before = Unreported(ns, "Demoralizing Shout")
+    w:advance(0.6)
+    eq(w:icon("ActionButton1"), "check", "theirs was over 15 seconds ago: nothing holds the X")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    if KindsTold() then
+        eq(ns.db.report.others.taken, 1, "yours did make way for theirs")
+        eq(ns.db.report.others.spread, 0, "nor is theirs put on the wolf: it would be over there too")
+        check(Last(ns.db.report.others.lines):find("and for over by now", 1, true), Last(ns.db.report.others.lines))
+        eq(Unreported(ns, "Demoralizing Shout"), before, "an ending that was not there to report is not held against the skill")
+    end
+    Clean(w)
+end)
+
+test("taken over: an effect of yours that went early with nothing coming in its place is not taken for someone else's", function()
+    local w, ns, boar = Rivalry()
+    w:cast(DEMO)
+    w:advance(10)
+    w:removeAura(boar, "Demoralizing Shout") -- taken off the boar, and nothing comes in its place
+    w:advance(10)
+    Stranger(w, boar, 1) -- an effect of nobody in your group comes, and nothing goes with it
+    w:advance(24.5)
+    eq(w:icon("ActionButton1"), "cross", "as before: the game does not say what went")
+    local before = Unreported(ns, "Demoralizing Shout")
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), "check", "45.3 seconds: due, and not held")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    eq(Taken(ns), nil)
+    if KindsTold() then
+        eq(Unreported(ns, "Demoralizing Shout"), before + 1, "its ending went unreported, and that counts as before")
+    end
+    Clean(w)
+end)
+
+test("taken over: an effect coming in place of another while yours ends on time takes nothing over", function()
+    local w, ns, boar = Rivalry()
+    w:cast(DEMO)
+    w:advance(20)
+    Stranger(w, boar, 1)
+    w:advance(1)
+    Stranger(w, boar, 2) -- an effect of nobody in your group comes as another goes
+    w:advance(23.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), "check", "yours ran out on time and said so")
+    eq(Taken(ns), nil)
+
+    -- Nor does that moment answer for an effect of yours put there after it.
+    w:cast(DEMO)
+    w:advance(10)
+    w:removeAura(boar, "Demoralizing Shout")
+    w:advance(34.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), "check", "that moment came before this shout")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    eq(Taken(ns), nil)
+    Clean(w)
+end)
+
+test("taken over: an effect going in the moment a cast of yours lands made way for that cast", function()
+    local w, ns, boar = Rivalry()
+    w:cast(DEMO)
+    w:advance(20)
+    -- Yours goes in the very moment your Rend lands: what came is your Rend,
+    -- not someone else's shout.
+    w:removeAura(boar, "Demoralizing Shout")
+    w:cast(REND)
+    w:advance(24.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), "check", "45.3 seconds: due, and nothing stands in for it")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    eq(Taken(ns), nil)
+    Clean(w)
+end)
+
+test("taken over: one new effect coming answers for one of yours going, the first to come due", function()
+    local saved = Proven()
+    saved.spells = { ["Thunder Clap"] = { shared = true } }
+    local w, ns, boar, warrior = Party({ groupCasts = "secret", saved = saved }, DEMO, CLAP, REND)
+    Open(w)
+    w:cast(DEMO) -- lasts 45 seconds
+    w:advance(16)
+    w:cast(CLAP) -- lasts 30: due a second after the shout
+    w:advance(14)
+    w:partyCast(warrior, DEMO) -- theirs takes the place of your shout
+    w:advance(1)
+    w:removeAura(boar, "Thunder Clap") -- and your Thunder Clap is taken off, with nothing in its place
+    w:advance(14.8)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "45.8 seconds after your shout: theirs took its place")
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "check", "Thunder Clap is due as well, and no such moment is left for it")
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "check")
+    if KindsTold() then
+        eq(Taken(ns), 1)
+        eq(Booked(ns, "Thunder Clap"), nil)
+    end
+    Clean(w)
+end)
+
+test("taken over: theirs is taken to be on the other enemies that reported an effect coming in that moment", function()
+    local w, ns, boar, warrior = Rivalry()
+    local wolf = w:addMob("Wolf", { engaged = true })
+    w:showPlate(wolf)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { boar } }) -- the wolf was too far off for yours
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "partial", "the wolf does not have it")
+    w:advance(19)
+    w:partyCast(warrior, DEMO, { hits = { boar, wolf } })
+    w:applyBuff("Renew", 15, false) -- and in that moment a buff comes on you
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "partial", "nothing says yet that theirs reached the wolf")
+    w:advance(24.3)
+    eq(w:icon("ActionButton1"), KindsTold() and "partial" or "check",
+        "45.3 seconds: the boar's is held, and nothing is known of the wolf")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check",
+        "45.8 seconds: theirs came on both, and is counted on until 50 seconds after yours")
+    local theirs = 0
+    for _, effect in ipairs(ns.Tracker:Describe(ns.Now())) do
+        if effect.name == "Demoralizing Shout" and effect.how == "another player's" then
+            theirs = theirs + 1
+        end
+    end
+    eq(theirs, KindsTold() and 2 or 0, "the boar's and the wolf's, and none on you: you are no enemy of yours")
+    w:advance(4)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "49.8 seconds")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "50.8 seconds")
+    if KindsTold() then
+        eq(ns.db.report.others.taken, 1)
+        eq(ns.db.report.others.spread, 1, "on one more enemy")
+        check(Last(ns.db.report.others.lines):find("also on 1 more of the enemies", 1, true),
+            Last(ns.db.report.others.lines))
+        w:slash("debug")
+        check(w:drain():find("An effect of yours found to have made way for someone else's: 1, and theirs taken to "
+            .. "be on 1 more enemies with it.", 1, true), "/se debug says so")
+    end
+    Clean(w)
+end)
+
+test("taken over: an enemy whose report in that moment was your own cast landing does not carry theirs", function()
+    local w, ns, boar, warrior = Rivalry()
+    local wolf = w:addMob("Wolf", { engaged = true })
+    w:showPlate(wolf)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { boar } })
+    w:advance(20)
+    w:target(wolf)
+    w:advance(0.3)
+    -- In one moment: theirs takes the place of yours on the boar, and your
+    -- Rend lands on the wolf.
+    w:partyCast(warrior, DEMO, { hits = { boar } })
+    w:cast(REND)
+    w:advance(25.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "partial" or "check",
+        "theirs is on the boar, and nothing of it on the wolf")
+    if KindsTold() then
+        eq(ns.db.report.others.spread, 0)
+    end
+    Clean(w)
+end)
+
+test("taken over: an effect each caster has their own of, or one that stacks, is never taken for someone else's", function()
+    local w, ns, boar = Party({ groupCasts = "secret" }, REND, SUNDER, DEMO, BLOCK)
+    Open(w)
+    w:cast(REND) -- lasts 21 seconds
+    w:advance(15)
+    Stranger(w, boar, 1)
+    w:advance(0.5)
+    Stranger(w, boar, 2)
+    w:advance(0.5)
+    w:removeAura(boar, "Rend")
+    w:advance(4.5)
+    eq(w:icon("ActionButton1"), "cross", "20.5 seconds")
+    w:advance(0.8)
+    eq(w:icon("ActionButton1"), "check", "21.3 seconds: another's Rend never takes the place of yours")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    eq(Taken(ns), nil)
+    eq(ns.Heir("Rend"), nil)
+    eq(ns.Heir("Sunder Armor"), nil, "every caster adds to the one that is there")
+    eq(ns.Heir("Shield Block"), nil, "nobody else's is ever on you")
+    local lasts, wide = ns.Heir("Demoralizing Shout")
+    eq(lasts, 30)
+    eq(wide, true)
+    Clean(w)
+end)
+
+test("taken over: a buff of yours on you that another warrior's took the place of", function()
+    local w, ns, boar, warrior = Party({ groupCasts = "secret" }, RAGING, REND)
+    Open(w)
+    w:cast(RAGING) -- lasts 3 minutes
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(88)
+    Stranger(w, boar, 1)
+    w:advance(1)
+    w:partyCast(warrior, RAGING) -- theirs takes the place of yours, and is counted on for 2 minutes
+    Stranger(w, boar, 2) -- and in that moment an effect comes on the boar as another goes
+    w:advance(90.3)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "180.3 seconds after yours")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "180.8 seconds")
+    local shouts = 0
+    for _, effect in ipairs(ns.Tracker:Describe(ns.Now())) do
+        if effect.name == "Raging Shout" then
+            shouts = shouts + 1
+        end
+    end
+    eq(shouts, KindsTold() and 1 or 0, "theirs on you, and nothing of it on the boar")
+    if KindsTold() then
+        w:advance(29)
+        eq(w:icon("ActionButton1"), "cross", "209.8 seconds")
+        w:advance(1)
+        eq(w:icon("ActionButton1"), "check", "210.8 seconds")
+        check(Last(ns.db.report.others.lines):find("Raging Shout on you", 1, true), Last(ns.db.report.others.lines))
+    end
+    Clean(w)
+end)
+
+test("taken over: when more such moments came than are kept, none is taken for someone else's", function()
+    for _, count in ipairs({ 7, 8 }) do
+        local w, ns, boar, warrior = Rivalry()
+        w:cast(DEMO)
+        w:advance(19.5)
+        Stranger(w, boar, 0)
+        w:advance(0.5)
+        for i = 1, count do
+            Stranger(w, boar, i)
+            w:advance(0.5)
+        end
+        w:partyCast(warrior, DEMO)
+        w:advance(45.8 - 20 - 0.5 * count)
+        eq(w:icon("ActionButton1"), (count == 7 and KindsTold()) and "cross" or "check",
+            count .. " other moments: the first one since yours " .. (count == 7 and "is still kept" or "was dropped"))
+        Clean(w)
+    end
+end)
+
+test("taken over: an effect held while it is settled whether theirs took its place does not count as about to run out", function()
+    local saved = Proven()
+    saved.early = 2
+    local w, ns, boar, warrior = Rivalry({ saved = saved })
+    w:cast(DEMO)
+    w:advance(20)
+    w:partyCast(warrior, DEMO)
+    w:advance(22)
+    eq(w:icon("ActionButton1"), "cross", "42 seconds")
+    w:advance(1.5)
+    eq(w:icon("ActionButton1"), "check", "43.5 seconds: yours is about to run out, and you asked to be told early")
+    w:advance(1.8)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "45.3 seconds: held, and not about to run out")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "45.8 seconds: theirs, until 50")
+    w:advance(2.5)
+    eq(w:icon("ActionButton1"), "check", "48.3 seconds: theirs is about to run out")
+    Clean(w)
+end)
+
+
+test("taken over: a new effect coming after yours was due did not take its place", function()
+    local w, ns, boar = Rivalry()
+    w:cast(DEMO)
+    w:advance(10)
+    w:removeAura(boar, "Demoralizing Shout") -- taken off the boar, and nothing comes in its place
+    w:advance(20)
+    Stranger(w, boar, 1)
+    w:advance(15.35)
+    -- 45.35 seconds: an effect comes as another goes, after yours was due,
+    -- and too late to be taken for its ending
+    Stranger(w, boar, 2)
+    w:advance(0.45)
+    eq(w:icon("ActionButton1"), "check", "45.8 seconds")
+    eq(Taken(ns), nil)
+    Clean(w)
+end)
+
+test("taken over: a cast of someone in your group that the game names answers for what went in its moment", function()
+    local saved = Proven()
+    saved.spells = { ["Thunder Clap"] = { shared = true } }
+    local w, ns, boar, warrior = Party({ saved = saved }, DEMO, CLAP, REND)
+    Open(w)
+    w:cast(CLAP) -- lasts 30 seconds
+    w:advance(1)
+    w:cast(DEMO)
+    w:advance(14)
+    w:partyCast(warrior, DEMO) -- named: theirs is followed, and it took the place of your shout
+    w:advance(1)
+    w:removeAura(boar, "Thunder Clap") -- your Thunder Clap is taken off, with nothing in its place
+    w:advance(14.3)
+    eq(w:icon("ActionButton2"), "check", "30.3 seconds: that moment was their shout's, and is no one else's")
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "check")
+    eq(w:icon("ActionButton1"), "cross", "their shout, followed as before")
+    eq(Taken(ns), nil)
+    Clean(w)
+end)
+test("taken over: an enemy whose books hold the skill keeps what they hold", function()
+    local w, ns, boar, warrior = Rivalry()
+    local wolf = w:addMob("Wolf", { engaged = true })
+    w:showPlate(wolf)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { boar } })
+    w:advance(20)
+    w:partyCast(warrior, DEMO, { hits = { boar, wolf } }) -- theirs on both
+    w:advance(5)
+    w:cast(DEMO, { hits = { wolf } }) -- yours on the wolf again, 25 seconds after the first
+    w:advance(20.8)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "partial", "45.8 seconds: theirs on the boar, yours on the wolf")
+    w:advance(5)
+    eq(w:icon("ActionButton1"), "partial",
+        "50.8 seconds: theirs is over on the boar, and yours is on the wolf until 70")
+    Clean(w)
+end)
+
+test("taken over: a cast of yours landing just as yours is due does not stand for its ending", function()
+    local w, ns, boar, warrior = Rivalry()
+    w:cast(DEMO)
+    w:advance(20)
+    w:partyCast(warrior, DEMO)
+    w:advance(25)
+    -- Your Rend lands just as your shout is due. The report says an effect
+    -- was added, and nothing went: it is the Rend, and no ending.
+    w:cast(REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "45.3 seconds")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check", "45.8 seconds: theirs")
+    if KindsTold() then
+        eq(Taken(ns), 1)
+    end
+    Clean(w)
+end)
+
 return tests
