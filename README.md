@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.31 is an early draft. It loads and draws its icons in the real
+Version 0.5.32 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.31."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.32."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -1146,6 +1146,42 @@ what the settings panel
 found out about this client: which of the game's controls it kept, which fonts
 it had to replace, which labels were a tight fit, how much room the Options
 window gave the page, and which skills the game had no picture for.
+
+Since 0.5.32 the record also holds two things the addon only looks at, and
+that change no icon yet.
+
+- **The game's own display of a unit's effects** (`display`). Since 12.1 the
+  game has frames of its own that show the effects on a unit: an addon says
+  which unit and which effects, by spell id, and the game shows or hides each
+  slot itself, in a fight as well, without ever telling the addon what is
+  there. If those slots show exactly when your skills' effects are on your
+  target, the red X could one day be drawn by the game, and be right in a
+  fight whoever put the effect there. So the addon makes one for your target,
+  where nothing of it can be seen or pointed at, with two slots for each skill
+  on your bars that leaves its effect on one enemy: one for your own copy and
+  one for anyone's. Out of a fight, where both can be read, it sets each slot
+  against what it reads on your target itself. The record says whether the
+  game let it be made (`made`), how many slots it took (`slots`) and refused
+  (`refused`, with `why`), whether a slot can be pointed at (`mouse`, which
+  should say "off"), whether the bar for a full set of stacks was made (`bar`),
+  how often slot and reading agreed (`agree`) and differed (`differ`), the same
+  for the bar of an effect that stacks (`stacksAgree`, `stacksDiffer`), how
+  often there was nothing to compare (`unread`), the spell ids each skill's
+  slots go by (`skills`), how often the display took word of a new target in a
+  fight and out of one (`retarget`), and a line for each disagreement
+  (`lines`). In a fight its slots are not touched at all: the game closes them
+  to addons then.
+- **Notices of an enemy's stats changing** (`stats`). The game sends a notice
+  when a unit's attack speed, attack power or armor changes, and some effects
+  change exactly those: Thunder Clap slows attacks, Demoralizing Shout lowers
+  attack power, Sunder Armor takes armor away. For each of the three, the
+  record counts the notices that came in a fight and out of one, through which
+  name of the unit, whether the game let the value be read (and which way it
+  went where it did), what the enemy's own report of that moment said, and
+  whether it was the moment of a cast of yours or of someone in your group,
+  with a line for each of the last 20. Your own casts in a fight are counted
+  next to them (`casts`), as is whether the game said stats were kept secret
+  just then (`restricted`).
 
 ## Known limitations
 

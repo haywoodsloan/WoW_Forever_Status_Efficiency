@@ -940,6 +940,7 @@ local function OnAuraChange(token, shape, came, went, fresh)
         counts.sameFrame = counts.sameFrame + 1
         return
     end
+    ns.StatReport(token, now, came, went, fresh) -- for a stat notice of the same moment
     local kind = TokenKind(token)
     local count = counts[kind]
     local secret = ns.AurasSecret()
@@ -1895,6 +1896,192 @@ for i = 1, #plateTokens do
     saying[plateTokens[i]] = ns.WatchCombat(plateTokens[i], CombatSaid) or nil
 end
 ns.saying = saying
+
+--------------------------------------------------------------------------------
+-- Stat notices (only looked at, since 0.5.32)
+--
+-- In a fight the game hides what is on an enemy, and which skill someone in
+-- your group used, so someone else's copy of one of your effects on an enemy
+-- that never carried yours is not seen at all (see "Taken over" in
+-- Tracker.lua). Some effects change what the game sends notices of besides:
+-- a slow the enemy's attack speed (Thunder Clap), a shout its attack power
+-- (Demoralizing Shout), a sunder its armor (see ns.WatchStats). Whether a
+-- client sends those for enemies in a fight, and whether it lets the values
+-- be read then, is not documented. So for now they are only counted in the
+-- saved report, together with what came in the same moment: the enemy's own
+-- change report, a cast of yours, a cast by someone in your group. Nothing
+-- here changes an icon.
+--------------------------------------------------------------------------------
+
+do
+    local STAT_WORDS = { speed = "attack speed", power = "attack power", armor = "armor" }
+    local ORDER = { "speed", "power", "armor" }
+    -- What the enemy's own change report of that moment said.
+    local WITH = {
+        added = "as an effect was added there",
+        renewed = "as an effect was renewed there",
+        came = "as an effect came there",
+        went = "as an effect went from there",
+        both = "as effects came and went there",
+        unsaid = "as its effects changed",
+        several = "as more than one change was reported there",
+        none = "with no change reported in its effects",
+    }
+    local waiting = {} -- the notices of a moment, counted once it is over
+    local reportsAt = {} -- unit token -> { when, said } of its last change report
+    local castAt = {} -- { when, name } of your last cast
+    local groupAt -- when someone in your group last cast
+    local values = {} -- unit token -> { key, [what] = value }: the last plain value read
+
+    local function Stats()
+        local journal = Journal()
+        local stats = journal.stats
+        if type(stats) ~= "table" then
+            stats = { casts = {}, lines = {}, restricted = { fight = {}, calm = {} } }
+            for i = 1, #ORDER do
+                stats[ORDER[i]] = { fight = {}, calm = {}, values = {}, moves = {}, with = {}, mine = {}, group = 0 }
+            end
+            journal.stats = stats
+        end
+        return stats
+    end
+
+    local function Bump(tbl, field)
+        tbl[field] = (tbl[field] or 0) + 1
+    end
+
+    local function OnStat(token, what)
+        local now = ns.Now()
+        local fight = ns.AurasSecret()
+        local stats = Stats()
+        local when = fight and "fight" or "calm"
+        Bump(stats[what][when], TokenKind(token))
+        local secret = ns.StatsSecret()
+        Bump(stats.restricted[when], (secret == true and "yes") or (secret == false and "no") or "unknown")
+        if not fight or token == "player" then
+            return
+        end
+        local key = ns.Exists(token) and ns.UnitKey(token)
+        if not key then
+            return
+        end
+        local state, value = ns.ReadStat(token, what)
+        local last = values[token]
+        if not last or last.key ~= key then
+            last = { key = key }
+            values[token] = last
+        end
+        local before = last[what]
+        last[what] = value -- (nil where it was not read)
+        waiting[#waiting + 1] = { token = token, key = key, what = what, when = now, state = state, value = value,
+            before = before }
+    end
+
+    local function Heard(token, what)
+        Guard(OnStat, token, what)
+    end
+
+    for i = 1, #MAIN_TOKENS do
+        ns.WatchStats(MAIN_TOKENS[i], Heard)
+    end
+    for i = 1, #plateTokens do
+        ns.WatchStats(plateTokens[i], Heard)
+    end
+    ns.WatchStats("player", Heard)
+
+    --- The unit behind a token reported that its effects changed (see
+    --- OnAuraChange): kept for a stat notice of the same moment.
+    function ns.StatReport(token, now, came, went, fresh)
+        local said = (came == nil and "unsaid") or (not came and "went") or (went and "both")
+            or (fresh == true and "added") or (fresh == false and "renewed") or "came"
+        local last = reportsAt[token]
+        if last and last.when == now then
+            if last.said ~= said then
+                last.said = "several"
+            end
+            return
+        end
+        reportsAt[token] = { when = now, said = said }
+    end
+
+    --- You cast a spell. Those cast in a fight are counted, to set against
+    --- the notices that came in the moment of one.
+    function ns.StatCast(name, now)
+        castAt = { when = now, name = name }
+        if ns.AurasSecret() then
+            Bump(Stats().casts, name)
+        end
+    end
+
+    --- Someone in your group cast something.
+    function ns.StatGroup(now)
+        groupAt = now
+    end
+
+    local function Told(notice)
+        local mine = castAt.when == notice.when and castAt.name or nil
+        local group = not mine and groupAt == notice.when
+        local entry = Stats()[notice.what]
+        Bump(entry.with, notice.said or "none")
+        Bump(entry.values, notice.state or "none")
+        local number = notice.state == "plain" and type(notice.before) == "number"
+        if number then
+            Bump(entry.moves, (notice.value > notice.before and "up") or (notice.value < notice.before and "down")
+                or "same")
+        end
+        if mine then
+            Bump(entry.mine, mine)
+        elseif group then
+            entry.group = entry.group + 1
+        end
+        local value
+        if number then
+            value = format("the value went from %.4g to %.4g", notice.before, notice.value)
+        elseif notice.state == "plain" then
+            value = format("the value was %.4g", notice.value)
+        elseif notice.state == "secret" then
+            value = "the value was kept secret"
+        else
+            value = "the value could not be read"
+        end
+        Keep(Stats().lines, format("%s %s of %s changed in a fight, %s%s; %s", Stamp(notice.when),
+            STAT_WORDS[notice.what], Named(notice.key), WITH[notice.said or "none"],
+            (mine and (", in the moment of your " .. mine)) or (group and ", in the moment of a cast by someone in "
+            .. "your group") or "", value))
+    end
+
+    --- Counts the notices of moments that are over. A change is noticed under
+    --- every name its unit goes by, and counted once; the report the unit
+    --- sent in that moment may have come before the notice or after it.
+    function ns.SettleStats(now)
+        if #waiting == 0 then
+            return
+        end
+        local kept, settled, order = {}, {}, {}
+        for i = 1, #waiting do
+            local notice = waiting[i]
+            if notice.when >= now then
+                kept[#kept + 1] = notice
+            else
+                local report = reportsAt[notice.token]
+                local said = report and report.when == notice.when and report.said or nil
+                local id = notice.key .. "\n" .. notice.what .. "\n" .. notice.when
+                local first = settled[id]
+                if first then
+                    first.said = first.said or said
+                else
+                    notice.said = said
+                    settled[id] = notice
+                    order[#order + 1] = notice
+                end
+            end
+        end
+        waiting = kept
+        for i = 1, #order do
+            Told(order[i])
+        end
+    end
+end
 
 -- What the client allowed the last time we looked, for /se debug: at an enemy's
 -- debuffs, and under `buffs` at your own buffs.
@@ -3274,6 +3461,7 @@ local function Landed(unit, castID, spellID, mustBeSent)
     if not info then
         return
     end
+    ns.StatCast(info.name, now)
     -- What goes into the books is what is followed: that is every spell with
     -- an icon, and one left without because its effect is over at once.
     local _, area, duration, source, kind, tracked = Spells:Tracking(info)
@@ -3622,6 +3810,7 @@ do
 end
 
 local function GroupCast(token, spellID)
+    ns.StatGroup(ns.Now())
     Guard(OnGroupCast, token, spellID)
 end
 
@@ -3630,6 +3819,257 @@ for i = 1, #ns.partyTokens do
 end
 for i = 1, #ns.raidTokens do
     ns.WatchCasts(ns.raidTokens[i], GroupCast)
+end
+
+--------------------------------------------------------------------------------
+-- The game's own display (only looked at, since 0.5.32)
+--
+-- In a fight the game keeps what is on an enemy from addons, and the icons go
+-- by what was cast and what was heard instead. The game's own display of a
+-- unit's effects (see ns.MakeDisplay) is not kept in the dark: the game
+-- itself shows or hides each of its slots, in a fight as well, by the spell
+-- ids it was given. If its slots show exactly when your skills' effects are
+-- on your target, the red X could one day be drawn by the game, and be right
+-- in a fight whoever put the effect there and however it was cast.
+--
+-- For now it is only looked at, out of a fight, where both can be read. Each
+-- skill on the bars that leaves its effect on one enemy gets two slots: one
+-- for your own copy, one for anyone's. The spell ids are the skill's own and
+-- those its effect has been read under. Every quarter of a second the slots
+-- are set against what the addon itself reads on your target, and an answer
+-- counts once both have stayed the same for a moment, since the game takes a
+-- frame to catch up. For an effect that stacks, the bar on the slot (shown
+-- only while it is on in full) is set against the stacks read. What is seen
+-- goes into the saved report, with a line for each disagreement. Nothing here
+-- changes an icon, and nothing is said in chat: a problem in here is only
+-- kept in the report.
+--------------------------------------------------------------------------------
+
+do
+    local LOOK = 0.25 -- seconds between looks
+    local GATHER = 2 -- seconds between looks at the bars for skills to give slots
+    local SETTLED = 0.3 -- how long both answers must have stayed the same to count
+    local MOST_SKILLS = 24
+    local WHOSE = { "yours", "anyone's" }
+    local nextLook, nextGather = 0, 0
+    local skills = {} -- name -> { ids = set, most, slots } for the skills given slots
+    local skillCount = 0
+    local last = {} -- slot key -> { key, state, since, counted }
+
+    local function Display()
+        local journal = Journal()
+        local report = journal.display
+        if type(report) ~= "table" then
+            report = {
+                made = "not yet", slots = 0, refused = 0,
+                agree = 0, differ = 0, unread = 0, stacksAgree = 0, stacksDiffer = 0,
+                retarget = { calm = { took = 0, refused = 0 }, fight = { took = 0, refused = 0 } },
+                skills = {}, lines = {},
+            }
+            journal.display = report
+        end
+        return report
+    end
+
+    --- A skill's own counts, made again where the report was cleared since.
+    local function Tally(report, name)
+        local tally = report.skills[name]
+        if not tally then
+            tally = { agree = 0, differ = 0 }
+            report.skills[name] = tally
+        end
+        return tally
+    end
+
+    local function IdList(set)
+        local list = {}
+        for id in pairs(set) do
+            list[#list + 1] = id
+        end
+        table.sort(list)
+        return table.concat(list, ", ")
+    end
+
+    --- Gives a skill its two slots, or brings them up to date.
+    local function Slots(report, name, skill)
+        for i = 1, #WHOSE do
+            local key = WHOSE[i] .. " " .. name
+            local ok, why = ns.DisplaySlot(key, skill.ids, WHOSE[i] == "anyone's", skill.most)
+            if ok then
+                if not skill.slots then
+                    report.slots = report.slots + 1
+                    local mouse, bar = ns.DisplaySlotMade(key)
+                    report.mouse = report.mouse or mouse
+                    if skill.most then
+                        report.bar = report.bar or bar or "made"
+                    end
+                end
+            else
+                report.refused = report.refused + 1
+                report.why = report.why or why
+            end
+            last[key] = nil
+        end
+        skill.slots = true
+        Tally(report, name).ids = IdList(skill.ids)
+    end
+
+    --- The skills on the bars that leave their effect on one enemy.
+    local function Gather(report)
+        for i = 1, #entries do
+            local info = entries[i].info
+            if info and not entries[i].broken then
+                local tracked, area, _, _, kind = Spells:Tracking(info)
+                local name = info.name
+                local skill = skills[name]
+                if tracked and not area and kind == "debuff" and (skill or skillCount < MOST_SKILLS) then
+                    local most = Spells:Stacking(info)
+                    if not skill then
+                        skill = { ids = { [info.id] = true } }
+                        skills[name] = skill
+                        skillCount = skillCount + 1
+                    end
+                    -- Whether another player's copy counts for it: which of
+                    -- its two slots the icon would go by.
+                    Tally(report, name).anyone = Spells:Shared(info) and true or nil
+                    if not skill.slots or skill.most ~= most then
+                        skill.most = most
+                        Slots(report, name, skill)
+                    end
+                end
+            end
+        end
+    end
+
+    --- Takes in the spell ids your target's effects are there under, for the
+    --- skills of their names. A slot given new ids starts over.
+    local function Learn(report, read)
+        if not read then
+            return
+        end
+        for name, skill in pairs(skills) do
+            local found = read[name]
+            if found then
+                local grown = false
+                for id in pairs(found.ids) do
+                    if not skill.ids[id] then
+                        skill.ids[id] = true
+                        grown = true
+                    end
+                end
+                if grown then
+                    Slots(report, name, skill)
+                end
+            end
+        end
+    end
+
+    local function Yes(value)
+        return value and "there" or "not there"
+    end
+
+    --- Sets one slot against what the addon read, once both have settled.
+    local function Compare(report, now, key, name, skill, whose, read)
+        local slotKey = whose .. " " .. name
+        local shown, stacked = ns.DisplayShown(slotKey)
+        local found = read and read[name]
+        local full = skill.most and found and found.stacks >= skill.most or false
+        local state = format("%s %s %s %s", tostring(read and found ~= nil), tostring(shown), tostring(full),
+            tostring(stacked))
+        local seen = last[slotKey]
+        if not seen or seen.key ~= key or seen.state ~= state then
+            last[slotKey] = { key = key, state = state, since = now }
+            return
+        end
+        if seen.counted or now - seen.since < SETTLED then
+            return
+        end
+        seen.counted = true
+        if not read or shown == nil then
+            report.unread = report.unread + 1
+            return
+        end
+        local tally = Tally(report, name)
+        local there = found ~= nil
+        if there == shown then
+            report.agree = report.agree + 1
+            tally.agree = tally.agree + 1
+        else
+            report.differ = report.differ + 1
+            tally.differ = tally.differ + 1
+            Keep(report.lines, format("%s %s, %s, on %s: the addon read it %s, the game's slot was %s (spell ids %s; "
+                .. "read under %s)", Stamp(now), name, whose, Named(key), Yes(there), shown and "showing" or "hidden",
+                IdList(skill.ids), found and IdList(found.ids) or "none"))
+        end
+        if skill.most and there and shown and stacked ~= nil then
+            if full == stacked then
+                report.stacksAgree = report.stacksAgree + 1
+            else
+                report.stacksDiffer = report.stacksDiffer + 1
+                Keep(report.lines, format("%s %s, %s, on %s: on %d of %d times, and the bar for all of them was %s",
+                    Stamp(now), name, whose, Named(key), found.stacks, skill.most, stacked and "showing" or "hidden"))
+            end
+        end
+    end
+
+    local function Look(now)
+        local report = Display()
+        if report.made == "not yet" then
+            local made, why = ns.MakeDisplay()
+            report.made = made and "yes" or ("no: " .. tostring(why))
+        end
+        if report.made ~= "yes" then
+            return
+        end
+        if now >= nextGather then
+            nextGather = now + GATHER
+            Gather(report)
+        end
+        if not ns.DisplayShowing() or not Attackable("target") then
+            ns.Wipe(last)
+            return
+        end
+        local key = ns.UnitKey("target")
+        if not key then
+            return
+        end
+        local mine, all = ns.ReadAuraSpells("target", false), ns.ReadAuraSpells("target", true)
+        Learn(report, mine)
+        Learn(report, all)
+        for name, skill in pairs(skills) do
+            Compare(report, now, key, name, skill, "yours", mine)
+            Compare(report, now, key, name, skill, "anyone's", all)
+        end
+    end
+
+    --- Runs with every pass of the loop, and looks now and then.
+    function ns.WatchDisplay(now)
+        if now < nextLook or ns.AurasSecret() then
+            return
+        end
+        nextLook = now + LOOK
+        local ok, err = pcall(Look, now)
+        if not ok then
+            local report = Display()
+            report.problem = report.problem or tostring(err):sub(1, 200)
+        end
+    end
+
+    --- Your target changed: the display is told to look again, which it does
+    --- not do by itself. Whether it took the word is counted, in a fight and
+    --- out of one, since that is what it would need in a fight.
+    function ns.DisplayTargetChanged()
+        local took = ns.DisplayRetarget()
+        if took == nil then
+            return
+        end
+        local counts = Display().retarget[ns.AurasSecret() and "fight" or "calm"]
+        if took then
+            counts.took = counts.took + 1
+        else
+            counts.refused = counts.refused + 1
+        end
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -3665,12 +4105,14 @@ local function Tick()
     if not enabled then
         return worked -- the settings panel is open: the bars are read, and nothing is shown
     end
+    ns.SettleStats(now)
     if (stateDirty and now >= lastRefresh + 0.05) or now >= lastRefresh + ns.db.interval then
         stateDirty = false
         lastRefresh = now
         Refresh(now)
         worked = true
     end
+    ns.WatchDisplay(now)
     return worked
 end
 
@@ -3805,6 +4247,7 @@ function handlers.PLAYER_TARGET_CHANGED()
     ns.TokenChanged("target")
     Reassigned("target")
     stateDirty = true
+    ns.DisplayTargetChanged()
 end
 
 --- The people in your group changed, and with them whom each party or raid

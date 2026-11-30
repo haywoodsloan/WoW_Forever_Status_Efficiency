@@ -120,7 +120,7 @@ local function World(options)
     w:addSpell(CLAP, {
         name = "Thunder Clap", harmful = false, helpful = false,
         description = "Blasts nearby enemies, slowing their attacks by 10% for 30 sec.",
-        effect = { area = true, duration = 30 },
+        effect = { area = true, duration = 30, stat = "speed" },
     })
 
     -- Spells that leave a buff on you.
@@ -177,13 +177,13 @@ local function World(options)
         name = "Sunder Armor", harmful = true,
         description = "Sunders the target's armor, reducing it by 180 per Sunder Armor and causes a high amount "
             .. "of threat. Can be applied up to 5 times. Lasts 30 sec.",
-        effect = { duration = 30, shared = true, stacks = 5 },
+        effect = { duration = 30, shared = true, stacks = 5, stat = "armor" },
     })
     w:addSpell(DEMO, {
         -- One of the well known area debuffs, by its id.
         name = "Demoralizing Shout", harmful = false, helpful = false,
         description = "Reduces the melee attack power of all enemies within 10 yards by 86 for 45 sec.",
-        effect = { area = true, duration = 45, shared = true },
+        effect = { area = true, duration = 45, shared = true, stat = "power" },
     })
     w:addSpell(ROAR, {
         -- An area debuff that stacks. It borrows the id of a well known one.
@@ -21048,6 +21048,293 @@ test("taken over: a cast of yours landing just as yours is due does not stand fo
     if KindsTold() then
         eq(Taken(ns), 1)
     end
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- The game's own display, only looked at (since 0.5.32)
+--------------------------------------------------------------------------------
+
+--- What the addon saw of the game's own display this session.
+local function Display(ns)
+    return ns.db.report.display
+end
+
+--- Sunder Armor and Rend on the bars, a boar targeted, and the game's own
+--- display as `how` has it ("works", "blind", or nil for none).
+local function Displayed(how, options)
+    options = options or {}
+    options.auraDisplay = how
+    local w, ns, boar = Sundering(options)
+    w:advance(1)
+    return w, ns, boar
+end
+
+test("display: where the game has no display of its own, the saved report says so and nothing else changes", function()
+    local w, ns, boar = Displayed(nil)
+    check(Display(ns).made:find("^no: the game refused"), Display(ns).made)
+    eq(Display(ns).slots, 0)
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "cross", "Rend is on the boar")
+    eq(Display(ns).agree + Display(ns).differ, 0, "nothing to set anything against")
+    Clean(w)
+end)
+
+test("display: out of a fight, a slot shows exactly when the addon reads your skill's effect on your target", function()
+    local w, ns, boar = Displayed("works")
+    local display = Display(ns)
+    eq(display.made, "yes")
+    eq(display.slots, 4, "yours and anyone's, for Sunder Armor and for Rend")
+    eq(display.refused, 0)
+    eq(display.mouse, "off", "a slot cannot be pointed at")
+    eq(display.skills["Rend"].ids, tostring(REND), "the skill's own spell id to begin with")
+    local before = display.agree
+    check(before >= 4, "nothing on the boar, and no slot showing: " .. before)
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(1)
+    eq(w:icon("ActionButton2"), "cross", "the icon goes by what the addon reads, as before")
+    check(display.agree >= before + 2, "Rend there, and both of its slots showing")
+    eq(display.differ, 0)
+    eq(#display.lines, 0)
+    w:removeAura(boar, "Rend")
+    w:advance(1)
+    eq(display.differ, 0, "and gone from both when it goes")
+    eq(display.skills["Rend"].differ, 0)
+    Clean(w)
+end)
+
+test("display: an effect there under another spell id is learned, and its slots then show it as well", function()
+    local w, ns, boar = Displayed("works")
+    w:applyAura(boar, "Rend", 21, true, 9100) -- another rank of it
+    w:advance(1.5)
+    local display = Display(ns)
+    eq(display.skills["Rend"].ids, REND .. ", 9100")
+    eq(display.differ, 0, "the slots were given the new id before they were set against anything")
+    check(display.skills["Rend"].agree >= 2, "both slots show it")
+    Clean(w)
+end)
+
+test("display: a slot that never shows is set down as a disagreement, with a line saying what was read", function()
+    local w, ns, boar = Displayed("blind")
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(1)
+    local display = Display(ns)
+    eq(display.made, "yes")
+    eq(display.differ, 2, "yours and anyone's, once each: the same answer is counted once")
+    check(display.lines[1]:find("Rend, yours, on .*: the addon read it there, the game's slot was hidden %(spell ids "
+        .. REND .. "; read under " .. REND .. "%)"), display.lines[1])
+    eq(w:icon("ActionButton2"), "cross", "the icon is the addon's own, as before")
+    w:advance(5)
+    eq(display.differ, 2, "nothing changed, and nothing more is counted")
+    Clean(w)
+end)
+
+test("display: for an effect that stacks, the bar on its slot shows only once it is on in full", function()
+    local w, ns, boar = Displayed("works")
+    local display = Display(ns)
+    eq(display.bar, "made")
+    for _ = 1, 2 do
+        w:applyAura(boar, "Sunder Armor", 30, true, SUNDER, nil, SUNDERED)
+    end
+    w:advance(1)
+    check(display.stacksAgree >= 2, "on twice: the bar for five is hidden on both slots")
+    local partly = display.stacksAgree
+    for _ = 1, 3 do
+        w:applyAura(boar, "Sunder Armor", 30, true, SUNDER, nil, SUNDERED)
+    end
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "cross", "on five times")
+    check(display.stacksAgree >= partly + 2, "and now the bar shows on both")
+    eq(display.stacksDiffer, 0)
+    eq(display.differ, 0)
+    Clean(w)
+end)
+
+test("display: someone else's copy shows in the slot for anyone's, and not in the one for yours", function()
+    local w, ns, boar, warrior = Party({ auraDisplay = "works" }, SUNDER, REND)
+    w:advance(1)
+    w:partyCast(warrior, SUNDER)
+    w:advance(1)
+    local display = Display(ns)
+    eq(display.differ, 0)
+    check(display.skills["Sunder Armor"].agree >= 2, "theirs read and shown for anyone's, nothing for yours")
+    eq(display.skills["Sunder Armor"].anyone, true, "theirs counts as yours would")
+    -- Someone outside the group, with another rank of it.
+    w:removeAura(boar, "Sunder Armor")
+    w:applyAura(boar, "Sunder Armor", 30, false, 9200, nil, { shared = true, stacks = 5, caster = "a stranger" })
+    w:advance(1.5)
+    eq(display.skills["Sunder Armor"].ids, SUNDER .. ", 9200", "the id it was read under on someone else's copy")
+    eq(display.differ, 0)
+    Clean(w)
+end)
+
+test("display: the game's slot catching up a moment late is not a disagreement", function()
+    local w, ns, boar = Displayed("works", { displayLag = 0.4 })
+    local display = Display(ns)
+    local before = display.agree
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(1.5)
+    w:removeAura(boar, "Rend")
+    w:advance(1.5)
+    eq(display.differ, 0)
+    check(display.agree >= before + 4, "there and gone, on both slots")
+    Clean(w)
+end)
+
+test("display: in a fight its slots are not touched, and a new target is passed on to it", function()
+    local w, ns, boar = Displayed("works")
+    w:cast(REND)
+    w:advance(1)
+    check(ns.InCombat(), "in a fight")
+    local wolf = w:addMob("Wolf", { engaged = true })
+    w:showPlate(wolf)
+    w:target(wolf)
+    w:advance(2)
+    local display = Display(ns)
+    eq(w.displayTouched, 0, "nothing asked of a slot in a fight")
+    eq(display.unread, 0, "nor set against anything")
+    eq(display.refused, 0, "nor given new ids")
+    eq(display.retarget.fight.took, 1, "the display took the new target")
+    eq(display.retarget.fight.refused, 0)
+    local calm = display.retarget.calm.took
+    w:leaveCombat()
+    w:target(boar)
+    w:advance(1)
+    eq(display.retarget.calm.took, calm + 1)
+    eq(display.differ, 0, "after the fight, the slots follow the boar again")
+    Clean(w)
+end)
+
+test("display: while the interface is hidden its slots are not set against anything", function()
+    local w, ns, boar = Displayed("blind")
+    w.env.UIParent:Hide()
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(2)
+    eq(Display(ns).differ, 0, "a display that is not on screen does not follow anything")
+    w.env.UIParent:Show()
+    w:advance(1)
+    eq(Display(ns).differ, 2)
+    Clean(w)
+end)
+
+test("display: once the saved report is cleared, it is begun again", function()
+    local w, ns, boar = Displayed("works")
+    ns.db.report = nil
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(1)
+    local display = Display(ns)
+    eq(display.problem, nil)
+    check(display.skills["Rend"].agree >= 2, "Rend there, and both of its slots showing")
+    eq(display.differ, 0)
+    Clean(w)
+end)
+
+test("display: nothing of it can be seen, and nothing is said of it in chat", function()
+    local w, ns = Displayed("works")
+    local holder
+    for _, frame in ipairs(w.frames) do
+        if frame.frameType == "AuraContainer" then
+            holder = frame.parent
+            eq(frame.points, nil, "the display is put nowhere")
+            eq(frame.preview, false, "nor does it show made-up effects in Edit Mode")
+            for _, slot in pairs(frame.slots) do
+                eq(slot.frame.points, nil, "nor is a slot")
+                eq(slot.frame.mouse, false, "and a slot cannot be pointed at")
+                eq(#slot.frame.textures, 0, "nor has it anything to draw")
+                if slot.bar then
+                    eq(slot.bar.points, nil, "nor has the bar on it a place")
+                end
+            end
+        end
+    end
+    check(holder, "the display was made")
+    eq(#holder.textures + #holder.strings, 0, "what it hangs off has nothing to draw")
+    eq(holder:GetWidth(), 1)
+    eq(w:drain(), "")
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Notices of an enemy's stats changing, only looked at (since 0.5.32)
+--------------------------------------------------------------------------------
+
+local function Stats(ns)
+    return ns.db.report.stats
+end
+
+test("stats: a client that sends no notices leaves nothing of them in the report", function()
+    local w, ns = Sundering()
+    w:cast(SUNDER)
+    w:advance(1)
+    eq(Stats(ns).casts["Sunder Armor"], 1, "your casts in a fight are counted, to set the notices against")
+    eq(next(Stats(ns).armor.fight), nil, "and there were none")
+    eq(#Stats(ns).lines, 0)
+    Clean(w)
+end)
+
+test("stats: an enemy's armor going down in a fight is counted, with the cast of that moment", function()
+    local w, ns = Sundering({ statNotices = "secret" })
+    w:cast(SUNDER)
+    w:advance(1)
+    local armor = Stats(ns).armor
+    eq(armor.fight.target, 1, "heard through your target's name")
+    eq(armor.mine["Sunder Armor"], 1, "in the moment of your Sunder Armor")
+    eq(armor.values.secret, 1, "the value kept secret in a fight")
+    eq(armor.with[KindsTold() and "added" or "unsaid"], 1)
+    check(Last(Stats(ns).lines):find("armor of .* changed in a fight, as .*in the moment of your Sunder Armor; the value "
+        .. "was kept secret"), Last(Stats(ns).lines))
+    eq(Stats(ns).restricted.fight.yes, 2, "the game said stats were kept secret then, for each name the boar goes by")
+    eq(w:icon("ActionButton1"), "check", "one of five: nothing about the icon changes")
+    Clean(w)
+end)
+
+test("stats: where the values can be read, which way they went is kept", function()
+    local w, ns = Sundering({ statNotices = "plain" })
+    w:cast(SUNDER)
+    w:advance(1)
+    w:cast(SUNDER)
+    w:advance(1)
+    local armor = Stats(ns).armor
+    eq(armor.values.plain, 2)
+    eq(armor.moves.down, 1, "the first has nothing to go by, the second went down")
+    check(Last(Stats(ns).lines):find("the value went from 820 to 640", 1, true), Last(Stats(ns).lines))
+    Clean(w)
+end)
+
+test("stats: a notice that comes before the enemy's own report of that moment is still put with it", function()
+    local w, ns, mobs = Pack({ statNotices = "secret", statFirst = true, saved = Proven() })
+    w:cast(CLAP, { hits = mobs })
+    w:advance(1)
+    local speed = Stats(ns).speed
+    eq(speed.fight.plate, 3, "through each kobold's nameplate")
+    eq(speed.with[KindsTold() and "added" or "unsaid"], 3, "one for each kobold, each counted once")
+    eq(speed.mine["Thunder Clap"], 3)
+    Clean(w)
+end)
+
+test("stats: a notice heard a frame before the enemy's own report of that moment waits for it", function()
+    local w, ns, boar = Sundering({ statNotices = "secret" })
+    Open(w)
+    w:fire("UNIT_RESISTANCES", "target")
+    w:step(0) -- a frame goes by, and the moment is not over yet
+    w:applyAura(boar, "Faerie Fire", 40, false, nil, nil, { shared = true, caster = "a druid" })
+    w:advance(1)
+    local armor = Stats(ns).armor
+    eq(armor.with[KindsTold() and "added" or "unsaid"], 1, "put with the report that came after it")
+    eq(armor.with.none, nil)
+    Clean(w)
+end)
+
+test("stats: someone in your group shouting is told apart from your own cast", function()
+    local w, ns, boar, warrior = Party({ statNotices = "secret", groupCasts = "secret" }, DEMO, REND)
+    Open(w)
+    w:partyCast(warrior, DEMO)
+    w:advance(1)
+    local power = Stats(ns).power
+    eq(power.group, 1, "in the moment of a cast by someone in your group")
+    eq(next(power.mine), nil, "none of yours")
+    check(Last(Stats(ns).lines):find("in the moment of a cast by someone in your group", 1, true), Last(Stats(ns).lines))
     Clean(w)
 end)
 

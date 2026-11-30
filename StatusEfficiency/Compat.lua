@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.31"
+ns.VERSION = "0.5.32"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1137,6 +1137,330 @@ function ns.WatchCombat(token, onWord)
     end)
     combatWatchers[token] = frame
     return true
+end
+
+--------------------------------------------------------------------------------
+-- A unit's attack speed, attack power and armor changing
+--
+-- The game sends a notice when one of these changes on a unit, and the
+-- notice names nothing but the unit. Its documentation marks the values
+-- themselves as secret "when access to unit stats would generally produce
+-- secret values", and says nothing of when the notices come for an enemy.
+-- Some effects change exactly these: one that slows an enemy's attacks, one
+-- that lowers its attack power, one that takes away armor. Whether a client
+-- sends the notices for enemies in a fight is only looked at for now (see
+-- "Stat notices" in Core.lua). As with the change reports, one frame per unit
+-- token listens, so that whose unit it was never has to be read out of the
+-- notice.
+--------------------------------------------------------------------------------
+
+local STAT_EVENTS = { UNIT_ATTACK_SPEED = "speed", UNIT_ATTACK_POWER = "power", UNIT_RESISTANCES = "armor" }
+local statWatchers = {} -- unit token -> the frame listening for it
+
+--- Calls onStat(token, what) whenever the game says that the attack speed
+--- ("speed"), attack power ("power") or armor ("armor") of the unit behind
+--- `token` changed. Returns false when the client allows none of the three.
+function ns.WatchStats(token, onStat)
+    if statWatchers[token] then
+        return true
+    end
+    local ok, frame = pcall(CreateFrame, "Frame")
+    if not ok or type(frame) ~= "table" then
+        return false
+    end
+    local any = false
+    for event in pairs(STAT_EVENTS) do
+        local registered, answer = pcall(frame.RegisterUnitEvent, frame, event, token)
+        if registered and answer ~= false then
+            any = true
+        end
+    end
+    if not any then
+        return false
+    end
+    frame:SetScript("OnEvent", function(_, event)
+        onStat(token, STAT_EVENTS[event])
+    end)
+    statWatchers[token] = frame
+    return true
+end
+
+--- What the game answers about one of a unit's stats: "plain" and the value
+--- (seconds a swing takes, attack power with what adds to and takes from it,
+--- armor as it stands), "secret" when it keeps the value from addons, or nil
+--- when it gives no answer. A secret value is only ever asked whether it is
+--- one, never looked into.
+function ns.ReadStat(token, what)
+    local call = (what == "speed" and UnitAttackSpeed) or (what == "power" and UnitAttackPower)
+        or (what == "armor" and UnitArmor) or nil
+    if type(call) ~= "function" then
+        return nil
+    end
+    local ok, first, second, third = pcall(call, token)
+    if not ok then
+        return nil
+    end
+    -- Attack speed is the first answer; attack power the first three; armor
+    -- as it stands is the second.
+    local parts = (what == "speed" and { first }) or (what == "power" and { first, second, third }) or { second }
+    local value = 0
+    for i = 1, #parts do
+        if IsSecret(parts[i]) then
+            return "secret"
+        end
+        if type(parts[i]) ~= "number" then
+            return nil
+        end
+        value = value + parts[i]
+    end
+    return "plain", value
+end
+
+--- Whether the client says that unit stats are kept from addons just now:
+--- true, false, or nil when it will not say.
+function ns.StatsSecret()
+    return Flag(C_Secrets and C_Secrets.ShouldUnitStatsBeSecret)
+end
+
+--------------------------------------------------------------------------------
+-- The game's own aura display
+--
+-- Since 12.1 the game has frames of its own that show the effects on a unit:
+-- an AuraContainer, with an AuraButton for each slot an addon adds to it. The
+-- addon says which unit, and which effects by the game's filter words and a
+-- list of spell ids. The game then shows each slot while the unit carries
+-- such an effect and hides it when not, in a fight as well. What a slot holds
+-- is never handed to the addon: while effects are kept secret its frames are
+-- closed to addon code altogether, and they are not touched then.
+--
+-- Whether this client lets one be made, and whether out of a fight a slot
+-- shows exactly when the addon itself reads the effect there, is only looked
+-- at for now (see "The game's own display" in Core.lua). None of it can be
+-- seen or pointed at: the frame it hangs off has nothing to draw, and its
+-- slots and what is on them are given no place on the screen.
+--------------------------------------------------------------------------------
+
+local display, displayHolder, displayWhy -- the game's container once made, what it hangs off; or why none
+local slots = {} -- slot key -> { frame, ids, mouse, bar, most, barWhy }
+
+--- The error a refused call raised, in a few words.
+local function Why(err)
+    err = PlainString(err)
+    return err and err:sub(1, 120) or "an error with no text"
+end
+
+--- Calls a method of one of the game's own objects, as pcall does. A method
+--- the object does not have is an answer too: false and "no <method>".
+local function Ask(object, method, ...)
+    local found, fn = pcall(Index, object, method)
+    if not found or type(fn) ~= "function" then
+        return false, "no " .. method
+    end
+    return pcall(fn, object, ...)
+end
+
+--- A yes or no out of Ask: true or false, nil for anything else.
+local function Answered(ok, value)
+    if not ok or IsSecret(value) or type(value) ~= "boolean" then
+        return nil
+    end
+    return value
+end
+
+local function SameSet(a, b)
+    for key in pairs(a) do
+        if not b[key] then
+            return false
+        end
+    end
+    for key in pairs(b) do
+        if not a[key] then
+            return false
+        end
+    end
+    return true
+end
+
+local function CopySet(set)
+    local copy = {}
+    for key in pairs(set) do
+        copy[key] = true
+    end
+    return copy
+end
+
+--- Makes the game's display for your target, once. Returns it, or nil and
+--- why not, in words.
+function ns.MakeDisplay()
+    if display or displayWhy then
+        return display, displayWhy
+    end
+    local ok, holder = pcall(CreateFrame, "Frame", nil, UIParent)
+    if not ok or type(holder) ~= "table" then
+        displayWhy = "no frame could be made to hang it from"
+        return nil, displayWhy
+    end
+    holder:SetSize(1, 1)
+    holder:SetPoint("CENTER", UIParent, "CENTER")
+    local made, container = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
+    if not made then
+        displayWhy = "the game refused: " .. Why(container)
+        return nil, displayWhy
+    end
+    if type(container) ~= "table" then
+        displayWhy = "the game gave nothing back"
+        return nil, displayWhy
+    end
+    local set, err = Ask(container, "SetUnit", "target")
+    if not set then
+        displayWhy = "it would not take your target: " .. Why(err)
+        return nil, displayWhy
+    end
+    -- In Edit Mode it would show made-up effects of its own.
+    Ask(container, "SetEditModePreviewEnabled", false)
+    display, displayHolder = container, holder
+    return display
+end
+
+--- True while the display can show anything at all: the game hides every
+--- frame along with the interface (Alt+Z), and the display then stops
+--- following your target's effects until it is shown again.
+function ns.DisplayShowing()
+    return displayHolder ~= nil and Answered(Ask(displayHolder, "IsVisible")) == true
+end
+
+--- Adds a slot to the display, or brings one up to date: it shows while your
+--- target carries an effect with one of the spell ids in `ids` (a set), your
+--- own only unless `anyone` is set. With `most`, how many times over the
+--- effect goes, a bar on the slot shows only while it is on that many times.
+--- Out of a fight only. Returns true, or false and why not, in words.
+function ns.DisplaySlot(key, ids, anyone, most)
+    if not display then
+        return false, displayWhy or "there is no display"
+    end
+    if ns.AurasSecret() then
+        return false, "not in a fight"
+    end
+    local slot = slots[key]
+    if not slot then
+        local filter = anyone and "HARMFUL" or FILTERS.debuff
+        local made, frame = Ask(display, "AddAuraSlot", key, filter, { candidateFilters = { includeSpellIDs = ids } })
+        if not made then
+            return false, "the game refused the slot: " .. Why(frame)
+        end
+        if type(frame) ~= "table" then
+            return false, "the game gave no slot back"
+        end
+        -- Nothing on it is ever to be pointed at or clicked.
+        local off, err = Ask(frame, "EnableMouse", false)
+        local mouse = Answered(Ask(frame, "IsMouseEnabled"))
+        slot = {
+            frame = frame,
+            ids = CopySet(ids),
+            mouse = (not off and ("refused: " .. Why(err))) or (mouse == false and "off")
+                or (mouse == true and "on") or "unsaid",
+        }
+        slots[key] = slot
+    elseif not SameSet(slot.ids, ids) then
+        local set, err = Ask(display, "SetAuraSlotCandidateFilters", key, { includeSpellIDs = ids })
+        if not set then
+            return false, "the game refused new spell ids: " .. Why(err)
+        end
+        slot.ids = CopySet(ids)
+    end
+    if most and most ~= slot.most then
+        if not slot.bar then
+            local made, bar = pcall(CreateFrame, "StatusBar", nil, slot.frame)
+            if made and type(bar) == "table" then
+                slot.bar = bar
+            else
+                slot.barWhy = "no bar could be made: " .. Why(bar)
+            end
+        end
+        if slot.bar then
+            local set, err = Ask(slot.frame, "SetApplicationBar", slot.bar,
+                { minApplications = most, maxApplications = most })
+            slot.most = set and most or nil
+            slot.barWhy = not set and ("the game refused the bar: " .. Why(err)) or nil
+        end
+    elseif not most and slot.most then
+        Ask(slot.frame, "ClearApplicationBar")
+        slot.most = nil
+    end
+    return true
+end
+
+--- What became of a slot when it was made: whether it can be pointed at
+--- ("off", "on", "unsaid", or "refused: " and why), and why its bar is
+--- missing, if it is.
+function ns.DisplaySlotMade(key)
+    local slot = slots[key]
+    if not slot then
+        return nil
+    end
+    return slot.mouse, slot.barWhy
+end
+
+--- Whether a slot is showing, and its bar, out of a fight: true or false
+--- each, or nil when the game will not say or there is no such thing. In a
+--- fight nothing is asked: the slot is closed to addons then.
+function ns.DisplayShown(key)
+    local slot = slots[key]
+    if not slot or ns.AurasSecret() then
+        return nil
+    end
+    local shown, stacked = Answered(Ask(slot.frame, "IsShown")), nil
+    if slot.most and slot.bar then
+        stacked = Answered(Ask(slot.bar, "IsShown"))
+    end
+    return shown, stacked
+end
+
+--- Your target changed. The display does not follow that by itself, and has
+--- to be told to look again. True when it took the word, false when it was
+--- refused, nil when there is no display.
+function ns.DisplayRetarget()
+    if not display then
+        return nil
+    end
+    return Ask(display, "UpdateAllAuras") and true or false
+end
+
+--- The effects on a unit that hurt it, by name, with the spell ids each name
+--- is there under and the most times over it is there: name -> { ids = set,
+--- stacks }. Yours only, or with `anyone` set every player's. Nil when the
+--- client will not show all of them, which is most of a fight.
+function ns.ReadAuraSpells(unit, anyone)
+    local byIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    if type(byIndex) ~= "function" then
+        return nil
+    end
+    local filter = anyone and BROAD.debuff or FILTERS.debuff
+    local found = {}
+    for i = 1, MAX_AURAS do
+        local ok, aura = pcall(byIndex, unit, i, filter)
+        if not ok or IsSecret(aura) then
+            return nil
+        end
+        if aura == nil then
+            return found
+        end
+        if type(aura) ~= "table" then
+            return nil
+        end
+        local name, id = PlainString(Field(aura, "name")), PlainNumber(Field(aura, "spellId"))
+        if not name or not id then
+            return nil -- a list with a gap in it says nothing of what is missing
+        end
+        local entry = found[name]
+        if not entry then
+            entry = { ids = {}, stacks = 0 }
+            found[name] = entry
+        end
+        entry.ids[id] = true
+        entry.stacks = max(entry.stacks, PlainNumber(Field(aura, "applications")) or 0)
+    end
+    return nil -- more of them than are walked
 end
 
 --- How the client treats one spell's aura: 0 never secret, 1 always secret,

@@ -221,6 +221,16 @@ still be told without counting; the tooltip over them says why. Clear list
 is live for that alone, and then asks about totems and not about a list. On
 the Advanced tab the line of the immune lists counts the skills seen to work
 on a totem, and its button is live for them alone.
+"display:" and "stats:" came with 0.5.32, which only looks and changes no
+icon: the game's own aura display for your target, its two slots for each
+skill (yours and anyone's) and the spell ids they go by, how a slot is set
+against what the addon reads out of a fight once both have settled, the bar
+for a full set of stacks, a new target passed on to it, and that nothing of
+it is touched in a fight, seen or pointed at; and the notices of an enemy's
+attack speed, attack power and armor changing, each counted once with the
+enemy's own report and the cast of its moment. Not among them: the guards
+in Compat.lua that keep a slot from being made or asked in a fight (Core.lua
+never asks it then, so nothing could show them broken).
 
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
@@ -5582,6 +5592,84 @@ MUTATIONS = [
     ('taken over: a held effect counts as about to run out', 'Tracker.lua',
      '    if not rec or not IsLive(rec, now) then\n        return false -- (one that is only waited on',
      '    if not rec then\n        return false -- (one that is only waited on'),
+    ('display: the display is not told of a new target', 'Core.lua',
+     '    stateDirty = true\n    ns.DisplayTargetChanged()\n',
+     '    stateDirty = true\n'),
+    ('display: the display is taken to have been told when it was not', 'Compat.lua',
+     '    return Ask(display, "UpdateAllAuras") and true or false\n',
+     '    return true\n'),
+    ('display: it is looked at in a fight', 'Core.lua',
+     '        if now < nextLook or ns.AurasSecret() then\n',
+     '        if now < nextLook then\n'),
+    ('display: new spell ids are not given to the slots', 'Core.lua',
+     '                if grown then\n                    Slots(report, name, skill)\n',
+     '                if false then\n                    Slots(report, name, skill)\n'),
+    ("display: the ids of someone else's copy are not taken in", 'Core.lua',
+     '        Learn(report, all)\n',
+     ''),
+    ('display: an answer is counted before it has settled', 'Core.lua',
+     '        if seen.counted or now - seen.since < SETTLED then\n',
+     '        if seen.counted then\n'),
+    ('display: the same answer is counted over and over', 'Core.lua',
+     '        seen.counted = true\n        if not read or shown == nil then\n',
+     '        if not read or shown == nil then\n'),
+    ('display: it is looked at while the interface is hidden', 'Core.lua',
+     '        if not ns.DisplayShowing() or not Attackable("target") then\n',
+     '        if not Attackable("target") then\n'),
+    ('display: it is taken to be on screen whatever the game says', 'Compat.lua',
+     '    return displayHolder ~= nil and Answered(Ask(displayHolder, "IsVisible")) == true\n',
+     '    return displayHolder ~= nil\n'),
+    ("display: the slot for anyone's only shows yours", 'Compat.lua',
+     '        local filter = anyone and "HARMFUL" or FILTERS.debuff\n',
+     '        local filter = FILTERS.debuff\n'),
+    ("display: the slot for yours shows anyone's", 'Compat.lua',
+     '        local filter = anyone and "HARMFUL" or FILTERS.debuff\n',
+     '        local filter = "HARMFUL"\n'),
+    ('display: no bar for the stacks', 'Compat.lua',
+     '    if most and most ~= slot.most then\n',
+     '    if false and most ~= slot.most then\n'),
+    ('display: the bar shows at any stacks', 'Compat.lua',
+     '                { minApplications = most, maxApplications = most })\n',
+     '                { minApplications = 1, maxApplications = most })\n'),
+    ('display: a slot can be pointed at', 'Compat.lua',
+     '        local off, err = Ask(frame, "EnableMouse", false)\n',
+     '        local off, err = true, nil\n'),
+    ('display: it shows made-up effects in Edit Mode', 'Compat.lua',
+     '    Ask(container, "SetEditModePreviewEnabled", false)\n',
+     ''),
+    ('display: a disagreement leaves no line', 'Core.lua',
+     '            Keep(report.lines, format("%s %s, %s, on %s: the addon read it %s,',
+     '            (function() end)(report.lines, format("%s %s, %s, on %s: the addon read it %s,'),
+    ('stats: the cast of that moment is not named', 'Core.lua',
+     '        local mine = castAt.when == notice.when and castAt.name or nil\n',
+     '        local mine = nil\n'),
+    ('stats: a cast by someone in the group is not heard', 'Core.lua',
+     '    ns.StatGroup(ns.Now())\n',
+     ''),
+    ('stats: a change heard under two names counts twice', 'Core.lua',
+     '                local first = settled[id]\n',
+     '                local first = nil\n'),
+    ("stats: the enemy's own report of that moment is not put with it", 'Core.lua',
+     '                local said = report and report.when == notice.when and report.said or nil\n',
+     '                local said = nil\n'),
+    ('stats: a notice is counted before its moment is over', 'Core.lua',
+     '            if notice.when >= now then\n',
+     '            if false then\n'),
+    ('stats: which way a value went is turned round', 'Core.lua',
+     '            Bump(entry.moves, (notice.value > notice.before and "up") or (notice.value < notice.before and "down")\n',
+     '            Bump(entry.moves, (notice.value > notice.before and "down") or (notice.value < notice.before and "up")\n'),
+    ('stats: what the game says of secrecy is turned round', 'Core.lua',
+     '        Bump(stats.restricted[when], (secret == true and "yes") or (secret == false and "no") or "unknown")\n',
+     '        Bump(stats.restricted[when], (secret == true and "no") or (secret == false and "yes") or "unknown")\n'),
+    ('stats: casts in a fight are not counted', 'Core.lua',
+     '    if ns.AurasSecret() then\n            Bump(Stats().casts, name)\n',
+     '    if false then\n            Bump(Stats().casts, name)\n'),
+    ('stats: armor is read as it was before any effect', 'Compat.lua',
+     '    local parts = (what == "speed" and { first }) or (what == "power" and { first, second, third }) or { second }\n',
+     '    local parts = (what == "speed" and { first }) or (what == "power" and { first, second, third }) or { first }\n'),
+    ('stats: no notice of armor is listened for', 'Compat.lua',
+     'local STAT_EVENTS = { UNIT_ATTACK_SPEED = "speed", UNIT_ATTACK_POWER = "power", UNIT_RESISTANCES = "armor" }\n',
+     'local STAT_EVENTS = { UNIT_ATTACK_SPEED = "speed", UNIT_ATTACK_POWER = "power" }\n'),
 ]
 
 

@@ -127,6 +127,22 @@
 --   byName         set of aura names the client still shows by name in combat.
 --   alwaysSecret   set of aura names whose details are secret at all times.
 --   noCSecrets     true: C_Secrets does not exist.
+--   statNotices    whether the client sends UNIT_ATTACK_SPEED, UNIT_ATTACK_POWER
+--                  and UNIT_RESISTANCES when an effect changes a unit's attack
+--                  speed, attack power or armor (an effect with `stat`).
+--                  Default: never. "plain": it does, and the values can be
+--                  read at all times. "secret": it does, and in a fight the
+--                  values are secret, as C_Secrets.ShouldUnitStatsBeSecret
+--                  then says.
+--   statFirst      true: such a notice comes before the change report of the
+--                  same moment, not after it.
+--   auraDisplay    the game's own aura display (AuraContainer, 12.1). Default:
+--                  the client has none, and CreateFrame refuses the frame type.
+--                  "works": its slots show by spell id, as the game's do, and
+--                  are closed to addon code while effects are secret.
+--                  "blind": it takes the slots, and never matches a spell id.
+--   displayLag     seconds the game's display takes to show a change. Default:
+--                  it shows it in the next frame.
 --   noAuraAPI      true: C_UnitAuras does not exist.
 --   macroStyle     "index" (default) GetActionInfo gives the macro index,
 --                  "spell" it gives the macro's spell id with subType "spell".
@@ -564,6 +580,64 @@ function Mock.new(options)
         return Answer(mob ~= nil and mob.hostile == true, unit)
     end
 
+    -- A unit's attack speed, attack power and armor, with what its effects
+    -- do to them: each effect with `stat` "speed" makes its attacks a tenth
+    -- slower, one with "power" takes 86 from its attack power, one with
+    -- "armor" 180 from its armor for each time over it is there.
+    local function StatsHidden()
+        return options.statNotices == "secret" and world.combat
+    end
+
+    function world:statValue(mob, what)
+        local value = (what == "speed" and (mob.attackSpeed or 2)) or (what == "power" and (mob.attackPower or 100))
+            or (mob.armor or 1000)
+        for _, aura in ipairs(mob.auras) do
+            if aura.stat == what then
+                if what == "speed" then
+                    value = value * 1.1
+                elseif what == "power" then
+                    value = value - 86
+                else
+                    value = value - 180 * (aura.stacks or 1)
+                end
+            end
+        end
+        return value
+    end
+
+    local function Stat(value)
+        if StatsHidden() then
+            return Secret(value)
+        end
+        return value
+    end
+
+    function env.UnitAttackSpeed(unit)
+        local mob = Resolve(unit)
+        if not mob then
+            return 0
+        end
+        return Stat(world:statValue(mob, "speed"))
+    end
+
+    function env.UnitAttackPower(unit)
+        local mob = Resolve(unit)
+        if not mob then
+            return 0, 0, 0
+        end
+        local base = mob.attackPower or 100
+        return Stat(base), Stat(0), Stat(world:statValue(mob, "power") - base)
+    end
+
+    function env.UnitArmor(unit)
+        local mob = Resolve(unit)
+        if not mob then
+            return 0, 0, 0, 0
+        end
+        local armor = world:statValue(mob, "armor")
+        return Stat(mob.armor or 1000), Stat(armor), Stat(armor), Stat(0)
+    end
+
     function env.UnitIsEnemy(_, unit)
         local mob = Resolve(unit)
         return Answer(mob ~= nil and mob.hostile == true, unit)
@@ -929,6 +1003,10 @@ function Mock.new(options)
     }
 
     if env.C_Secrets then
+        function env.C_Secrets.ShouldUnitStatsBeSecret()
+            return StatsHidden() and true or false
+        end
+
         function env.C_Secrets.GetSpellAuraSecrecy(spell)
             local data = FindSpell(spell)
             local name = data and ((data.effect and data.effect.name) or data.name)
@@ -1217,6 +1295,7 @@ function Mock.new(options)
         GROUP_ROSTER_UPDATE = true, UNIT_COMBAT = true,
         CVAR_UPDATE = true, UPDATE_MOUSEOVER_UNIT = true, PLAYER_FOCUS_CHANGED = true, UNIT_TARGET = true,
         FORBIDDEN_NAME_PLATE_UNIT_ADDED = true,
+        UNIT_ATTACK_SPEED = true, UNIT_ATTACK_POWER = true, UNIT_RESISTANCES = true,
     }
     if options.unknownEvents then
         for event in pairs(options.unknownEvents) do
@@ -1915,7 +1994,171 @@ function Mock.new(options)
         return self.focus == true
     end
 
-    local CLASSES = { Frame = Frame, Button = Button, CheckButton = CheckButton, EditBox = EditBox, Slider = Slider }
+    local StatusBar = setmetatable({}, { __index = Frame })
+    StatusBar.__index = StatusBar
+    function StatusBar:SetMinMaxValues(low, high)
+        self.low, self.high = low, high
+    end
+    function StatusBar:SetValue(value)
+        self.value = value
+    end
+    function StatusBar:GetValue()
+        return self.value or 0
+    end
+
+    local CLASSES = {
+        Frame = Frame, Button = Button, CheckButton = CheckButton, EditBox = EditBox, Slider = Slider,
+        StatusBar = StatusBar,
+    }
+
+    ----------------------------------------------------------------------------
+    -- The game's own aura display (12.1), as Blizzard_AuraContainer has it
+    ----------------------------------------------------------------------------
+
+    -- A slot's frame is closed to addon code while effects are secret: every
+    -- method on it raises an error then, and each try is counted in
+    -- world.displayTouched.
+    world.displayTouched = 0
+    world.displays = {}
+
+    local function Closed(class)
+        return {
+            __index = function(_, key)
+                if AurasHidden() then
+                    world.displayTouched = world.displayTouched + 1
+                    error("Attempt to access forbidden object from code tainted by an AddOn", 2)
+                end
+                return class[key]
+            end,
+        }
+    end
+
+    local AuraContainer = setmetatable({}, { __index = Frame })
+    AuraContainer.__index = AuraContainer
+
+    function AuraContainer:SetUnit(unit)
+        if type(unit) ~= "string" then
+            error("SetUnit: bad unit", 2)
+        end
+        self.unit = unit
+        self.stale = true
+    end
+    function AuraContainer:UpdateAllAuras()
+        self.retargets = (self.retargets or 0) + 1
+        self.stale = true
+    end
+    function AuraContainer:SetEditModePreviewEnabled(enabled)
+        self.preview = enabled == true
+    end
+    local function Spells(ids)
+        if type(ids) ~= "table" then
+            error("includeSpellIDs must be a table or nil", 3)
+        end
+        local copy = {}
+        for id, yes in pairs(ids) do
+            copy[id] = yes
+        end
+        return copy
+    end
+    function AuraContainer:AddAuraSlot(key, filter, opts)
+        if type(key) ~= "string" or key == "" then
+            error("slotKey must be a non-empty string.", 2)
+        end
+        if self.slots[key] then
+            error("aura slot '" .. key .. "' already exists with this key.", 2)
+        end
+        if filter ~= "HARMFUL" and filter ~= "HARMFUL|PLAYER" and filter ~= "HELPFUL" and filter ~= "HELPFUL|PLAYER" then
+            error("bad filter string", 2)
+        end
+        local frame = env.CreateFrame("Button", nil, self)
+        frame.shown = false
+        setmetatable(frame, Closed(Button))
+        local filters = opts and opts.candidateFilters
+        self.slots[key] = {
+            filter = filter, frame = frame,
+            ids = filters and filters.includeSpellIDs and Spells(filters.includeSpellIDs) or nil,
+        }
+        self.stale = true
+        return frame
+    end
+    function AuraContainer:SetAuraSlotCandidateFilters(key, filters)
+        local slot = self.slots[key]
+        if not slot then
+            error("aura slot '" .. tostring(key) .. "' was not found with this key.", 2)
+        end
+        slot.ids = filters and filters.includeSpellIDs and Spells(filters.includeSpellIDs) or nil
+        self.stale = true
+    end
+
+    --- What the game does each frame for a display on screen: once told to
+    --- look again (a new unit, new slots, UpdateAllAuras), it reads whoever
+    --- has the unit's name now, and from then on follows that one's effects.
+    --- It does not follow the name to someone else by itself.
+    local function Redraw(container)
+        if container.stale then
+            container.stale = false
+            container.mob = container.unit and Resolve(container.unit) or nil
+        end
+        local mob = container.mob
+        for _, slot in pairs(container.slots) do
+            local shown, stacks = false, 0
+            -- Spell ids are only matched for an effect that hurts a unit you
+            -- cannot help; with a list given, nothing else ever shows.
+            if mob and not mob.dead and mob.hostile and options.auraDisplay ~= "blind" then
+                for _, aura in ipairs(Matching(mob, slot.filter)) do
+                    if not slot.ids or slot.ids[aura.spellId] then
+                        shown = true
+                        stacks = math.max(stacks, aura.stacks or 0)
+                    end
+                end
+            end
+            -- With `displayLag`, what changed shows that many seconds late.
+            local lag = options.displayLag
+            local want = shown and stacks or false
+            if lag and want ~= slot.want then
+                slot.want, slot.wanted = want, world.clock
+            end
+            if not lag or world.clock - slot.wanted >= lag then
+                slot.frame.shown = shown
+                local bar = slot.bar
+                if bar then
+                    bar.value = stacks
+                    bar.shown = shown and stacks >= slot.least
+                end
+            end
+        end
+    end
+
+    if options.auraDisplay then
+        CLASSES.AuraContainer = AuraContainer
+        -- The slot's own methods, beyond a button's.
+        function Button:SetApplicationBar(bar, opts)
+            if type(bar) ~= "table" or bar.frameType ~= "StatusBar" or bar.parent ~= self then
+                error("bad object in function call (must be the owner or a direct or indirect descendant of owner)", 2)
+            end
+            for _, container in ipairs(world.displays) do
+                for _, slot in pairs(container.slots) do
+                    if slot.frame == self then
+                        slot.bar = bar
+                        slot.least = opts and opts.minApplications or 1
+                        bar.shown = false
+                    end
+                end
+            end
+        end
+        function Button:ClearApplicationBar()
+            for _, container in ipairs(world.displays) do
+                for _, slot in pairs(container.slots) do
+                    if slot.frame == self then
+                        slot.bar = nil
+                    end
+                end
+            end
+        end
+        function Button:IsMouseEnabled()
+            return self.mouse ~= false
+        end
+    end
 
     world.sounds = {}
     if not options.noSounds then
@@ -1949,6 +2192,19 @@ function Mock.new(options)
         MinimalCheckboxTemplate = { kind = "CheckButton" },
         MinimalSliderWithSteppersTemplate = { kind = "Frame" },
     }
+
+    if options.auraDisplay then
+        TEMPLATES.CustomAuraContainerTemplate = {
+            kind = "AuraContainer",
+            build = function(frame)
+                frame.slots = {}
+                frame.unit = "none"
+                frame.scripts.OnUpdate = Redraw
+                world.updaters[#world.updaters + 1] = frame
+                world.displays[#world.displays + 1] = frame
+            end,
+        }
+    end
 
     -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml, in outline: a
     -- three-part face out of an old texture file, and a label for the words.
@@ -2318,7 +2574,54 @@ function Mock.new(options)
     --- `mob.owed`: the unit's next report then speaks of that change as well,
     --- the way a client puts everything that happened in one frame into one
     --- report.
+    local STAT_EVENTS = { speed = "UNIT_ATTACK_SPEED", power = "UNIT_ATTACK_POWER", armor = "UNIT_RESISTANCES" }
+    local STAT_ORDER = { "speed", "power", "armor" }
+
+    --- Sends a notice for each of the unit's stats that its effects changed
+    --- since the last look, under every token it goes by.
+    function world:statsMayChange(mob)
+        if not options.statNotices then
+            return
+        end
+        local seen = mob.statsSeen
+        if not seen then
+            seen = { speed = mob.attackSpeed or 2, power = mob.attackPower or 100, armor = mob.armor or 1000 }
+        end
+        local now = {}
+        for _, what in ipairs(STAT_ORDER) do
+            now[what] = self:statValue(mob, what)
+        end
+        mob.statsSeen = now
+        local tokens = {}
+        if mob == self.player then
+            tokens[#tokens + 1] = "player"
+        end
+        for token, other in pairs(self.tokens) do
+            if other == mob then
+                tokens[#tokens + 1] = token
+            end
+        end
+        table.sort(tokens)
+        for _, what in ipairs(STAT_ORDER) do
+            if now[what] ~= seen[what] then
+                for _, token in ipairs(tokens) do
+                    self:fire(STAT_EVENTS[what], token)
+                end
+            end
+        end
+    end
+
     function world:auraChanged(mob, what)
+        if options.statFirst then
+            self:statsMayChange(mob)
+        end
+        self:reportChange(mob, what)
+        if not options.statFirst then
+            self:statsMayChange(mob)
+        end
+    end
+
+    function world:reportChange(mob, what)
         local mode = options.auraEvents
         if mode == false or (mode == "calm" and AurasHidden()) then
             return
@@ -2755,6 +3058,7 @@ function Mock.new(options)
                 aura.fromPlayer = mine -- it is the last caster's now
                 aura.caster = caster
                 aura.source = source
+                aura.stat = how and how.stat or nil
                 if most then
                     aura.stacks = math.min(most, (aura.stacks or 1) + 1)
                 elseif how and how.charges then
@@ -2780,6 +3084,7 @@ function Mock.new(options)
             -- An effect with charges shows how many are left where one
             -- that stacks shows how many times over it is there.
             stacks = (most and 1) or (how and how.charges) or nil, caster = caster, source = source,
+            stat = how and how.stat or nil, -- what it changes besides (see world:statValue)
         }
         self.nextAura = self.nextAura + 1
         mob.auras[#mob.auras + 1] = aura
@@ -3008,7 +3313,8 @@ function Mock.new(options)
                     if effect.toggle and up then
                         self:removeAura(mob, name)
                     else
-                        self:applyAura(mob, name, effect.duration, effect.fromPlayer, nil, effect.buff, effect)
+                        self:applyAura(mob, name, effect.duration, effect.fromPlayer, effect.spellId or spellID,
+                            effect.buff, effect)
                     end
                     if effect.extra then
                         self:applyAura(mob, effect.extra, effect.duration, nil, nil, effect.buff)
@@ -3133,7 +3439,8 @@ function Mock.new(options)
             end
             local name = effect.name or data.name
             local lasts = opts.lasts or (member.lasts and member.lasts[name]) or effect.duration
-            local how = { shared = effect.shared, stacks = effect.stacks, caster = effect.caster, source = member }
+            local how = { shared = effect.shared, stacks = effect.stacks, caster = effect.caster, source = member,
+                stat = effect.stat }
             for _, mob in ipairs(victims) do
                 if mob and not mob.dead then
                     if not effect.buff and Immune(mob, name) then
@@ -3142,7 +3449,7 @@ function Mock.new(options)
                         if effect.replaces then
                             self:removeAura(mob, effect.replaces) -- the two will not go on a unit together
                         end
-                        self:applyAura(mob, name, lasts, false, nil, effect.buff, how)
+                        self:applyAura(mob, name, lasts, false, effect.spellId or spellID, effect.buff, how)
                     end
                 end
             end
