@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.32"
+ns.VERSION = "0.5.33"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -36,6 +36,7 @@ function ns.NoteRefusal() end
 function ns.NoteImmune() end
 function ns.NoteTaken() end
 function ns.NotePlace() end
+function ns.NoteOwnEffect() end
 function ns.MarkDirty() end
 function ns.InSight()
     return true
@@ -765,9 +766,10 @@ end
 
 --- Lists the effects of one kind on a unit by name: the player's own, or with
 --- `anyone` set those of every player (the player's among them).
---- name -> { duration, expires, id, stacks, source }, where `stacks` is how
---- many times over the effect is on the unit (0 for one that does not stack)
---- and `source`, given only with `anyone`, is the unit that put it there.
+--- name -> { duration, expires, id, stacks, spell, source }, where `stacks`
+--- is how many times over the effect is on the unit (0 for one that does not
+--- stack), `spell` the spell id the effect is there under, and `source`,
+--- given only with `anyone`, is the unit that put it there.
 --- Returns nil when the client will not show them, which is most of combat.
 --- The second return is false when the list came back but some of its entries
 --- would not give their name, and the third is false when the unit has more
@@ -802,6 +804,7 @@ function ns.ReadAuras(unit, kind, anyone)
                 expires = PlainNumber(expires),
                 id = PlainNumber(id),
                 stacks = PlainNumber(stacks),
+                spell = PlainNumber(Field(aura, "spellId")),
                 source = anyone and SourceOf(aura) or nil,
             }
             -- Several players can each have put an effect of one name on the
@@ -857,6 +860,7 @@ function ns.ReadAuraByName(unit, name, kind, anyone)
         expires = PlainNumber(expires),
         id = PlainNumber(id),
         stacks = PlainNumber(stacks),
+        spell = PlainNumber(Field(aura, "spellId")),
         source = anyone and SourceOf(aura) or nil,
     }
 end
@@ -1026,6 +1030,43 @@ local function Told(details)
     return came, removed, fresh
 end
 
+--- Out of a fight a report names the effects that were added, with the spell
+--- id each is there under. Those of yours that hurt an enemy are passed on
+--- (ns.NoteOwnEffect): that is how the spell id a skill's effect goes by is
+--- seen with the addon's own eyes, most often in the moment a fight is begun
+--- with that skill. In a fight the list is a secret value, and nothing is
+--- asked of it.
+local function Witness(token, details)
+    if IsSecret(details) or type(details) ~= "table" or ns.AurasSecret() then
+        return
+    end
+    if ns.IsEnemy(token) ~= true then
+        return -- what you carry yourself says nothing of what an enemy would
+    end
+    if Flag(issecrettable, details) or Flag(canaccesstable, details) == false then
+        return
+    end
+    local added, kind = Peek(details, "addedAuras")
+    if kind ~= "table" then
+        return
+    end
+    for i = 1, MAX_AURAS do
+        local aura, what = Peek(added, i)
+        if what ~= "table" then
+            return
+        end
+        local id = PlainNumber(Field(aura, "spellId"))
+        if id and Field(aura, "isHarmful") == true and Field(aura, "isFromPlayerOrPlayerPet") == true then
+            local source = SourceOf(aura)
+            -- An effect goes by the name of the spell it is there under.
+            local name = PlainString(Field(aura, "name")) or ns.SpellName(id)
+            if name and (source == nil or source == "player") then
+                ns.NoteOwnEffect(name, id)
+            end
+        end
+    end
+end
+
 --- Calls onChange(token, shape, came, went, fresh) whenever the effects on
 --- the unit behind `token` change. `shape` describes the details the client
 --- sent along: "secret" when they are one secret value, a fuller description
@@ -1058,6 +1099,7 @@ function ns.WatchAuras(token, onChange)
         if not told then
             came, went, fresh = nil, nil, nil
         end
+        pcall(Witness, token, details)
         onChange(token, shape, came, went, fresh)
     end)
     watchers[token] = frame
@@ -1223,7 +1265,7 @@ function ns.StatsSecret()
 end
 
 --------------------------------------------------------------------------------
--- The game's own aura display
+-- A mark the game switches
 --
 -- Since 12.1 the game has frames of its own that show the effects on a unit:
 -- an AuraContainer, with an AuraButton for each slot an addon adds to it. The
@@ -1231,17 +1273,27 @@ end
 -- list of spell ids. The game then shows each slot while the unit carries
 -- such an effect and hides it when not, in a fight as well. What a slot holds
 -- is never handed to the addon: while effects are kept secret its frames are
--- closed to addon code altogether, and they are not touched then.
+-- closed to addon code altogether, and whether a slot is showing is not told
+-- even out of a fight.
 --
--- Whether this client lets one be made, and whether out of a fight a slot
--- shows exactly when the addon itself reads the effect there, is only looked
--- at for now (see "The game's own display" in Core.lua). None of it can be
--- seen or pointed at: the frame it hangs off has nothing to draw, and its
--- slots and what is on them are given no place on the screen.
+-- A pair is one such slot at the place of a button's icon with the art of
+-- the red X on it, and the art of the green check on a frame of ours beside
+-- it. The slot is told to give up its room while it is hidden
+-- (SetCollapsesLayout), and the frame with the check begins at the slot's far
+-- edge and ends at the far edge of the place. So the check has the whole
+-- place while the effect is not there, and no room at all while it is. The
+-- game makes that switch itself, in the frame the effect comes or goes, and
+-- the addon never learns which of the two is up.
+--
+-- A frame of an addon may only follow one the game shows and hides in secret
+-- if it can run no script about its own place: the game has a template for
+-- that (DisableUntrustedLayoutScriptsTemplate). Nothing is ever asked of
+-- such a frame about where it is or how large.
+--
+-- All of a pair hangs from a frame of ours, which is ours to hide and show at
+-- any time, in a fight as well. Hidden, nothing of the pair is on the screen
+-- whatever the game would show; shown again, the game reads the unit afresh.
 --------------------------------------------------------------------------------
-
-local display, displayHolder, displayWhy -- the game's container once made, what it hangs off; or why none
-local slots = {} -- slot key -> { frame, ids, mouse, bar, most, barWhy }
 
 --- The error a refused call raised, in a few words.
 local function Why(err)
@@ -1289,178 +1341,169 @@ local function CopySet(set)
     return copy
 end
 
---- Makes the game's display for your target, once. Returns it, or nil and
---- why not, in words.
-function ns.MakeDisplay()
-    if display or displayWhy then
-        return display, displayWhy
-    end
-    local ok, holder = pcall(CreateFrame, "Frame", nil, UIParent)
-    if not ok or type(holder) ~= "table" then
-        displayWhy = "no frame could be made to hang it from"
-        return nil, displayWhy
-    end
-    holder:SetSize(1, 1)
-    holder:SetPoint("CENTER", UIParent, "CENTER")
+--- The parts of a pair, on a frame of ours that is hidden. Each step the
+--- game does not take ends it: a pair is whole or it is not used at all.
+local function BuildPair(holder, place, unit, ids, anyone, size, cross, check)
     local made, container = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
     if not made then
-        displayWhy = "the game refused: " .. Why(container)
-        return nil, displayWhy
+        return nil, "the game has no such display: " .. Why(container)
     end
     if type(container) ~= "table" then
-        displayWhy = "the game gave nothing back"
-        return nil, displayWhy
+        return nil, "the game gave no display back"
     end
-    local set, err = Ask(container, "SetUnit", "target")
+    local set, err = Ask(container, "SetUnit", unit)
     if not set then
-        displayWhy = "it would not take your target: " .. Why(err)
-        return nil, displayWhy
+        return nil, "the display would not take the unit: " .. Why(err)
     end
     -- In Edit Mode it would show made-up effects of its own.
     Ask(container, "SetEditModePreviewEnabled", false)
-    display, displayHolder = container, holder
-    return display
-end
-
---- True while the display can show anything at all: the game hides every
---- frame along with the interface (Alt+Z), and the display then stops
---- following your target's effects until it is shown again.
-function ns.DisplayShowing()
-    return displayHolder ~= nil and Answered(Ask(displayHolder, "IsVisible")) == true
-end
-
---- Adds a slot to the display, or brings one up to date: it shows while your
---- target carries an effect with one of the spell ids in `ids` (a set), your
---- own only unless `anyone` is set. With `most`, how many times over the
---- effect goes, a bar on the slot shows only while it is on that many times.
---- Out of a fight only. Returns true, or false and why not, in words.
-function ns.DisplaySlot(key, ids, anyone, most)
-    if not display then
-        return false, displayWhy or "there is no display"
+    Ask(container, "SetAllPoints", holder)
+    -- The button under it has to stay the thing the mouse meets.
+    Ask(container, "EnableMouse", false)
+    if Answered(Ask(container, "IsMouseEnabled")) == true then
+        return nil, "the display could not be kept out of the mouse's way"
     end
+    local added, slot = Ask(container, "AddAuraSlot", "mark", anyone and "HARMFUL" or FILTERS.debuff,
+        { candidateFilters = { includeSpellIDs = CopySet(ids) } })
+    if not added then
+        return nil, "the game refused the slot: " .. Why(slot)
+    end
+    if type(slot) ~= "table" then
+        return nil, "the game gave no slot back"
+    end
+    Ask(slot, "EnableMouse", false)
+    if Answered(Ask(slot, "IsMouseEnabled")) ~= false then
+        return nil, "the slot could not be kept out of the mouse's way"
+    end
+    local folds
+    folds, err = Ask(slot, "SetCollapsesLayout", true)
+    if not folds then
+        return nil, "the slot would not give up its room while hidden: " .. Why(err)
+    end
+    Ask(slot, "ClearAllPoints")
+    local at, err2 = Ask(slot, "SetPoint", "TOPLEFT", place, "TOPLEFT", 0, 0)
+    local sized, err3 = Ask(slot, "SetSize", size, size)
+    if not at or not sized then
+        return nil, "the slot could not be put in place: " .. Why(not at and err2 or err3)
+    end
+    local drawn, texture = Ask(slot, "CreateTexture", nil, "OVERLAY")
+    if not drawn or type(texture) ~= "table" then
+        return nil, "the slot would take no art: " .. Why(texture)
+    end
+    local fits, err4 = Ask(texture, "SetAllPoints", slot)
+    local painted, err5 = Ask(texture, "SetTexture", cross)
+    if not fits or not painted then
+        return nil, "the art could not be set: " .. Why(not fits and err4 or err5)
+    end
+    -- The check: on a frame that can run no script about its place, which is
+    -- what lets it begin where the game's slot ends.
+    local quiet, under = pcall(CreateFrame, "Frame", nil, holder, "DisableUntrustedLayoutScriptsTemplate")
+    if not quiet or type(under) ~= "table" then
+        return nil, "no frame could be made that may follow the game's: " .. Why(under)
+    end
+    local near, err6 = Ask(under, "SetPoint", "TOPLEFT", slot, "TOPRIGHT", 0, 0)
+    local far, err7 = Ask(under, "SetPoint", "BOTTOMRIGHT", place, "BOTTOMRIGHT", 0, 0)
+    if not near or not far then
+        return nil, "the check could not be made to follow the slot: " .. Why(not near and err6 or err7)
+    end
+    local own = under:CreateTexture(nil, "OVERLAY")
+    own:SetAllPoints(under)
+    own:SetTexture(check)
+    return {
+        holder = holder, container = container, slot = slot, texture = texture, own = own,
+        ids = CopySet(ids), size = size, cross = cross, check = check, up = false,
+    }
+end
+
+--- Makes a pair at `place`, a frame of ours `size` wide and high: the game
+--- draws `cross` there while `unit` carries an effect with one of the spell
+--- ids in `ids` (a set), your own only unless `anyone` is set, and leaves
+--- `check` to be seen while it does not. Either art may be nil, for nothing
+--- drawn. The pair starts off the screen (see ns.RaisePair). Out of a fight
+--- only. Returns the pair, or nil and why not, in words.
+function ns.MakePair(place, unit, ids, anyone, size, cross, check)
     if ns.AurasSecret() then
-        return false, "not in a fight"
+        return nil, "not in a fight"
     end
-    local slot = slots[key]
-    if not slot then
-        local filter = anyone and "HARMFUL" or FILTERS.debuff
-        local made, frame = Ask(display, "AddAuraSlot", key, filter, { candidateFilters = { includeSpellIDs = ids } })
-        if not made then
-            return false, "the game refused the slot: " .. Why(frame)
-        end
-        if type(frame) ~= "table" then
-            return false, "the game gave no slot back"
-        end
-        -- Nothing on it is ever to be pointed at or clicked.
-        local off, err = Ask(frame, "EnableMouse", false)
-        local mouse = Answered(Ask(frame, "IsMouseEnabled"))
-        slot = {
-            frame = frame,
-            ids = CopySet(ids),
-            mouse = (not off and ("refused: " .. Why(err))) or (mouse == false and "off")
-                or (mouse == true and "on") or "unsaid",
-        }
-        slots[key] = slot
-    elseif not SameSet(slot.ids, ids) then
-        local set, err = Ask(display, "SetAuraSlotCandidateFilters", key, { includeSpellIDs = ids })
-        if not set then
-            return false, "the game refused new spell ids: " .. Why(err)
-        end
-        slot.ids = CopySet(ids)
+    local ok, holder = pcall(CreateFrame, "Frame", nil, place)
+    if not ok or type(holder) ~= "table" then
+        return nil, "no frame could be made to hang it from"
     end
-    if most and most ~= slot.most then
-        if not slot.bar then
-            local made, bar = pcall(CreateFrame, "StatusBar", nil, slot.frame)
-            if made and type(bar) == "table" then
-                slot.bar = bar
-            else
-                slot.barWhy = "no bar could be made: " .. Why(bar)
-            end
+    -- Hidden from the start, and for good where the pair does not come to
+    -- be whole: nothing half made is ever seen.
+    holder:Hide()
+    holder:SetAllPoints(place)
+    local built, pair, why = pcall(BuildPair, holder, place, unit, ids, anyone, size, cross, check)
+    if not built then
+        return nil, "making it failed: " .. Why(pair)
+    end
+    return pair, why
+end
+
+--- Brings a pair's size and art up to date. True when the pair is as asked.
+--- False when the game would not take a change, which it may not in a fight:
+--- the pair then stays as it was, and is not to be shown until this has
+--- answered true again.
+function ns.DressPair(pair, size, cross, check)
+    if pair.size ~= size then
+        if not Ask(pair.slot, "SetSize", size, size) then
+            return false
         end
-        if slot.bar then
-            local set, err = Ask(slot.frame, "SetApplicationBar", slot.bar,
-                { minApplications = most, maxApplications = most })
-            slot.most = set and most or nil
-            slot.barWhy = not set and ("the game refused the bar: " .. Why(err)) or nil
+        pair.size = size
+    end
+    if pair.cross ~= cross then
+        if not Ask(pair.texture, "SetTexture", cross) then
+            return false
         end
-    elseif not most and slot.most then
-        Ask(slot.frame, "ClearApplicationBar")
-        slot.most = nil
+        pair.cross = cross
+    end
+    if pair.check ~= check then
+        if not Ask(pair.own, "SetTexture", check) then
+            return false
+        end
+        pair.check = check
     end
     return true
 end
 
---- What became of a slot when it was made: whether it can be pointed at
---- ("off", "on", "unsaid", or "refused: " and why), and why its bar is
---- missing, if it is.
-function ns.DisplaySlotMade(key)
-    local slot = slots[key]
-    if not slot then
-        return nil
+--- Gives a pair the spell ids its X goes by (a set). True when it has them,
+--- false when the game would not take new ones: it then goes by the old.
+function ns.PairIds(pair, ids)
+    if SameSet(pair.ids, ids) then
+        return true
     end
-    return slot.mouse, slot.barWhy
+    if not Ask(pair.container, "SetAuraSlotCandidateFilters", "mark", { includeSpellIDs = CopySet(ids) }) then
+        return false
+    end
+    pair.ids = CopySet(ids)
+    return true
 end
 
---- Whether a slot is showing, and its bar, out of a fight: true or false
---- each, or nil when the game will not say or there is no such thing. In a
---- fight nothing is asked: the slot is closed to addons then.
-function ns.DisplayShown(key)
-    local slot = slots[key]
-    if not slot or ns.AurasSecret() then
-        return nil
+--- Puts a pair on the screen, or takes it off.
+function ns.RaisePair(pair, up)
+    up = up and true or false
+    if pair.up ~= up then
+        pair.up = up
+        if up then
+            pair.holder:Show()
+        else
+            pair.holder:Hide()
+        end
     end
-    local shown, stacked = Answered(Ask(slot.frame, "IsShown")), nil
-    if slot.most and slot.bar then
-        stacked = Answered(Ask(slot.bar, "IsShown"))
-    end
-    return shown, stacked
 end
 
---- Your target changed. The display does not follow that by itself, and has
---- to be told to look again. True when it took the word, false when it was
---- refused, nil when there is no display.
-function ns.DisplayRetarget()
-    if not display then
-        return nil
+--- The unit behind a pair's name is someone else now (a new target). The
+--- game's display does not follow that by itself: it is told to look again,
+--- and a pair on the screen is taken off it and put back in the same moment
+--- as well, which has the display read the unit afresh by another road.
+--- True when the display took the word.
+function ns.PairLookAgain(pair)
+    local took = Ask(pair.container, "UpdateAllAuras") and true or false
+    if pair.up then
+        pair.holder:Hide()
+        pair.holder:Show()
     end
-    return Ask(display, "UpdateAllAuras") and true or false
-end
-
---- The effects on a unit that hurt it, by name, with the spell ids each name
---- is there under and the most times over it is there: name -> { ids = set,
---- stacks }. Yours only, or with `anyone` set every player's. Nil when the
---- client will not show all of them, which is most of a fight.
-function ns.ReadAuraSpells(unit, anyone)
-    local byIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-    if type(byIndex) ~= "function" then
-        return nil
-    end
-    local filter = anyone and BROAD.debuff or FILTERS.debuff
-    local found = {}
-    for i = 1, MAX_AURAS do
-        local ok, aura = pcall(byIndex, unit, i, filter)
-        if not ok or IsSecret(aura) then
-            return nil
-        end
-        if aura == nil then
-            return found
-        end
-        if type(aura) ~= "table" then
-            return nil
-        end
-        local name, id = PlainString(Field(aura, "name")), PlainNumber(Field(aura, "spellId"))
-        if not name or not id then
-            return nil -- a list with a gap in it says nothing of what is missing
-        end
-        local entry = found[name]
-        if not entry then
-            entry = { ids = {}, stacks = 0 }
-            found[name] = entry
-        end
-        entry.ids[id] = true
-        entry.stacks = max(entry.stacks, PlainNumber(Field(aura, "applications")) or 0)
-    end
-    return nil -- more of them than are walked
+    return took
 end
 
 --- How the client treats one spell's aura: 0 never secret, 1 always secret,

@@ -872,6 +872,49 @@ function Spells:LearnExact(name, duration, kind)
     end
 end
 
+-- The most spell ids kept for one skill's effect. Each rank of a skill has an
+-- id of its own, and few skills have more ranks than this.
+local IDS_MOST = 24
+
+--- Records the spell id an effect of yours with the spell's own name was read
+--- under on an enemy. That is what the game's own display goes by (see "The
+--- game decides" in Core.lua): a skill whose effect was read under the id of
+--- the skill itself is one the game can be left to judge alone. True when
+--- the id is new.
+function Spells:LearnId(name, id)
+    if type(id) ~= "number" or id <= 0 then
+        return false
+    end
+    local learned = Learned(name)
+    local ids = learned.ids
+    if type(ids) ~= "table" then
+        ids = {}
+        learned.ids = ids
+    end
+    if ids[id] then
+        return false
+    end
+    local count = 0
+    for _ in pairs(ids) do
+        count = count + 1
+    end
+    if count >= IDS_MOST then
+        return false
+    end
+    ids[id] = true
+    ns.Log("%s: its effect was read under spell id %d", name, id)
+    ns.MarkDirty()
+    return true
+end
+
+--- The spell ids a skill's effect was read under on an enemy, as a set, or
+--- nil when it never was.
+function Spells:Ids(name)
+    local learned = ns.db.learned[name]
+    local ids = learned and learned.ids
+    return type(ids) == "table" and ids or nil
+end
+
 --- Records how many times over an effect with the spell's own name was read
 --- on a unit. That is how a spell whose tooltip does not say so in words this
 --- file knows is found to stack: to at least that many. `grew` is true when

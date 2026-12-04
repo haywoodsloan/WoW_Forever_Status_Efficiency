@@ -141,8 +141,26 @@
 --                  "works": its slots show by spell id, as the game's do, and
 --                  are closed to addon code while effects are secret.
 --                  "blind": it takes the slots, and never matches a spell id.
+--   displayDeaf    true: told to look again (UpdateAllAuras), the game's display
+--                  does not, and goes on showing the unit it read last.
+--                  "refuses": it does not take the call at all.
+--   stuckMouse     true: a slot of the game's display stays in the mouse's way
+--                  whatever it is told (EnableMouse is taken and changes
+--                  nothing).
 --   displayLag     seconds the game's display takes to show a change. Default:
 --                  it shows it in the next frame.
+--   noQuietTemplates true: the client has neither DisableUntrustedScriptsTemplate
+--                  nor DisableUntrustedLayoutScriptsTemplate.
+--   collapse       nil: a hidden region told to give up its room has none.
+--                  "none": regions have no SetCollapsesLayout. "ignored": the
+--                  call is taken and changes nothing.
+--   noAddedNames   true: a report of an effect added names no effect, even out
+--                  of a fight: its list holds a bare entry. "ids": it holds
+--                  the effect's entry with everything but its name.
+--   closedSlotArt  true: art an addon put on an aura frame cannot be changed
+--                  while effects are secret, like the aura frame itself.
+--   deafToIds      true: a slot of the game's display takes no new spell ids
+--                  once it is made (SetAuraSlotCandidateFilters is refused).
 --   noAuraAPI      true: C_UnitAuras does not exist.
 --   macroStyle     "index" (default) GetActionInfo gives the macro index,
 --                  "spell" it gives the macro's spell id with subType "spell".
@@ -1340,6 +1358,31 @@ function Mock.new(options)
         return true
     end
 
+    --- Whether a frame is on screen, for the pretend game itself.
+    local function Seen(frame)
+        while frame do
+            if not rawget(frame, "shown") then
+                return false
+            end
+            frame = rawget(frame, "parent")
+        end
+        return true
+    end
+
+    --- True for a region the game shows and hides by values it keeps secret:
+    --- an aura frame of its own display.
+    local function Placed(region)
+        return rawget(region, "aura") == true
+    end
+
+    --- True for a region that may be anchored to such a one: part of the
+    --- aura frame itself, or of a frame that runs no script about its place
+    --- (see DisableUntrustedLayoutScriptsTemplate below).
+    local function Quiet(region)
+        local frame = rawget(region, "owner") or region
+        return rawget(frame, "aura") == true or rawget(frame, "noLayoutScripts") == true
+    end
+
     local Region = {}
     Region.__index = Region
     function Region:SetPoint(point, ...)
@@ -1347,6 +1390,9 @@ function Mock.new(options)
             error("SetPoint: bad point", 2)
         end
         local anchor = { point, ... }
+        if type(anchor[2]) == "table" and Placed(anchor[2]) and not Quiet(self) then
+            error("SetPoint: a region that may run scripts about its place cannot follow one the game places in secret", 2)
+        end
         self.points = self.points or {}
         local at = #self.points + 1
         for i = 1, #self.points do
@@ -1375,6 +1421,9 @@ function Mock.new(options)
         self.points, self.point, self.allPoints = nil, nil, nil
     end
     function Region:SetAllPoints(target)
+        if type(target) == "table" and Placed(target) and not Quiet(self) then
+            error("SetAllPoints: a region that may run scripts about its place cannot follow one the game places in secret", 2)
+        end
         self.allPoints = target or true
     end
     function Region:SetSize(width, height)
@@ -1429,12 +1478,26 @@ function Mock.new(options)
     function Region:IsShown()
         return self.shown
     end
+    if options.collapse ~= "none" then
+        --- A hidden region that gives up its room has no size for anything
+        --- placed by it: only the corner it is held by.
+        function Region:SetCollapsesLayout(collapses)
+            if type(collapses) ~= "boolean" then
+                error("SetCollapsesLayout: bad argument", 2)
+            end
+            self.collapses = collapses and options.collapse ~= "ignored"
+        end
+    end
 
     local Texture = setmetatable({}, { __index = Region })
     Texture.__index = Texture
     --- Answers whether the texture exists, as the client does. With the option
     --- quietTextures it answers nothing, as older clients do.
     function Texture:SetTexture(path)
+        if options.closedSlotArt and AurasHidden() and rawget(self.owner, "aura") then
+            world.displayTouched = world.displayTouched + 1
+            error("Attempt to access forbidden object from code tainted by an AddOn", 2)
+        end
         self.color, self.atlas = nil, nil
         local missing = path ~= nil and options.missingTextures and options.missingTextures[path]
         self.path = not missing and path or nil
@@ -1445,6 +1508,9 @@ function Mock.new(options)
     end
     function Texture:GetTexture()
         return self.path
+    end
+    function Texture:IsVisible()
+        return self.shown ~= false and Seen(self.owner)
     end
     function Texture:SetColorTexture(r, g, b, a)
         if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then
@@ -1720,14 +1786,7 @@ function Mock.new(options)
         return self.parent
     end
     function Frame:IsVisible()
-        local frame = self
-        while frame do
-            if not frame.shown then
-                return false
-            end
-            frame = frame.parent
-        end
-        return true
+        return Seen(self)
     end
 
     -- A frame that comes on screen, or leaves it, takes the frames inside it
@@ -1744,7 +1803,7 @@ function Mock.new(options)
     end
 
     local function Vanished(frame)
-        if frame.focus then
+        if rawget(frame, "focus") then
             frame:ClearFocus() -- an edit box nobody can see cannot be typed into
         end
         local i = 1
@@ -1762,7 +1821,7 @@ function Mock.new(options)
             return
         end
         self.shown = true
-        if self:IsVisible() then
+        if Seen(self) then
             Appeared(self)
         end
     end
@@ -1770,7 +1829,7 @@ function Mock.new(options)
         if not self.shown then
             return
         end
-        local was = self:IsVisible()
+        local was = Seen(self)
         self.shown = false
         if was then
             Vanished(self)
@@ -2044,8 +2103,15 @@ function Mock.new(options)
         self.stale = true
     end
     function AuraContainer:UpdateAllAuras()
+        if options.displayDeaf == "refuses" then
+            error("UpdateAllAuras is not allowed right now", 2)
+        end
         self.retargets = (self.retargets or 0) + 1
-        self.stale = true
+        -- With `displayDeaf`, a display takes the word and does not look
+        -- again: it goes on showing the unit it read last.
+        if not options.displayDeaf then
+            self.stale = true
+        end
     end
     function AuraContainer:SetEditModePreviewEnabled(enabled)
         self.preview = enabled == true
@@ -2072,6 +2138,10 @@ function Mock.new(options)
         end
         local frame = env.CreateFrame("Button", nil, self)
         frame.shown = false
+        frame.aura = true
+        if options.stuckMouse then
+            frame.EnableMouse = function() end
+        end
         setmetatable(frame, Closed(Button))
         local filters = opts and opts.candidateFilters
         self.slots[key] = {
@@ -2085,6 +2155,9 @@ function Mock.new(options)
         local slot = self.slots[key]
         if not slot then
             error("aura slot '" .. tostring(key) .. "' was not found with this key.", 2)
+        end
+        if options.deafToIds then
+            error("SetAuraSlotCandidateFilters is not allowed right now", 2)
         end
         slot.ids = filters and filters.includeSpellIDs and Spells(filters.includeSpellIDs) or nil
         self.stale = true
@@ -2200,10 +2273,27 @@ function Mock.new(options)
                 frame.slots = {}
                 frame.unit = "none"
                 frame.scripts.OnUpdate = Redraw
+                -- Shown again (itself, or a frame it hangs from), it reads
+                -- whoever has the unit's name now: OnShow_Intrinsic.
+                frame.scripts.OnShow = function(container)
+                    container.stale = true
+                    container.shows = (container.shows or 0) + 1
+                end
                 world.updaters[#world.updaters + 1] = frame
                 world.displays[#world.displays + 1] = frame
             end,
         }
+    end
+
+    -- Blizzard_SharedXMLBase/ForbiddenAspectTemplates.xml: for frames of an
+    -- addon that are to run no scripts, or none about their place.
+    if not options.noQuietTemplates then
+        TEMPLATES.DisableUntrustedScriptsTemplate = { kind = "Frame", build = function(frame)
+            frame.noScripts = true
+        end }
+        TEMPLATES.DisableUntrustedLayoutScriptsTemplate = { kind = "Frame", build = function(frame)
+            frame.noLayoutScripts = true
+        end }
     end
 
     -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml, in outline: a
@@ -2364,15 +2454,19 @@ function Mock.new(options)
         if frameType == "EditBox" and options.noEditBox then
             error("CreateFrame: this client makes no edit boxes", 2)
         end
-        local inherits
+        -- One template, or several with commas between them.
+        local inherited = {}
         if template ~= nil then
-            inherits = TEMPLATES[template]
-            local without = options.noTemplates
-            if not inherits or without == true or (type(without) == "table" and without[template]) then
-                error("CreateFrame: Couldn't find inherited node: " .. tostring(template), 2)
-            end
-            if inherits.kind ~= frameType then
-                error("CreateFrame: " .. tostring(template) .. " is a template for a " .. inherits.kind, 2)
+            for one in tostring(template):gmatch("[^,%s]+") do
+                local inherits = TEMPLATES[one]
+                local without = options.noTemplates
+                if not inherits or without == true or (type(without) == "table" and without[one]) then
+                    error("CreateFrame: Couldn't find inherited node: " .. tostring(one), 2)
+                end
+                if inherits.kind ~= frameType then
+                    error("CreateFrame: " .. tostring(one) .. " is a template for a " .. inherits.kind, 2)
+                end
+                inherited[#inherited + 1] = inherits
             end
         end
         if options.failCreateFrameWithParent and parent then
@@ -2389,8 +2483,10 @@ function Mock.new(options)
         if name then
             rawset(env, name, frame)
         end
-        if inherits and inherits.build then
-            inherits.build(frame)
+        for i = 1, #inherited do
+            if inherited[i].build then
+                inherited[i].build(frame)
+            end
         end
         return frame
     end
@@ -2499,9 +2595,15 @@ function Mock.new(options)
         end
         local details = { isFullUpdate = Wrap(false) }
         if kinds.added then
-            details.addedAuras = Wrap({
-                { auraInstanceID = 1, isFromPlayerOrPlayerPet = true, isHarmful = true, spellId = 1 },
-            })
+            -- Out of a fight the effect that came is there to be read, as
+            -- the game hands it over; `noAddedNames` leaves a bare entry.
+            local came = not hidden and options.noAddedNames ~= true and world.justAdded
+            local entry = came and Public(came)
+                or { auraInstanceID = 1, isFromPlayerOrPlayerPet = true, isHarmful = true, spellId = 1 }
+            if options.noAddedNames == "ids" then
+                entry.name = nil
+            end
+            details.addedAuras = Wrap({ entry })
         end
         if kinds.updated then
             details.updatedAuraInstanceIDs = Wrap({ 5 })
@@ -3088,7 +3190,9 @@ function Mock.new(options)
         }
         self.nextAura = self.nextAura + 1
         mob.auras[#mob.auras + 1] = aura
+        self.justAdded = aura
         self:auraChanged(mob, "added")
+        self.justAdded = nil
         return aura
     end
 
@@ -3214,6 +3318,11 @@ function Mock.new(options)
     --- is announced; opts.said = "first" has it say so before that, and
     --- opts.said = seconds that much later.
     ---
+    --- opts.open = true is the cast that begins a fight as build 71139 was
+    --- seen to show it now and then: the cast is announced and its effect
+    --- reported while effects can still be read, and the fight begins right
+    --- after, in the same frame.
+    ---
     --- A spell's effect = { duration, name, area, radius, extra, fromPlayer, buff,
     --- replaces, toggle, shared, stacks, party }. `radius` is how many yards
     --- around you an area effect reaches (mob.distance says how far off a mob is). `shared` and `stacks` are as
@@ -3332,7 +3441,9 @@ function Mock.new(options)
                     mob.engaged = true
                 end
             end
-            self:enterCombat()
+            if not opts.open then
+                self:enterCombat()
+            end
         end
 
         if opts.early then
@@ -3357,6 +3468,9 @@ function Mock.new(options)
             self.effects[#self.effects + 1] = { at = self.clock + opts.travel, run = Land }
         else
             Land()
+        end
+        if opts.open and not opts.quiet and (data.harmful or (effect and effect.area)) then
+            self:enterCombat()
         end
     end
 
@@ -3476,24 +3590,143 @@ function Mock.new(options)
     -- Looking at the result
     ----------------------------------------------------------------------------
 
-    local ICONS = { Check = "check", Partial = "partial", Cross = "cross" }
+    local CORNERS = {
+        TOPLEFT = { 0, 1 }, TOP = { 0.5, 1 }, TOPRIGHT = { 1, 1 }, LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 },
+        RIGHT = { 1, 0.5 }, BOTTOMLEFT = { 0, 0 }, BOTTOM = { 0.5, 0 }, BOTTOMRIGHT = { 1, 0 },
+    }
 
-    --- What the addon is drawing on a button: "check", "partial", "cross", or
-    --- nil for nothing.
-    function world:icon(buttonName)
-        local button = env[buttonName]
-        for i = 1, #self.frames do
-            local frame = self.frames[i]
-            if frame.parent == button and #frame.textures > 0 then
-                if not frame:IsVisible() then
-                    return nil
+    --- One side of a region from what holds it: the places of up to three
+    --- of its lines (near edge, middle, far edge) and its size.
+    local function Span(held, size)
+        local first, second
+        for _, share in ipairs({ 0, 0.5, 1 }) do
+            if held[share] then
+                if not first then
+                    first = share
+                elseif not second then
+                    second = share
                 end
-                local path = frame.textures[1].path or ""
-                local file = path:match("([^\\]+)%.tga$")
-                return ICONS[file] or ("unknown:" .. path)
             end
         end
-        return nil
+        if not first then
+            return nil
+        end
+        if second then
+            size = (held[second] - held[first]) / (second - first)
+        elseif not size then
+            return nil
+        end
+        local near = held[first] - first * size
+        return near, near + size
+    end
+
+    -- Regions whose place is given, while one is being looked at.
+    local given = {}
+
+    --- Where a region is on the pretend screen: left, bottom, right, top; nil
+    --- when its anchors and size do not say. A hidden region that gives up
+    --- its room is only the corner it is held by.
+    local function Rect(region, depth)
+        depth = depth or 0
+        if depth > 40 then
+            return nil
+        end
+        local fixed = given[region]
+        if fixed then
+            return fixed[1], fixed[2], fixed[3], fixed[4]
+        end
+        local base = rawget(region, "parent") or rawget(region, "owner")
+        local over = rawget(region, "allPoints")
+        local left, bottom, right, top
+        local points = rawget(region, "points")
+        if over then
+            local target = type(over) == "table" and over or base
+            if not target then
+                return nil
+            end
+            left, bottom, right, top = Rect(target, depth + 1)
+        elseif not points or #points == 0 then
+            if base then
+                return nil
+            end
+            return 0, 0, env.GetScreenWidth(), env.GetScreenHeight()
+        else
+            local across, up = {}, {}
+            for i = 1, #points do
+                local anchor = points[i]
+                local point, a, b, c, d = anchor[1], anchor[2], anchor[3], anchor[4], anchor[5]
+                local target, to, x, y
+                if type(a) == "number" then
+                    target, to, x, y = base, point, a, b or 0
+                elseif type(b) == "string" then
+                    target, to, x, y = a, b, c or 0, d or 0
+                else
+                    target, to, x, y = a or base, point, b or 0, c or 0
+                end
+                if not target then
+                    return nil
+                end
+                local l, b2, r, t = Rect(target, depth + 1)
+                if not l then
+                    return nil
+                end
+                across[CORNERS[point][1]] = l + (r - l) * CORNERS[to][1] + x
+                up[CORNERS[point][2]] = b2 + (t - b2) * CORNERS[to][2] + y
+            end
+            left, right = Span(across, rawget(region, "width"))
+            bottom, top = Span(up, rawget(region, "height"))
+        end
+        if not left or not bottom then
+            return nil
+        end
+        if rawget(region, "collapses") and rawget(region, "shown") == false then
+            local corner = CORNERS[points and points[1] and points[1][1] or "TOPLEFT"]
+            local x, y = left + (right - left) * corner[1], bottom + (top - bottom) * corner[2]
+            return x, y, x, y
+        end
+        return left, bottom, right, top
+    end
+
+    local ICONS = { Check = "check", Partial = "partial", Cross = "cross" }
+
+    --- What is to be seen at the icon's place on a button: "check", "partial",
+    --- "cross", or nil for nothing. That is the addon's own icon, or what the
+    --- game's own display draws there in its stead, or the art the addon has
+    --- under it for the game to uncover. Art is not to be seen while it or a
+    --- frame it is on is hidden, or while it has no room. Two things to be
+    --- seen at once read as both, as in "check+cross".
+    function world:icon(buttonName)
+        local place = self:overlay(buttonName)
+        if not place or not Seen(place) then
+            return nil
+        end
+        given = { [place] = { 0, 0, rawget(place, "width") or 1, rawget(place, "height") or 1 } }
+        local found, names = {}, {}
+        local function Walk(frame)
+            if not rawget(frame, "shown") then
+                return
+            end
+            for _, texture in ipairs(rawget(frame, "textures") or {}) do
+                if texture.shown ~= false and texture.path then
+                    local left, bottom, right, top = Rect(texture)
+                    if not left or (right - left > 0.01 and top - bottom > 0.01) then
+                        local path = tostring(texture.path)
+                        local art = ICONS[path:match("([^\\]+)%.tga$")] or ("unknown:" .. path)
+                        if not found[art] then
+                            found[art] = true
+                            names[#names + 1] = art
+                        end
+                    end
+                end
+            end
+            for _, child in ipairs(rawget(frame, "children") or {}) do
+                Walk(child)
+            end
+        end
+        Walk(place)
+        given = {}
+        table.sort(names)
+        return #names > 0 and table.concat(names, "+") or nil
     end
 
     function world:overlay(buttonName)

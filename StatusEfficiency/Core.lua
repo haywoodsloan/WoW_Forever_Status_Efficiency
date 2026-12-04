@@ -127,7 +127,7 @@ local function Defaults()
         spells = {},
         -- What play has shown, by spell name: { exact, casts, hits, dropped, buff,
         -- buffCasts, buffHits, buffDropped, duration, lag, timed, prompt, tardy,
-        -- instant, due, late, told, stacks }
+        -- instant, due, late, told, stacks, ids }
         learned = {},
         -- The kinds of creature the game has called immune to a skill, by
         -- spell name and kind: { seen, name, told, passes } (see Spells.lua)
@@ -172,6 +172,7 @@ local function LoadSettings()
     -- 0.5.19 and 0.5.20 kept two settings for the game's Cooldown Manager,
     -- which the addon no longer uses.
     saved.manager, saved.borrowed = nil, nil
+    saved.look = nil -- kept by a test build of 0.5.32, and of no use since
     if saved.size > SIZE_MAX and saved.size <= OLD_SIZE_MAX then
         saved.size = SIZE_MAX -- chosen when sizes went further: keep it as big as it can be
     elseif saved.size ~= 0 and (saved.size < SIZE_MIN or saved.size > SIZE_MAX) then
@@ -391,20 +392,37 @@ end
 --- for a state whose result has been given no icon. There is no mark for not
 --- knowing: where the game leaves it open what a cast did, the state is the
 --- best guess (see Carries).
-local function SetState(entry, state)
+---
+--- With `game` set ("decides" or "adds", for the skill `info` on the button)
+--- the icon may be handed to the game itself: a pair of marks in the icon's
+--- place that the game switches between, by what is on your target (see
+--- "The game decides" further down). Where there is no such pair to be had,
+--- the icon is drawn here as ever.
+local function SetState(entry, state, game, info)
     local art = state and Icons.Texture(state) or nil
-    if entry.state == state and entry.art == art then
-        return
-    end
-    if art and not entry.overlay then
+    game = state and info and game or nil
+    if (art or game) and not entry.overlay then
         if entry.broken or not pcall(CreateOverlay, entry) or not entry.overlay then
             entry.broken = true
             return
         end
     end
-    entry.state, entry.art = state, art
-    if art then
+    local pair = game and ns.Game.Pair(entry, info, game, state) or nil
+    entry.game = game
+    if entry.state == state and entry.art == art and entry.pair == pair then
+        return
+    end
+    if entry.pair and entry.pair ~= pair then
+        ns.RaisePair(entry.pair, false)
+    end
+    entry.state, entry.art, entry.pair = state, art, pair
+    if pair then
+        entry.texture:Hide() -- the place is the pair's, and both marks are on it
+        ns.RaisePair(pair, true)
+        entry.overlay:Show()
+    elseif art then
         entry.texture:SetTexture(art)
+        entry.texture:Show()
         entry.overlay:Show()
     elseif entry.overlay then
         entry.overlay:Hide()
@@ -565,7 +583,7 @@ function ns.Relayout()
         entry.size = nil
         Layout(entry)
         if entry.state then
-            SetState(entry, entry.state)
+            SetState(entry, entry.state, entry.game, entry.info)
         end
     end
 end
@@ -2286,6 +2304,9 @@ local function HasEffect(unit, key, name, now, calm, kind, anyone)
             Tracker:Observe(key, name, aura, now)
             Spells:LearnExact(name, not aura.theirs and aura.duration or nil, kind)
             Spells:LearnStacks(name, aura.stacks)
+            if kind == "debuff" and not aura.theirs then
+                ns.NoteOwnEffect(name, aura.spell)
+            end
             readable[name] = combatEpoch
             if kind == "buff" then
                 probe.buffs.hidden.byName = true
@@ -3167,6 +3188,7 @@ local function Refresh(now)
     ns.Wipe(engagedKeys)
     ns.Wipe(inFight)
     ns.Wipe(states)
+    ns.Game.Begin()
     Reach.Ask(true)
     fightSize = 0
 
@@ -3254,7 +3276,7 @@ local function Refresh(now)
     for i = 1, #entries do
         local entry = entries[i]
         local info = entry.info
-        local state
+        local state, game
         if info and not entry.broken and Visible(entry.frame) then
             local tracked, area, _, source, kind = Spells:Tracking(info)
             if source == "demoted" then
@@ -3275,9 +3297,21 @@ local function Refresh(now)
                         state, Reach.nobody[name] = AreaState(info, name, now, calm, most, anyone)
                     elseif primaryKey then
                         state = Carries(primaryUnit, primaryKey, name, now, calm, kind, most, anyone)
-                        if state ~= "all" and ImmuneTo(primaryKey, name, now) then
+                        local immune = ImmuneTo(primaryKey, name, now)
+                        if immune then
                             state = "all" -- it never will carry it: casting changes nothing
                         end
+                        -- Whether the effect is on your target the game can
+                        -- see for itself. That the enemy is immune, or that
+                        -- something else stands in the effect's place, it
+                        -- cannot: those stay the addon's own X. So does a
+                        -- cast that is still on its way there, for a skill
+                        -- that does not land the moment it is cast, and
+                        -- another player's copy the books know of.
+                        ns.Game.Judge(name, primaryUnit, most, anyone, group == "alone",
+                            immune or Tracker:StandsIn(primaryKey, name, now, ns.db.early)
+                            or (Tracker:Awaited(primaryKey, name) and not Spells:AtOnce(info))
+                            or (anyone and Tracker:Theirs(primaryKey, name, now)))
                     elseif fighting then
                         state = Unaimed(name, now, calm, kind, most, anyone)
                     else
@@ -3292,6 +3326,7 @@ local function Refresh(now)
                     end
                     states[name] = state
                 end
+                game = ns.Game.judged[name]
                 if usableOnly and Reach.nobody[name] then
                     -- Every enemy stands further off than it reaches: it can
                     -- do nothing right now, like a skill whose target is out
@@ -3318,9 +3353,10 @@ local function Refresh(now)
             if samples then
                 state = SAMPLE_STATES[sampled % #SAMPLE_STATES + 1]
                 sampled = sampled + 1
+                game = nil
             end
         end
-        SetState(entry, state or nil)
+        SetState(entry, state or nil, game, info)
     end
     sweepWanted, buffsWanted, friendWanted, learnWanted = wantSweep, wantBuffs, wantFriend, wantLearn
 end
@@ -3822,252 +3858,247 @@ for i = 1, #ns.raidTokens do
 end
 
 --------------------------------------------------------------------------------
--- The game's own display (only looked at, since 0.5.32)
+-- The game decides (since 0.5.33)
 --
 -- In a fight the game keeps what is on an enemy from addons, and the icons go
--- by what was cast and what was heard instead. The game's own display of a
--- unit's effects (see ns.MakeDisplay) is not kept in the dark: the game
--- itself shows or hides each of its slots, in a fight as well, by the spell
--- ids it was given. If its slots show exactly when your skills' effects are
--- on your target, the red X could one day be drawn by the game, and be right
--- in a fight whoever put the effect there and however it was cast.
+-- by what was cast and what was heard instead: books that can be wrong. The
+-- game's own display of a unit's effects is not kept in the dark. It shows or
+-- hides each of its slots itself, in a fight as well, by the spell ids it was
+-- given, and tells the addon nothing. So for your target the icon itself can
+-- be handed to the game: a pair of marks at the icon's place, the red X on a
+-- slot of the game's and the green check beside it, which the game switches
+-- between (see "A mark the game switches" in Compat.lua). The icons look as
+-- they always did. What changes is who decides: the game, which knows.
 --
--- For now it is only looked at, out of a fight, where both can be read. Each
--- skill on the bars that leaves its effect on one enemy gets two slots: one
--- for your own copy, one for anyone's. The spell ids are the skill's own and
--- those its effect has been read under. Every quarter of a second the slots
--- are set against what the addon itself reads on your target, and an answer
--- counts once both have stayed the same for a moment, since the game takes a
--- frame to catch up. For an effect that stacks, the bar on the slot (shown
--- only while it is on in full) is set against the stacks read. What is seen
--- goes into the saved report, with a line for each disagreement. Nothing here
--- changes an icon, and nothing is said in chat: a problem in here is only
--- kept in the report.
+-- Which skills: those that leave an effect on one enemy that goes on once,
+-- judged on your target, while "tell me early" is off (the game cannot say
+-- that an effect is about to end). Everything else is drawn as before: area
+-- skills, effects that stack, your own buffs, an enemy that is not your
+-- target.
+--
+-- How far the game is trusted with a skill depends on what has been seen:
+--
+--   * The game decides alone once the effect of the skill on a button has
+--     been read on an enemy under that button's own spell id (see
+--     Spells:LearnId: out of a fight, most often in the moment a fight is
+--     begun with it). A slot given that id is then known to show the effect,
+--     and what the books hold no longer matters: a cast that missed leaves
+--     the check, and an effect taken off early brings it back.
+--   * Until then the game can only add an X. Its pair stands where the
+--     books would have the check, and where they have the X the addon draws
+--     that as before. A slot that goes by the wrong spell id only never
+--     shows, so the icon is never worse than by the books alone.
+--   * A skill another player's copy counts for goes by anyone's effect of
+--     those spell ids. Someone else's may be there under an id of its own
+--     (another rank), which the slot would not show: so in a group the game
+--     only ever adds its X for such a skill, and it decides alone only while
+--     you are in no group.
+--
+-- What the game cannot see stays with the addon, and is drawn by it: an
+-- enemy that is immune, another effect standing in the skill's place,
+-- another player's copy that the books know of, and a cast that is still on
+-- its way to the enemy (the effect is not there yet, and casting again
+-- would still be for nothing). So do the rules about whether an icon shows
+-- at all.
+--
+-- A pair can only be made out of a fight, so the bars are looked over for
+-- skills to make them for while there is quiet. A button that comes to hold
+-- such a skill for the first time in the middle of a fight is drawn by the
+-- addon until that fight is over. And whatever the game does not take, of a
+-- pair or of a change to one, leaves that button to the addon's own drawing.
+-- Nothing of this is said in chat: what was made and what was refused is
+-- kept in the saved report.
 --------------------------------------------------------------------------------
 
 do
-    local LOOK = 0.25 -- seconds between looks
-    local GATHER = 2 -- seconds between looks at the bars for skills to give slots
-    local SETTLED = 0.3 -- how long both answers must have stayed the same to count
-    local MOST_SKILLS = 24
-    local WHOSE = { "yours", "anyone's" }
-    local nextLook, nextGather = 0, 0
-    local skills = {} -- name -> { ids = set, most, slots } for the skills given slots
-    local skillCount = 0
-    local last = {} -- slot key -> { key, state, since, counted }
+    local MOST_PAIRS = 60 -- pairs made in one session, at the most
+    local TEND = 1 -- seconds between looks over the bars
+    local GIVE_UP = 3 -- pairs the game refused in one session: then none is tried again
+    local Game = { judged = {} } -- judged: skill name -> "decides" or "adds", for one pass
+    local wanted = {} -- skill name -> the set of spell ids its X goes by
+    local made = {} -- every pair there is
+    local refusals = 0
+    local nextTend = 0
+    local off -- why no more pairs are made, once that is so
 
-    local function Display()
+    ns.Game = Game
+
+    local function Report()
         local journal = Journal()
-        local report = journal.display
+        local report = journal.game
         if type(report) ~= "table" then
-            report = {
-                made = "not yet", slots = 0, refused = 0,
-                agree = 0, differ = 0, unread = 0, stacksAgree = 0, stacksDiffer = 0,
-                retarget = { calm = { took = 0, refused = 0 }, fight = { took = 0, refused = 0 } },
-                skills = {}, lines = {},
-            }
-            journal.display = report
+            report = { pairs = #made, refused = 0, retarget = { took = 0, refused = 0 }, skills = {} }
+            journal.game = report
         end
         return report
     end
 
-    --- A skill's own counts, made again where the report was cleared since.
-    local function Tally(report, name)
-        local tally = report.skills[name]
-        if not tally then
-            tally = { agree = 0, differ = 0 }
-            report.skills[name] = tally
-        end
-        return tally
-    end
-
-    local function IdList(set)
-        local list = {}
-        for id in pairs(set) do
-            list[#list + 1] = id
-        end
-        table.sort(list)
-        return table.concat(list, ", ")
-    end
-
-    --- Gives a skill its two slots, or brings them up to date.
-    local function Slots(report, name, skill)
-        for i = 1, #WHOSE do
-            local key = WHOSE[i] .. " " .. name
-            local ok, why = ns.DisplaySlot(key, skill.ids, WHOSE[i] == "anyone's", skill.most)
-            if ok then
-                if not skill.slots then
-                    report.slots = report.slots + 1
-                    local mouse, bar = ns.DisplaySlotMade(key)
-                    report.mouse = report.mouse or mouse
-                    if skill.most then
-                        report.bar = report.bar or bar or "made"
-                    end
+    --- The spell ids a skill's effect may be on a unit under: those of the
+    --- buttons that hold a skill of its name, and those it was read under.
+    local function Ids(name)
+        local ids = wanted[name]
+        if not ids then
+            ids = {}
+            for i = 1, #entries do
+                local info = entries[i].info
+                if info and info.name == name and type(info.id) == "number" then
+                    ids[info.id] = true
                 end
-            else
-                report.refused = report.refused + 1
-                report.why = report.why or why
             end
-            last[key] = nil
+            local read = Spells:Ids(name)
+            if read then
+                for id in pairs(read) do
+                    ids[id] = true
+                end
+            end
+            wanted[name] = ids
         end
-        skill.slots = true
-        Tally(report, name).ids = IdList(skill.ids)
+        return ids
     end
 
-    --- The skills on the bars that leave their effect on one enemy.
-    local function Gather(report)
+    --- True once the effect of the skill on a button was read on an enemy
+    --- under the button's own spell id.
+    local function Proven(info)
+        local read = Spells:Ids(info.name)
+        return read ~= nil and read[info.id] == true
+    end
+
+    local function Key(name, anyone)
+        return anyone and (name .. ", anyone's") or name
+    end
+
+    --- Makes the pair for a skill on a button. Nil when that cannot be done
+    --- now, false once the game has refused it there.
+    local function Make(entry, name, anyone)
+        if off or ns.InCombat() or ns.AurasSecret() then
+            return nil
+        end
+        if not entry.overlay then
+            if entry.broken or not pcall(CreateOverlay, entry) or not entry.overlay then
+                entry.broken = true
+                return nil
+            end
+        end
+        Layout(entry)
+        local pair, why = ns.MakePair(entry.overlay, "target", Ids(name), anyone, entry.size, Icons.Texture("all"),
+            Icons.Texture("none"))
+        local report = Report()
+        entry.pairs = entry.pairs or {}
+        if not pair then
+            entry.pairs[Key(name, anyone)] = false
+            refusals = refusals + 1
+            report.refused = report.refused + 1
+            report.why = report.why or tostring(why)
+            if refusals >= GIVE_UP then
+                off = tostring(why)
+                report.off = off
+            end
+            return false
+        end
+        entry.pairs[Key(name, anyone)] = pair
+        made[#made + 1] = pair
+        report.pairs = #made
+        if #made >= MOST_PAIRS then
+            off = "as many as are made in one session"
+            report.off = off
+        end
+        return pair
+    end
+
+    --- A new pass over the buttons begins.
+    function Game.Begin()
+        ns.Wipe(Game.judged)
+    end
+
+    --- A skill that leaves its effect on one enemy was judged on a unit for
+    --- this pass. `most` is set for an effect that stacks, `anyone` where
+    --- another player's copy counts, `alone` while you are in no group, and
+    --- `own` where the addon has a reason of its own for the X that the game
+    --- cannot see.
+    function Game.Judge(name, unit, most, anyone, alone, own)
+        if unit == "target" and not most and not own and ns.db.early == 0 then
+            Game.judged[name] = (anyone and not alone) and "adds" or "decides"
+        end
+    end
+
+    --- The pair that is to stand for a button's icon right now, or nil where
+    --- the addon draws it. `how` is what Game.Judge made of the skill, and
+    --- `state` what the books say.
+    function Game.Pair(entry, info, how, state)
+        local name = info.name
+        local anyone = Spells:Shared(info) and true or false
+        local pair = entry.pairs and entry.pairs[Key(name, anyone)]
+        if not pair then
+            return nil -- not made yet (see Game.Tend), or refused
+        end
+        local cross, check = Icons.Texture("all"), Icons.Texture("none")
+        if not cross and not check then
+            return nil -- neither result has an icon: nothing to switch between
+        end
+        local current = ns.PairIds(pair, Ids(name))
+        if not ns.DressPair(pair, entry.size, cross, check) then
+            return nil
+        end
+        if how == "decides" and current and Proven(info) then
+            return pair
+        end
+        return state == "none" and pair or nil
+    end
+
+    --- Looks over the bars now and then: for the spell ids each skill's X
+    --- goes by, and, out of a fight, for skills that have no pair yet.
+    function Game.Tend(now)
+        if now < nextTend then
+            return
+        end
+        nextTend = now + TEND
+        ns.Wipe(wanted)
+        if off or ns.db.early > 0 then
+            return
+        end
+        local report = Report()
         for i = 1, #entries do
-            local info = entries[i].info
-            if info and not entries[i].broken then
+            local entry = entries[i]
+            local info = entry.info
+            if info then
                 local tracked, area, _, _, kind = Spells:Tracking(info)
-                local name = info.name
-                local skill = skills[name]
-                if tracked and not area and kind == "debuff" and (skill or skillCount < MOST_SKILLS) then
-                    local most = Spells:Stacking(info)
-                    if not skill then
-                        skill = { ids = { [info.id] = true } }
-                        skills[name] = skill
-                        skillCount = skillCount + 1
+                if tracked and not area and kind == "debuff" and not Spells:Stacking(info) then
+                    local anyone = Spells:Shared(info) and true or false
+                    if not entry.pairs or entry.pairs[Key(info.name, anyone)] == nil then
+                        Make(entry, info.name, anyone)
                     end
-                    -- Whether another player's copy counts for it: which of
-                    -- its two slots the icon would go by.
-                    Tally(report, name).anyone = Spells:Shared(info) and true or nil
-                    if not skill.slots or skill.most ~= most then
-                        skill.most = most
-                        Slots(report, name, skill)
-                    end
+                    report.skills[info.name] = (not Proven(info) and "the game adds")
+                        or (anyone and "the game decides, out of a group") or "the game decides"
                 end
             end
         end
     end
 
-    --- Takes in the spell ids your target's effects are there under, for the
-    --- skills of their names. A slot given new ids starts over.
-    local function Learn(report, read)
-        if not read then
-            return
-        end
-        for name, skill in pairs(skills) do
-            local found = read[name]
-            if found then
-                local grown = false
-                for id in pairs(found.ids) do
-                    if not skill.ids[id] then
-                        skill.ids[id] = true
-                        grown = true
-                    end
-                end
-                if grown then
-                    Slots(report, name, skill)
+    --- Your target is someone else now: each pair on the screen is told to
+    --- look again, which the game's display does not do by itself.
+    function Game.TargetChanged()
+        local took, refused = 0, 0
+        for i = 1, #made do
+            if made[i].up then
+                if ns.PairLookAgain(made[i]) then
+                    took = took + 1
+                else
+                    refused = refused + 1
                 end
             end
         end
-    end
-
-    local function Yes(value)
-        return value and "there" or "not there"
-    end
-
-    --- Sets one slot against what the addon read, once both have settled.
-    local function Compare(report, now, key, name, skill, whose, read)
-        local slotKey = whose .. " " .. name
-        local shown, stacked = ns.DisplayShown(slotKey)
-        local found = read and read[name]
-        local full = skill.most and found and found.stacks >= skill.most or false
-        local state = format("%s %s %s %s", tostring(read and found ~= nil), tostring(shown), tostring(full),
-            tostring(stacked))
-        local seen = last[slotKey]
-        if not seen or seen.key ~= key or seen.state ~= state then
-            last[slotKey] = { key = key, state = state, since = now }
-            return
-        end
-        if seen.counted or now - seen.since < SETTLED then
-            return
-        end
-        seen.counted = true
-        if not read or shown == nil then
-            report.unread = report.unread + 1
-            return
-        end
-        local tally = Tally(report, name)
-        local there = found ~= nil
-        if there == shown then
-            report.agree = report.agree + 1
-            tally.agree = tally.agree + 1
-        else
-            report.differ = report.differ + 1
-            tally.differ = tally.differ + 1
-            Keep(report.lines, format("%s %s, %s, on %s: the addon read it %s, the game's slot was %s (spell ids %s; "
-                .. "read under %s)", Stamp(now), name, whose, Named(key), Yes(there), shown and "showing" or "hidden",
-                IdList(skill.ids), found and IdList(found.ids) or "none"))
-        end
-        if skill.most and there and shown and stacked ~= nil then
-            if full == stacked then
-                report.stacksAgree = report.stacksAgree + 1
-            else
-                report.stacksDiffer = report.stacksDiffer + 1
-                Keep(report.lines, format("%s %s, %s, on %s: on %d of %d times, and the bar for all of them was %s",
-                    Stamp(now), name, whose, Named(key), found.stacks, skill.most, stacked and "showing" or "hidden"))
-            end
+        if took + refused > 0 then
+            local counts = Report().retarget
+            counts.took = counts.took + took
+            counts.refused = counts.refused + refused
         end
     end
 
-    local function Look(now)
-        local report = Display()
-        if report.made == "not yet" then
-            local made, why = ns.MakeDisplay()
-            report.made = made and "yes" or ("no: " .. tostring(why))
-        end
-        if report.made ~= "yes" then
-            return
-        end
-        if now >= nextGather then
-            nextGather = now + GATHER
-            Gather(report)
-        end
-        if not ns.DisplayShowing() or not Attackable("target") then
-            ns.Wipe(last)
-            return
-        end
-        local key = ns.UnitKey("target")
-        if not key then
-            return
-        end
-        local mine, all = ns.ReadAuraSpells("target", false), ns.ReadAuraSpells("target", true)
-        Learn(report, mine)
-        Learn(report, all)
-        for name, skill in pairs(skills) do
-            Compare(report, now, key, name, skill, "yours", mine)
-            Compare(report, now, key, name, skill, "anyone's", all)
-        end
-    end
-
-    --- Runs with every pass of the loop, and looks now and then.
-    function ns.WatchDisplay(now)
-        if now < nextLook or ns.AurasSecret() then
-            return
-        end
-        nextLook = now + LOOK
-        local ok, err = pcall(Look, now)
-        if not ok then
-            local report = Display()
-            report.problem = report.problem or tostring(err):sub(1, 200)
-        end
-    end
-
-    --- Your target changed: the display is told to look again, which it does
-    --- not do by itself. Whether it took the word is counted, in a fight and
-    --- out of one, since that is what it would need in a fight.
-    function ns.DisplayTargetChanged()
-        local took = ns.DisplayRetarget()
-        if took == nil then
-            return
-        end
-        local counts = Display().retarget[ns.AurasSecret() and "fight" or "calm"]
-        if took then
-            counts.took = counts.took + 1
-        else
-            counts.refused = counts.refused + 1
+    --- An effect of yours that hurts a unit was read with its spell id: kept
+    --- for the skill of its name, if one is on the bars.
+    function ns.NoteOwnEffect(name, id)
+        if barNames[name] and Spells:LearnId(name, id) then
+            wanted[name] = nil
         end
     end
 end
@@ -4112,7 +4143,7 @@ local function Tick()
         Refresh(now)
         worked = true
     end
-    ns.WatchDisplay(now)
+    ns.Game.Tend(now)
     return worked
 end
 
@@ -4247,7 +4278,7 @@ function handlers.PLAYER_TARGET_CHANGED()
     ns.TokenChanged("target")
     Reassigned("target")
     stateDirty = true
-    ns.DisplayTargetChanged()
+    ns.Game.TargetChanged()
 end
 
 --- The people in your group changed, and with them whom each party or raid

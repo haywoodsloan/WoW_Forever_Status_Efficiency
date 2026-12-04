@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.32 is an early draft. It loads and draws its icons in the real
+Version 0.5.33 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.32."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.33."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -957,6 +957,84 @@ What cannot be made up for is under
 your game showed (see
 [Checking it against your client](#checking-it-against-your-client)).
 
+### What the game decides itself
+
+Since 0.5.33 the red X and the green check for your target are, wherever
+that can be done, switched by the game and not by the addon.
+
+In a fight the game hides the effects on an enemy from addons, so the addon
+keeps books: what was cast, what the enemy reported, what the game said (see
+[How it knows what is there](#how-it-knows-what-is-there)). Books can be
+wrong. The game's own display of a unit's effects is not kept in the dark.
+Since 12.1 an addon may ask the game to show a frame while a unit carries an
+effect with one of a list of spell ids. The game shows and hides that frame
+itself, in a fight as well, and never tells the addon which of the two it
+did.
+
+So for a skill this works for, the icon on the button is two marks in the
+icon's place. The red X is on a frame of the game's, which the game shows
+exactly while your target carries the skill's effect. The green check is
+beside it, on a frame that begins where the game's frame ends: it has the
+whole place while the effect is not there, and no room at all while it is.
+The icons look and sit exactly as they did, and follow the size, the corner
+and the pictures you chose. What changes is who decides. A cast that missed
+without the game saying so leaves the check. An effect that is dispelled or
+used up early brings the check back in that moment. The addon does not
+learn what the game shows, and does not try to.
+
+**Which skills.** Those that leave an effect on one enemy that goes on once,
+judged on your target. Skills that hit every enemy around you, effects that
+stack, your own buffs, and an enemy that is not your target (the one the
+game picks for you with nothing targeted, or the enemies of a fight while
+you have no target) are judged by the addon's books as before. So is every
+skill while **Recast early** is above 0, because the game cannot say that an
+effect is about to end.
+
+**How far the game is trusted with a skill.** The game goes by spell ids,
+and the id an effect is on an enemy under need not be the id of the skill
+that put it there. So the addon waits until it has seen for itself.
+
+- **Once a skill's effect has been read on an enemy under the skill's own
+  spell id, the game decides alone.** That reading can only be done out of a
+  fight, and most often happens in the very moment a fight is begun with the
+  skill. It is kept with your settings, so it is needed once for a skill and
+  not once a session.
+- **Until then the game can only add an X.** Where the books have the green
+  check, the two marks stand there and the game may show its X. Where the
+  books have the X, the addon draws it as before. A frame that goes by the
+  wrong spell id only never shows, so the icon is never worse off than by
+  the books alone. A skill whose effect is on the enemy under another spell
+  id than the skill's own stays this way: the other id is added to the ones
+  its X goes by.
+- **A skill another player's copy counts for** (see
+  [Other players' effects](#other-players-effects)) goes by anyone's effect
+  with those spell ids. Somebody else's copy may be of another rank, under a
+  spell id of its own, which the game's frame would not show. So in a party
+  or raid the game only ever adds its X for such a skill, and it decides
+  alone only while you are in no group.
+
+**What stays the addon's own X.** The game sees what is on your target and
+nothing else. An enemy that is immune to the skill, another effect standing
+in the skill's place, another player's copy that the books know of, and a
+cast that is still on its way to the enemy are reasons for the red X that
+the game's frame cannot show. For those the addon draws the X itself.
+
+**When your target changes** the game's display does not follow by itself.
+The addon tells it to look again, and takes the marks off the screen and
+puts them back in the same moment, which has the game read the new target
+afresh.
+
+The frames can only be made out of a fight, so the addon makes them while
+there is quiet, for each button that holds such a skill, and at most sixty
+in one session. A skill that comes onto a button in the middle of a fight is
+judged by the books until that fight is over. Whatever the game refuses, on
+a client that has no such display for instance, leaves that button to be
+drawn by the addon as it always was, and after three refusals the addon
+stops asking for the session. Nothing is said in chat about any of this, and
+there is nothing to set up or switch on. What was made and what was refused
+is kept in the record (see
+[Checking it against your client](#checking-it-against-your-client)).
+
 ### How it knows what is there
 
 The game hides auras from addons during combat, your own buffs as much as an
@@ -1147,30 +1225,19 @@ found out about this client: which of the game's controls it kept, which fonts
 it had to replace, which labels were a tight fit, how much room the Options
 window gave the page, and which skills the game had no picture for.
 
-Since 0.5.32 the record also holds two things the addon only looks at, and
-that change no icon yet.
+Since 0.5.33 the record says what the game was left to decide, and since
+0.5.32 it holds one thing the addon only looks at, which changes no icon yet.
 
-- **The game's own display of a unit's effects** (`display`). Since 12.1 the
-  game has frames of its own that show the effects on a unit: an addon says
-  which unit and which effects, by spell id, and the game shows or hides each
-  slot itself, in a fight as well, without ever telling the addon what is
-  there. If those slots show exactly when your skills' effects are on your
-  target, the red X could one day be drawn by the game, and be right in a
-  fight whoever put the effect there. So the addon makes one for your target,
-  where nothing of it can be seen or pointed at, with two slots for each skill
-  on your bars that leaves its effect on one enemy: one for your own copy and
-  one for anyone's. Out of a fight, where both can be read, it sets each slot
-  against what it reads on your target itself. The record says whether the
-  game let it be made (`made`), how many slots it took (`slots`) and refused
-  (`refused`, with `why`), whether a slot can be pointed at (`mouse`, which
-  should say "off"), whether the bar for a full set of stacks was made (`bar`),
-  how often slot and reading agreed (`agree`) and differed (`differ`), the same
-  for the bar of an effect that stacks (`stacksAgree`, `stacksDiffer`), how
-  often there was nothing to compare (`unread`), the spell ids each skill's
-  slots go by (`skills`), how often the display took word of a new target in a
-  fight and out of one (`retarget`), and a line for each disagreement
-  (`lines`). In a fight its slots are not touched at all: the game closes them
-  to addons then.
+- **What the game decides** (`game`, see
+  [What the game decides itself](#what-the-game-decides-itself)). How many
+  pairs of marks were made this session (`pairs`), how many the game refused
+  (`refused`, with the first reason in `why`), why the addon stopped asking,
+  if it did (`off`), how often the pairs on the screen took word of a new
+  target and how often they refused it (`retarget`), and for each skill how
+  far it is left to the game (`skills`): "the game decides", "the game
+  decides, out of a group" or "the game adds". The spell ids a skill's effect
+  was read under are kept with the rest of what was learned about the skill
+  (`learned`, under `ids`).
 - **Notices of an enemy's stats changing** (`stats`). The game sends a notice
   when a unit's attack speed, attack power or armor changes, and some effects
   change exactly those: Thunder Clap slows attacks, Demoralizing Shout lowers
@@ -1184,6 +1251,16 @@ that change no icon yet.
   just then (`restricted`).
 
 ## Known limitations
+
+- **The game only decides for your target, and only for some skills.** See
+  [What the game decides itself](#what-the-game-decides-itself). Wherever it
+  does not decide alone (an enemy that is not your target, a skill that hits
+  every enemy around you, an effect that stacks, a buff, a skill whose effect
+  has not been read under its own spell id yet, a skill another player's copy
+  counts for while you are in a group, every skill while **Recast early** is
+  above 0), the limitations below hold as they did. Where it does, the ones
+  about misses the game does not name, about effects that end early and about
+  effects the addon had no chance to read no longer reach the icon.
 
 - **In a fight, an effect that counts as your skill's own is only known of
   where it was read before the fight or its cast could be followed.** The
@@ -1504,7 +1581,7 @@ python3 tools/checks/replay_saved_fights.py <saved file>   # play a few fights f
 python3 tools/checks/show_saved.py <saved file> keys       # look into a saved settings file
 ```
 
-`break_one_at_a_time.py` holds some 1,130 ways of breaking the addon, one line
+`break_one_at_a_time.py` holds some 1,850 ways of breaking the addon, one line
 changed at a time. A mistake that no scenario catches means a rule nothing
 holds the addon to. The whole run plays the scenarios once per mistake, so it
 is the long one: about ten seconds each, shared over as many copies as

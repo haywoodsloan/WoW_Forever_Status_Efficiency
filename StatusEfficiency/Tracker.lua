@@ -2659,6 +2659,9 @@ function Tracker:Sync(key, found, bars, now, kind, everyone)
             -- How long someone else's copy lasts says nothing of yours.
             ns.Spells:LearnExact(name, not aura.theirs and aura.duration or nil, kind)
             ns.Spells:LearnStacks(name, aura.stacks)
+            if kind == "debuff" and not aura.theirs then
+                ns.NoteOwnEffect(name, aura.spell)
+            end
         end
     end
     local set = records[key]
@@ -2832,6 +2835,22 @@ end
 --- Does this unit have this spell's effect right now, as far as we know?
 function Tracker:Has(key, name, now)
     return Live(key, name, now) ~= nil
+end
+
+--- True while the effect the books hold on the unit is another player's, as
+--- far as is known.
+function Tracker:Theirs(key, name, now)
+    local rec = Live(key, name, now)
+    return rec ~= nil and rec.theirs == true
+end
+
+--- True while a cast of this spell at the unit has not had its answer yet:
+--- it may still be on its way there, or what became of it is still waited
+--- for.
+function Tracker:Awaited(key, name)
+    local set = records[key]
+    local rec = set and set[name]
+    return rec ~= nil and rec.pending ~= nil
 end
 
 --- How many times over this unit has this spell's effect, as far as we know:

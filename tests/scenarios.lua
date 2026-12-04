@@ -21052,206 +21052,844 @@ test("taken over: a cast of yours landing just as yours is due does not stand fo
 end)
 
 --------------------------------------------------------------------------------
--- The game's own display, only looked at (since 0.5.32)
+-- The game decides (since 0.5.33)
 --------------------------------------------------------------------------------
 
---- What the addon saw of the game's own display this session.
-local function Display(ns)
-    return ns.db.report.display
+--- What the addon kept of its pairs of marks this session.
+local function Game(ns)
+    return ns.db.report.game
 end
 
---- Sunder Armor and Rend on the bars, a boar targeted, and the game's own
---- display as `how` has it ("works", "blind", or nil for none).
-local function Displayed(how, options)
+--- What an earlier session leaves once it has read Rend's effect on an enemy
+--- under Rend's own spell id: from then on the game judges Rend alone.
+local function RendRead()
+    local saved = Proven()
+    saved.learned = { Rend = { casts = 12, hits = 12, exact = true, ids = { [REND] = true } } }
+    return saved
+end
+
+--- Rend, Heroic Strike and Battle Shout on the bars, a boar targeted, and the
+--- game's own display as `how` has it ("works", "blind", or nil for none).
+local function Decided(how, options)
     options = options or {}
     options.auraDisplay = how
-    local w, ns, boar = Sundering(options)
-    w:advance(1)
+    options.saved = options.saved or Proven()
+    local w, ns, boar = Simple(options)
+    w:advance(1.2) -- the bars are looked over for skills once a second
     return w, ns, boar
 end
 
-test("display: where the game has no display of its own, the saved report says so and nothing else changes", function()
-    local w, ns, boar = Displayed(nil)
-    check(Display(ns).made:find("^no: the game refused"), Display(ns).made)
-    eq(Display(ns).slots, 0)
-    w:applyAura(boar, "Rend", 21, true, REND)
-    w:advance(1)
-    eq(w:icon("ActionButton2"), "cross", "Rend is on the boar")
-    eq(Display(ns).agree + Display(ns).differ, 0, "nothing to set anything against")
-    Clean(w)
-end)
+--- Whether the books hold a spell's effect on your target.
+local function Held(ns, name)
+    return ns.Tracker:Has(ns.KeyOf("target", "debuff"), name, ns.Now())
+end
 
-test("display: out of a fight, a slot shows exactly when the addon reads your skill's effect on your target", function()
-    local w, ns, boar = Displayed("works")
-    local display = Display(ns)
-    eq(display.made, "yes")
-    eq(display.slots, 4, "yours and anyone's, for Sunder Armor and for Rend")
-    eq(display.refused, 0)
-    eq(display.mouse, "off", "a slot cannot be pointed at")
-    eq(display.skills["Rend"].ids, tostring(REND), "the skill's own spell id to begin with")
-    local before = display.agree
-    check(before >= 4, "nothing on the boar, and no slot showing: " .. before)
-    w:applyAura(boar, "Rend", 21, true, REND)
-    w:advance(1)
-    eq(w:icon("ActionButton2"), "cross", "the icon goes by what the addon reads, as before")
-    check(display.agree >= before + 2, "Rend there, and both of its slots showing")
-    eq(display.differ, 0)
-    eq(#display.lines, 0)
-    w:removeAura(boar, "Rend")
-    w:advance(1)
-    eq(display.differ, 0, "and gone from both when it goes")
-    eq(display.skills["Rend"].differ, 0)
-    Clean(w)
-end)
-
-test("display: an effect there under another spell id is learned, and its slots then show it as well", function()
-    local w, ns, boar = Displayed("works")
-    w:applyAura(boar, "Rend", 21, true, 9100) -- another rank of it
-    w:advance(1.5)
-    local display = Display(ns)
-    eq(display.skills["Rend"].ids, REND .. ", 9100")
-    eq(display.differ, 0, "the slots were given the new id before they were set against anything")
-    check(display.skills["Rend"].agree >= 2, "both slots show it")
-    Clean(w)
-end)
-
-test("display: a slot that never shows is set down as a disagreement, with a line saying what was read", function()
-    local w, ns, boar = Displayed("blind")
-    w:applyAura(boar, "Rend", 21, true, REND)
-    w:advance(1)
-    local display = Display(ns)
-    eq(display.made, "yes")
-    eq(display.differ, 2, "yours and anyone's, once each: the same answer is counted once")
-    check(display.lines[1]:find("Rend, yours, on .*: the addon read it there, the game's slot was hidden %(spell ids "
-        .. REND .. "; read under " .. REND .. "%)"), display.lines[1])
-    eq(w:icon("ActionButton2"), "cross", "the icon is the addon's own, as before")
-    w:advance(5)
-    eq(display.differ, 2, "nothing changed, and nothing more is counted")
-    Clean(w)
-end)
-
-test("display: for an effect that stacks, the bar on its slot shows only once it is on in full", function()
-    local w, ns, boar = Displayed("works")
-    local display = Display(ns)
-    eq(display.bar, "made")
-    for _ = 1, 2 do
-        w:applyAura(boar, "Sunder Armor", 30, true, SUNDER, nil, SUNDERED)
-    end
-    w:advance(1)
-    check(display.stacksAgree >= 2, "on twice: the bar for five is hidden on both slots")
-    local partly = display.stacksAgree
-    for _ = 1, 3 do
-        w:applyAura(boar, "Sunder Armor", 30, true, SUNDER, nil, SUNDERED)
-    end
-    w:advance(1)
-    eq(w:icon("ActionButton1"), "cross", "on five times")
-    check(display.stacksAgree >= partly + 2, "and now the bar shows on both")
-    eq(display.stacksDiffer, 0)
-    eq(display.differ, 0)
-    Clean(w)
-end)
-
-test("display: someone else's copy shows in the slot for anyone's, and not in the one for yours", function()
-    local w, ns, boar, warrior = Party({ auraDisplay = "works" }, SUNDER, REND)
-    w:advance(1)
-    w:partyCast(warrior, SUNDER)
-    w:advance(1)
-    local display = Display(ns)
-    eq(display.differ, 0)
-    check(display.skills["Sunder Armor"].agree >= 2, "theirs read and shown for anyone's, nothing for yours")
-    eq(display.skills["Sunder Armor"].anyone, true, "theirs counts as yours would")
-    -- Someone outside the group, with another rank of it.
-    w:removeAura(boar, "Sunder Armor")
-    w:applyAura(boar, "Sunder Armor", 30, false, 9200, nil, { shared = true, stacks = 5, caster = "a stranger" })
-    w:advance(1.5)
-    eq(display.skills["Sunder Armor"].ids, SUNDER .. ", 9200", "the id it was read under on someone else's copy")
-    eq(display.differ, 0)
-    Clean(w)
-end)
-
-test("display: the game's slot catching up a moment late is not a disagreement", function()
-    local w, ns, boar = Displayed("works", { displayLag = 0.4 })
-    local display = Display(ns)
-    local before = display.agree
-    w:applyAura(boar, "Rend", 21, true, REND)
-    w:advance(1.5)
-    w:removeAura(boar, "Rend")
-    w:advance(1.5)
-    eq(display.differ, 0)
-    check(display.agree >= before + 4, "there and gone, on both slots")
-    Clean(w)
-end)
-
-test("display: in a fight its slots are not touched, and a new target is passed on to it", function()
-    local w, ns, boar = Displayed("works")
-    w:cast(REND)
-    w:advance(1)
-    check(ns.InCombat(), "in a fight")
-    local wolf = w:addMob("Wolf", { engaged = true })
-    w:showPlate(wolf)
-    w:target(wolf)
-    w:advance(2)
-    local display = Display(ns)
-    eq(w.displayTouched, 0, "nothing asked of a slot in a fight")
-    eq(display.unread, 0, "nor set against anything")
-    eq(display.refused, 0, "nor given new ids")
-    eq(display.retarget.fight.took, 1, "the display took the new target")
-    eq(display.retarget.fight.refused, 0)
-    local calm = display.retarget.calm.took
-    w:leaveCombat()
-    w:target(boar)
-    w:advance(1)
-    eq(display.retarget.calm.took, calm + 1)
-    eq(display.differ, 0, "after the fight, the slots follow the boar again")
-    Clean(w)
-end)
-
-test("display: while the interface is hidden its slots are not set against anything", function()
-    local w, ns, boar = Displayed("blind")
-    w.env.UIParent:Hide()
-    w:applyAura(boar, "Rend", 21, true, REND)
-    w:advance(2)
-    eq(Display(ns).differ, 0, "a display that is not on screen does not follow anything")
-    w.env.UIParent:Show()
-    w:advance(1)
-    eq(Display(ns).differ, 2)
-    Clean(w)
-end)
-
-test("display: once the saved report is cleared, it is begun again", function()
-    local w, ns, boar = Displayed("works")
-    ns.db.report = nil
-    w:applyAura(boar, "Rend", 21, true, REND)
-    w:advance(1)
-    local display = Display(ns)
-    eq(display.problem, nil)
-    check(display.skills["Rend"].agree >= 2, "Rend there, and both of its slots showing")
-    eq(display.differ, 0)
-    Clean(w)
-end)
-
-test("display: nothing of it can be seen, and nothing is said of it in chat", function()
-    local w, ns = Displayed("works")
-    local holder
-    for _, frame in ipairs(w.frames) do
-        if frame.frameType == "AuraContainer" then
-            holder = frame.parent
-            eq(frame.points, nil, "the display is put nowhere")
-            eq(frame.preview, false, "nor does it show made-up effects in Edit Mode")
-            for _, slot in pairs(frame.slots) do
-                eq(slot.frame.points, nil, "nor is a slot")
-                eq(slot.frame.mouse, false, "and a slot cannot be pointed at")
-                eq(#slot.frame.textures, 0, "nor has it anything to draw")
-                if slot.bar then
-                    eq(slot.bar.points, nil, "nor has the bar on it a place")
-                end
+--- The game's display that hangs from a button's icon, for the nth skill the
+--- button was given one for.
+local function PairOf(w, button, n)
+    local place, found = w:overlay(button), 0
+    for _, display in ipairs(w.displays) do
+        if display.parent and display.parent.parent == place then
+            found = found + 1
+            if found == (n or 1) then
+                return display
             end
         end
     end
-    check(holder, "the display was made")
-    eq(#holder.textures + #holder.strings, 0, "what it hangs off has nothing to draw")
-    eq(holder:GetWidth(), 1)
+    return nil
+end
+
+test("game: where the client has no display of its own the icons are drawn as ever, and the saved report says why", function()
+    local w, ns = Bar({ saved = Proven() }, REND, MARK, FROSTBOLT, WITHER)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(3.5)
+    eq(#w.displays, 0)
+    local game = Game(ns)
+    eq(game.pairs, 0)
+    eq(game.refused, 3, "three tries, and then no more")
+    check(game.why:find("^the game has no such display"), game.why)
+    check(game.off, "given up for this session")
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "read off the boar")
+    eq(w:icon("ActionButton2"), "check")
+    w:advance(21.5)
+    eq(w:icon("ActionButton1"), "check", "and gone again")
+    eq(w:drain(), "", "nothing is said of it in chat")
+    Clean(w)
+end)
+
+test("game: a skill that leaves its effect on one enemy gets a pair of marks at its icon's place, out of a fight", function()
+    local w, ns = Decided("works")
+    eq(#w.displays, 1, "one for Rend, and none for Heroic Strike or Battle Shout")
+    local display = PairOf(w, "ActionButton1")
+    local place = w:overlay("ActionButton1")
+    check(display, "it hangs from a frame of ours at the icon's place")
+    eq(display.unit, "target")
+    eq(display.preview, false, "no made-up effects in Edit Mode")
+    eq(display.mouse, false, "the button under it stays what the mouse meets")
+    local slot = display.slots.mark
+    eq(slot.filter, "HARMFUL|PLAYER", "your own Rend")
+    eq(slot.ids[REND], true)
+    eq(slot.frame.mouse, false)
+    eq(rawget(slot.frame, "collapses"), true, "hidden, the slot gives up its room")
+    eq(slot.frame.width, place.width, "as large as the icon")
+    eq(slot.frame.points[1][1], "TOPLEFT")
+    eq(slot.frame.points[1][2], place)
+    local game = Game(ns)
+    eq(game.pairs, 1)
+    eq(game.refused, 0)
+    eq(game.skills.Rend, "the game adds", "its effect was never read under its own spell id")
+    eq(w:icon("ActionButton1"), "check", "nothing on the boar")
     eq(w:drain(), "")
+    Clean(w)
+end)
+
+test("game: until a skill's effect was read under its own spell id, the game can add an X and takes none away", function()
+    local w, ns, boar = Decided("works")
+    w:enterCombat()
+    w:advance(0.3)
+    -- A Rend of yours that no cast was seen to leave, in a fight: the books
+    -- know nothing of it, and the game shows it.
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.3)
+    eq(Held(ns, "Rend"), false, "not in the books")
+    eq(w:icon("ActionButton1"), "cross", "the game's X")
+    Lose(boar, "Rend")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "and the check again when it is gone")
+    -- A cast the books have as landed, and its effect gone without a word:
+    -- the X stays the addon's own, as it always was.
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    Lose(boar, "Rend")
+    w:advance(0.5)
+    eq(Held(ns, "Rend"), true, "still in the books")
+    eq(w:icon("ActionButton1"), "cross", "the game is not asked to take an X away yet")
+    eq(w.displayTouched, 0, "nothing was asked of a slot in the fight")
+    Clean(w)
+end)
+
+test("game: once its effect was read under the button's own spell id, the game judges a skill alone", function()
+    local w, ns, boar = Decided("works", { saved = RendRead(), auraPayload = "lists" })
+    eq(Game(ns).skills.Rend, "the game decides")
+    eq(w:icon("ActionButton1"), "check")
+    -- A miss of which the game says no word, and something else arriving on
+    -- the boar in that moment: the books take the cast to have landed.
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.1)
+    w:applyAura(boar, "Curse of Agony", 24, false)
+    w:advance(0.3)
+    eq(Held(ns, "Rend"), true, "by the books it landed")
+    eq(w:icon("ActionButton1"), "check", "the game knows it did not")
+    -- This one lands.
+    w:cast(REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    -- Taken off the boar early, and nothing said of it.
+    Lose(boar, "Rend")
+    w:advance(0.3)
+    eq(Held(ns, "Rend"), true, "the books still have it")
+    eq(w:icon("ActionButton1"), "check", "the game does not")
+    -- And one that no cast was seen to leave.
+    w:advance(30)
+    eq(Held(ns, "Rend"), false)
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(w.displayTouched, 0, "nothing was asked of a slot in the fight")
+    Clean(w)
+end)
+
+test("game: where casts are taken to land for want of reports, one still on its way keeps the addon's own X", function()
+    -- A client that reports no changes on an enemy: each cast is taken to
+    -- land, and is waited for first. While it is, the effect is not there
+    -- yet, and another cast would still be for nothing.
+    local saved = {
+        doubt = { player = BUILD, target = BUILD, softenemy = BUILD, plate = BUILD },
+        learned = { Frostbolt = { casts = 12, hits = 12, exact = true, ids = { [FROSTBOLT] = true } } },
+    }
+    local w, ns = Bar({ auraDisplay = "works", saved = saved, auraEvents = false }, FROSTBOLT)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(1.5)
+    eq(Game(ns).skills.Frostbolt, "the game decides, out of a group", "a slow is on an enemy only once")
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(FROSTBOLT, { travel = 1.5 }) -- from across the field
+    w:advance(0.5)
+    eq(#boar.auras, 0, "not there yet")
+    eq(w:icon("ActionButton1"), "cross", "on its way")
+    w:advance(3)
+    eq(#boar.auras, 1, "landed")
+    eq(w:icon("ActionButton1"), "cross")
+    eq(PairOf(w, "ActionButton1").parent.shown, true, "and the game's X from here on")
+    Lose(boar, "Frostbolt")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "gone early, and the game shows it")
+    w:advance(8)
+    -- One that never arrives: the X while it is waited for, and the game's
+    -- check once the wait is over, where the books would keep their X.
+    w:cast(FROSTBOLT, { travel = 1.5, miss = true, word = false })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "waited for")
+    w:advance(3)
+    eq(Held(ns, "Frostbolt"), true, "taken to have landed")
+    eq(w:icon("ActionButton1"), "check", "it left nothing, and the game shows that")
+    Clean(w)
+end)
+
+test("game: the spell id is read in the moment a fight is begun with the skill, and kept for good", function()
+    -- Out of a fight a report lists the effects that came, as build 71139
+    -- was seen to.
+    local w, ns, boar = Decided("works", { auraPayload = "lists" })
+    eq(ns.db.learned.Rend and ns.db.learned.Rend.ids, nil)
+    w:cast(REND, { open = true })
+    check(ns.InCombat(), "the fight began with it")
+    eq(ns.db.learned.Rend.ids[REND], true, "read out of the report of its arriving")
+    w:advance(1.2)
+    eq(Game(ns).skills.Rend, "the game decides")
+    eq(w:icon("ActionButton1"), "cross")
+    Lose(boar, "Rend")
+    w:advance(0.3)
+    eq(Held(ns, "Rend"), true)
+    eq(w:icon("ActionButton1"), "check", "from now on the game is believed over the books")
+    Clean(w)
+
+    -- A report whose entries give a spell id and no name: the game is asked
+    -- what that spell is called.
+    w, ns = Decided("works", { auraPayload = "lists", noAddedNames = "ids" })
+    w:cast(REND, { open = true })
+    eq(ns.db.learned.Rend.ids[REND], true)
+    Clean(w)
+end)
+
+test("game: a report that names no effect teaches no spell id, and a read of the enemy out of a fight does", function()
+    local w, ns, boar = Decided("works", { noAddedNames = true, auraPayload = "lists" })
+    w:cast(REND, { open = true })
+    eq(ns.db.learned.Rend and ns.db.learned.Rend.ids, nil, "the list held a bare entry")
+    w:advance(1)
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(ns.db.learned.Rend.ids[REND], true, "read off the boar once the fight was over")
+    Clean(w)
+end)
+
+test("game: somebody else's effect of the same name teaches nothing about your skill", function()
+    local w, ns, boar = Decided("works")
+    w:applyAura(boar, "Rend", 21, false, REND)
+    w:advance(1)
+    eq(ns.db.learned.Rend and ns.db.learned.Rend.ids, nil)
+    eq(Game(ns).skills.Rend, "the game adds")
+    eq(w:icon("ActionButton1"), "check", "theirs is no reason not to use yours")
+    Clean(w)
+end)
+
+test("game: only an effect of yours that hurts an enemy, of a skill on your bars, teaches a spell id", function()
+    local w, ns, boar = Decided("works", { auraPayload = "lists" })
+    -- One you carry yourself.
+    w:applyAura(w.player, "Rend", 21, true, REND)
+    w:advance(0.5)
+    eq(ns.db.learned.Rend and ns.db.learned.Rend.ids, nil, "on you")
+    -- One that does the enemy good.
+    w:applyAura(boar, "Rend", 21, true, REND, true)
+    w:advance(0.5)
+    eq(ns.db.learned.Rend and ns.db.learned.Rend.ids, nil, "helpful")
+    -- One of a skill that is on no bar.
+    w:applyAura(boar, "Deep Wound", 12, true, 4321)
+    w:advance(0.7)
+    eq(ns.db.learned["Deep Wound"], nil, "nothing is kept for a skill you do not have out")
+    eq(Game(ns).skills.Rend, "the game adds")
+    Clean(w)
+end)
+
+test("game: an effect the client still shows by name in a fight teaches its spell id, if it is yours", function()
+    local w, ns = Bar({ auraDisplay = "works", saved = Proven(), byName = { ["Hunter's Mark"] = true } }, MARK)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(1.5)
+    w:enterCombat()
+    w:advance(0.3)
+    w:applyAura(boar, "Hunter's Mark", 120, false, 7777)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "another hunter's, read by name")
+    local learned = ns.db.learned["Hunter's Mark"]
+    eq(learned and learned.ids, nil, "theirs teaches nothing of yours")
+    w:removeAura(boar, "Hunter's Mark")
+    w:advance(0.5)
+    w:cast(MARK)
+    w:advance(0.5)
+    eq(ns.db.learned["Hunter's Mark"].ids[MARK], true, "your own does")
+    eq(ns.db.learned["Hunter's Mark"].ids[7777], nil)
+    Clean(w)
+end)
+
+local VENOM, VENOM_EFFECT = 9301, 9302
+
+--- A skill whose effect is on the enemy under another spell id than its own.
+local function Venomous(options)
+    options = options or {}
+    options.auraDisplay = "works"
+    options.auraPayload = "lists"
+    local w = World(options)
+    w:addSpell(VENOM, {
+        name = "Venom", harmful = true,
+        description = "Poisons the target, causing 90 damage over 12 sec.",
+        effect = { duration = 12, spellId = VENOM_EFFECT },
+    })
+    w:addButton("ActionButton1", 1, VENOM)
+    local ns = w:load(options.saved or Proven())
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(1.5)
+    return w, ns, boar
+end
+
+test("game: an effect read under another spell id than the skill's own adds that id, and leaves the skill with the books", function()
+    local w, ns, boar = Venomous()
+    eq(PairOf(w, "ActionButton1").slots.mark.ids[VENOM_EFFECT], nil, "not known yet")
+    w:cast(VENOM, { open = true })
+    eq(ns.db.learned.Venom.ids[VENOM_EFFECT], true)
+    eq(ns.db.learned.Venom.ids[VENOM], nil)
+    w:advance(1.2)
+    local ids = PairOf(w, "ActionButton1").slots.mark.ids
+    check(ids[VENOM] and ids[VENOM_EFFECT], "the X goes by both ids now")
+    eq(Game(ns).skills.Venom, "the game adds", "the button's own id was never seen on an enemy")
+    eq(w:icon("ActionButton1"), "cross")
+    Lose(boar, "Venom")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "by the books, as before")
+    w:advance(13)
+    eq(w:icon("ActionButton1"), "check")
+    -- And the game adds its X for an effect the books have nothing of.
+    w:applyAura(boar, "Venom", 12, true, VENOM_EFFECT)
+    w:advance(0.3)
+    eq(Held(ns, "Venom"), false)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("game: a display that takes no new spell ids keeps its skill with the books", function()
+    local w, ns, boar = Decided("works", { saved = RendRead(), deafToIds = true })
+    eq(Game(ns).skills.Rend, "the game decides")
+    -- A Rend of yours under one more id (another rank): the slot is to go by
+    -- that one too, and will not take it.
+    w:applyAura(boar, "Rend", 21, true, 777)
+    w:advance(1.5)
+    eq(ns.db.learned.Rend.ids[777], true)
+    eq(PairOf(w, "ActionButton1").slots.mark.ids[777], nil, "refused")
+    eq(w:icon("ActionButton1"), "cross", "read off the boar, and drawn by the addon")
+    Lose(boar, "Rend")
+    w:enterCombat()
+    w:advance(0.5)
+    eq(Held(ns, "Rend"), true)
+    eq(w:icon("ActionButton1"), "cross", "the books decide while the slot does not know every id")
+    Clean(w)
+end)
+
+test("game: an enemy that is immune keeps the addon's own X", function()
+    local w, ns, elemental = Elemental({ auraDisplay = "works", saved = RendRead() })
+    w:advance(1.2)
+    eq(w:icon("ActionButton1"), "check", "nothing is known of it yet")
+    w:cast(REND)
+    w:advance(0.5)
+    eq(#elemental.auras, 0, "nothing landed")
+    eq(w:icon("ActionButton1"), "cross", "immune: casting again changes nothing, which the game cannot see")
+    w:advance(30)
+    eq(w:icon("ActionButton1"), "cross", "and it stays")
+    Clean(w)
+end)
+
+test("game: another effect standing in the skill's place keeps the addon's own X", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    check(ns.Spells:NameSame("Rend", "Garrote"))
+    w:applyAura(boar, "Garrote", 18, false, GARROTE)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "Garrote counts as Rend, and the game's slot knows nothing of that")
+    w:advance(18)
+    eq(w:icon("ActionButton1"), "check", "until it has run out")
+    Clean(w)
+end)
+
+test("game: a new target is passed on to the pairs on the screen, in a fight as well", function()
+    for _, deaf in ipairs({ false, true, "refuses" }) do
+        local how = (deaf == "refuses" and "a display that refuses the word")
+            or (deaf and "a display that takes the word and does nothing") or "a display that does as told"
+        local w, ns, boar = Decided("works", { saved = RendRead(), displayDeaf = deaf })
+        w:cast(REND)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", how)
+        local wolf = w:addMob("Wolf", { engaged = true })
+        w:showPlate(wolf)
+        w:target(wolf)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "check", how .. ": nothing on the wolf")
+        w:target(boar)
+        w:advance(0.3)
+        eq(w:icon("ActionButton1"), "cross", how .. ": and the boar still has it")
+        -- Taken off the screen and put back, a pair reads its unit afresh
+        -- whatever became of the word: both are done each time.
+        local retarget = Game(ns).retarget
+        if deaf == "refuses" then
+            eq(retarget.took, 0, how)
+            check(retarget.refused >= 2, how .. ": counted as refused")
+        else
+            eq(retarget.refused, 0, how)
+            check(retarget.took >= 2, how .. ": told each time")
+        end
+        eq(w.displayTouched, 0, how .. ": nothing was asked of a slot in the fight")
+        Clean(w)
+    end
+end)
+
+test("game: an effect that stacks, a skill for every enemy around and a buff are left to the addon", function()
+    local w, ns = Bar({ auraDisplay = "works", saved = Proven() }, SUNDER, CLAP, SHOUT, REND)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(1.5)
+    eq(#w.displays, 1, "one pair, for Rend")
+    check(PairOf(w, "ActionButton4"), "on Rend's button")
+    eq(Game(ns).skills["Sunder Armor"], nil)
+    eq(Game(ns).skills["Thunder Clap"], nil)
+    eq(Game(ns).skills["Battle Shout"], nil)
+    w:cast(SUNDER)
+    w:advance(1.5)
+    eq(w:icon("ActionButton1"), "check", "one of five, by the books")
+    Clean(w)
+end)
+
+test("game: a skill that is found to stack only after its pair was made goes back to the addon", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    eq(Game(ns).pairs, 1)
+    -- Its tooltip says nothing of it, and then it is read twice over on an enemy.
+    local twice = { stacks = 3 }
+    w:applyAura(boar, "Rend", 21, true, REND, false, twice)
+    w:advance(0.5)
+    w:applyAura(boar, "Rend", 21, true, REND, false, twice)
+    w:advance(0.5)
+    check(ns.Spells:Stacking(ns.Spells:Get(REND, ns.Now())), "seen to stack")
+    w:removeAura(boar, "Rend")
+    w:advance(0.5)
+    w:applyAura(boar, "Rend", 21, true, REND, false, twice)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "once over is not in full, which the game's X could not tell")
+    eq(PairOf(w, "ActionButton1").parent.shown, false)
+    Clean(w)
+end)
+
+test("game: with the icons told to turn early, every icon is drawn by the addon", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    check(ns.SetEarly(3))
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(PairOf(w, "ActionButton1").parent.shown, false, "the pair is off the screen")
+    Lose(boar, "Rend")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "by the books")
+    w:advance(17.5)
+    eq(w:icon("ActionButton1"), "check", "three seconds before the books have it run out")
+    check(ns.SetEarly(0))
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "and with that off, the game is asked again")
+    eq(PairOf(w, "ActionButton1").parent.shown, true)
+    Clean(w)
+
+    -- Set that way from the start, no pair is made at all.
+    local saved = RendRead()
+    saved.early = 3
+    w, ns = Decided("works", { saved = saved })
+    w:advance(2)
+    eq(#w.displays, 0)
+    eq(Game(ns), nil, "and nothing is put in the saved report")
+    Clean(w)
+end)
+
+test("game: where no icon is to show, nothing of the pair is seen either", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    -- A skill that cannot be used right now says nothing.
+    w:setUsable(1, false)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "not usable")
+    w:setUsable(1, true)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    -- Icons only in a fight, and there is none.
+    check(ns.SetAppear("combat"))
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "no fight")
+    check(ns.SetAppear("always"))
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    -- Turned off altogether.
+    ns.SetEnabled(false)
+    eq(w:icon("ActionButton1"), nil, "off")
+    eq(PairOf(w, "ActionButton1").parent.shown, false)
+    ns.SetEnabled(true)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    -- And no target, or a dead one: the game's slot would have nothing to
+    -- show, and the check would stand there by itself.
+    w:kill(boar)
+    w:advance(0.5)
+    eq(PairOf(w, "ActionButton1").parent.shown, false, "nobody to judge it on")
+    Clean(w)
+end)
+
+test("game: a skill that comes onto a button in the middle of a fight is drawn by the addon until the fight is over", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    w:cast(REND)
+    w:advance(0.5)
+    w:addButton("ActionButton4", 4, MARK)
+    ns.MarkBarsDirty()
+    w:advance(5.5) -- new buttons are looked for every five seconds
+    eq(#w.displays, 1, "no pair can be made in a fight")
+    eq(w:icon("ActionButton4"), "check", "drawn by the addon")
+    w:cast(MARK)
+    w:advance(0.5)
+    eq(w:icon("ActionButton4"), "cross")
+    w:leaveCombat()
+    w:advance(1.5)
+    eq(#w.displays, 2, "made once there is quiet")
+    eq(w:icon("ActionButton4"), "cross")
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("game: the size, corner and art chosen for the icons reach the pair as well", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    local place = w:overlay("ActionButton1")
+    local slot = PairOf(w, "ActionButton1").slots.mark.frame
+    w:slash("size 24")
+    w:advance(0.3)
+    eq(place.width, 24)
+    eq(slot.width, 24, "the game's X is as large as the icon")
+    eq(w:icon("ActionButton1"), "check")
+    w:slash("corner br")
+    w:advance(0.3)
+    eq(place.point[1], "BOTTOMRIGHT")
+    w:drain()
+    eq(w:icon("ActionButton1"), "check", "the pair is held by the icon's place, and moved with it")
+    -- Other art for both results.
+    w:slash("icon worth greendot")
+    w:slash("icon noneed stop")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "unknown:Interface\\AddOns\\StatusEfficiency\\Media\\DotGreen.tga")
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "unknown:Interface\\AddOns\\StatusEfficiency\\Media\\Stop.tga")
+    -- No icon for the check: the X still comes and goes by the game.
+    w:slash("icon worth none")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "unknown:Interface\\AddOns\\StatusEfficiency\\Media\\Stop.tga")
+    Lose(boar, "Rend")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil, "nothing for the green check, as chosen")
+    -- No icon for either: nothing to switch between.
+    w:slash("icon noneed none")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil)
+    eq(PairOf(w, "ActionButton1").parent.shown, false)
+    w:drain()
+    Clean(w)
+end)
+
+test("game: a change the game will not take in a fight leaves the icon to the addon until the fight is over", function()
+    local w, ns, boar = Decided("works", { saved = RendRead(), closedSlotArt = true })
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    -- A larger icon, chosen in the middle of the fight: the slot is closed.
+    w:slash("size 24")
+    w:advance(0.5)
+    eq(PairOf(w, "ActionButton1").parent.shown, false, "the pair is taken off the screen")
+    eq(w:icon("ActionButton1"), "cross", "and the addon draws the icon, by the books")
+    eq(w:overlay("ActionButton1").width, 24)
+    Lose(boar, "Rend")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "by the books still")
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(PairOf(w, "ActionButton1").slots.mark.frame.width, 24, "resized once the fight is over")
+    eq(PairOf(w, "ActionButton1").parent.shown, true)
+    eq(w:icon("ActionButton1"), "check", "and the game is asked again")
+    -- Other art for the X in a fight, on a client that closes the art too.
+    w:enterCombat()
+    w:advance(0.3)
+    w:slash("icon noneed stop")
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.5)
+    eq(PairOf(w, "ActionButton1").parent.shown, false)
+    eq(w:icon("ActionButton1"), "check", "by the books, which know nothing of this Rend")
+    w:drain()
+    Clean(w)
+end)
+
+test("game: a client that lacks a piece of it makes no pair, and the icons are drawn as ever", function()
+    local lacks = {
+        { { collapse = "none" }, "the slot would not give up its room" },
+        { { noQuietTemplates = true }, "no frame could be made that may follow the game's" },
+        { { stuckMouse = true }, "the slot could not be kept out of the mouse's way" },
+    }
+    for _, lack in ipairs(lacks) do
+        local options = lack[1]
+        options.saved = RendRead()
+        local w, ns, boar = Decided("works", options)
+        local game = Game(ns)
+        eq(game.pairs, 0, lack[2])
+        eq(game.refused, 1, lack[2])
+        check(game.why:find(lack[2], 1, true), game.why)
+        for _, display in ipairs(w.displays) do
+            eq(display.parent.shown, false, lack[2] .. ": what was half made stays off the screen")
+        end
+        w:cast(REND)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", lack[2])
+        Lose(boar, "Rend")
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", lack[2] .. ": by the books")
+        w:advance(1.5)
+        eq(#w.displays <= 1, true, lack[2] .. ": not tried again for that button")
+        Clean(w)
+    end
+end)
+
+test("game: a display that never matches a spell id leaves a skill that was not read exactly as the books have it", function()
+    local w, ns, boar = Decided("blind")
+    eq(Game(ns).pairs, 1)
+    w:cast(REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:advance(21)
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("game: a skill another player's copy counts for goes by anyone's effect, and is left to the game only out of a group", function()
+    local saved = Proven()
+    saved.learned = { ["Hunter's Mark"] = { casts = 12, hits = 12, exact = true, ids = { [MARK] = true } } }
+    local w, ns = Bar({ auraDisplay = "works", saved = saved }, MARK)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.5)
+    w:slash("anyone Hunter's Mark")
+    w:advance(1.5)
+    local slot = PairOf(w, "ActionButton1").slots.mark
+    eq(slot.filter, "HARMFUL", "whoever put it there")
+    eq(Game(ns).skills["Hunter's Mark"], "the game decides, out of a group")
+    -- Another hunter's mark of another rank, read out of a fight: the slot
+    -- knows nothing of that spell id, and the books do.
+    w:applyAura(boar, "Hunter's Mark", 120, false, 7777)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "theirs, by the books")
+    eq(ns.db.learned["Hunter's Mark"].ids[7777], nil, "and theirs teaches nothing of the id yours goes by")
+    w:removeAura(boar, "Hunter's Mark")
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    w:enterCombat()
+    w:advance(0.3)
+    -- One of your own rank arrives in the fight, where nothing can be read.
+    w:applyAura(boar, "Hunter's Mark", 120, false, MARK)
+    w:advance(0.3)
+    eq(Held(ns, "Hunter's Mark"), false, "the books know nothing of it")
+    eq(w:icon("ActionButton1"), "cross", "the game shows it")
+    Lose(boar, "Hunter's Mark")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    -- Your own, which the books keep after it is gone.
+    w:cast(MARK)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    Lose(boar, "Hunter's Mark")
+    w:advance(0.5)
+    eq(Held(ns, "Hunter's Mark"), true)
+    eq(w:icon("ActionButton1"), "check", "alone, the game is believed over the books")
+    -- In a group somebody else's may be there under a spell id of its own,
+    -- which the slot would not show: there the game only adds its X.
+    w:addPartyMember("Hunter", { target = boar })
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "in a group the books keep their X")
+    w:drain()
+    Clean(w)
+end)
+
+test("game: a skill told to go by your own effect only gets a pair of its own for that", function()
+    local saved = Proven()
+    saved.learned = { ["Hunter's Mark"] = { casts = 12, hits = 12, exact = true, ids = { [MARK] = true } } }
+    local w, ns = Bar({ auraDisplay = "works", saved = saved }, MARK)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(1.5)
+    eq(PairOf(w, "ActionButton1").slots.mark.filter, "HARMFUL", "as its tooltip has it: once on an enemy, whoever's")
+    w:slash("mine Hunter's Mark")
+    w:advance(1.5)
+    eq(#w.displays, 2)
+    eq(PairOf(w, "ActionButton1", 2).slots.mark.filter, "HARMFUL|PLAYER")
+    eq(Game(ns).skills["Hunter's Mark"], "the game decides")
+    w:enterCombat()
+    w:advance(0.3)
+    w:applyAura(boar, "Hunter's Mark", 120, false, MARK)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "another hunter's is no reason not to use yours now")
+    w:drain()
+    Clean(w)
+end)
+
+test("game: a skill used at arm's length lands as it is cast or not at all, and the game is believed at once", function()
+    -- A client that reports no changes on an enemy: each cast is taken to land.
+    local saved = RendRead()
+    saved.proof = nil
+    saved.doubt = { player = BUILD, target = BUILD, softenemy = BUILD, plate = BUILD }
+    local w, ns = Decided("works", { saved = saved, auraEvents = false })
+    w:cast(REND, SILENT_MISS)
+    w:advance(0.2)
+    eq(Held(ns, "Rend"), true, "taken to have landed, for want of a report")
+    eq(w:icon("ActionButton1"), "check", "the game shows that it did not")
+    Clean(w)
+end)
+
+test("game: the sample icons shown while the settings are open are the addon's own", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    w:openSettings()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "the first of the three samples, whatever the boar carries")
+    eq(PairOf(w, "ActionButton1").parent.shown, false)
+    w:closeSettings()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    Clean(w)
+end)
+
+test("game: moving the icons to another corner in a fight does not put the books' answer up for a moment", function()
+    local w, ns, boar = Decided("works", { saved = RendRead() })
+    w:cast(REND)
+    w:advance(0.5)
+    Lose(boar, "Rend")
+    w:advance(0.3)
+    eq(Held(ns, "Rend"), true)
+    eq(w:icon("ActionButton1"), "check")
+    w:slash("corner br")
+    eq(w:icon("ActionButton1"), "check", "in the very moment of the change")
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    w:drain()
+    Clean(w)
+end)
+
+test("game: the X of one skill does not go by the effect of another", function()
+    local w, ns = Bar({ auraDisplay = "works", saved = Proven() }, REND, WITHER)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(1.5)
+    eq(#w.displays, 2)
+    w:cast(WITHER)
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross")
+    eq(w:icon("ActionButton1"), "check", "Wither on the boar says nothing of Rend")
+    Clean(w)
+end)
+
+test("game: an enemy the game picked for you, with nothing targeted, is judged by the books", function()
+    local w, ns = Bar({ auraDisplay = "works", saved = RendRead() }, REND)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:softTarget(boar)
+    w:advance(1.5)
+    eq(#w.displays, 1)
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "the game's display only ever looks at your target")
+    eq(PairOf(w, "ActionButton1").parent.shown, false)
+    Clean(w)
+end)
+
+test("game: another rank of a skill put on the bars later adds its spell id to the X of the first", function()
+    local w, ns = Decided("works")
+    local RANK_TWO = 9401
+    w:addSpell(RANK_TWO, {
+        name = "Rend", harmful = true,
+        description = "Wounds the target, causing 210 damage over 21 sec.",
+        effect = { duration = 21 },
+    })
+    eq(PairOf(w, "ActionButton1").slots.mark.ids[RANK_TWO], nil)
+    w:addButton("ActionButton4", 4, RANK_TWO)
+    ns.MarkBarsDirty()
+    w:advance(6.5) -- new buttons are looked for every five seconds
+    check(PairOf(w, "ActionButton1").slots.mark.ids[RANK_TWO], "either rank on the enemy is the X on both")
+    check(PairOf(w, "ActionButton4").slots.mark.ids[REND])
+    Clean(w)
+end)
+
+test("game: no more than sixty pairs are made in one session", function()
+    local w, ns = Bar({ auraDisplay = "works", saved = Proven() }, REND)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    for i = 1, 70 do
+        w:addSpell(9500 + i, {
+            name = "Curse " .. i, harmful = true,
+            description = "Curses the target, causing 90 damage over 12 sec.",
+            effect = { duration = 12 },
+        })
+        w:addButton("ActionButton2", 2, 9500 + i)
+        ns.MarkBarsDirty()
+        w:advance(1.1)
+    end
+    eq(#w.displays, 60)
+    eq(Game(ns).pairs, 60)
+    check(Game(ns).off:find("as many as are made", 1, true), Game(ns).off)
+    eq(w:icon("ActionButton2"), "check", "the skill that got none is drawn by the addon")
+    w:cast(9570)
+    w:advance(0.5)
+    eq(w:icon("ActionButton2"), "cross")
+    -- And the pairs there are go on working.
+    w:applyAura(boar, "Rend", 21, true, REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(PairOf(w, "ActionButton1").parent.shown, true)
+    Clean(w)
+end)
+
+test("game: what a test build kept in the saved settings is cleared away", function()
+    local saved = Proven()
+    saved.look = { count = 3, taken = { live = true } }
+    local w, ns = Decided("works", { saved = saved })
+    eq(ns.db.look, nil)
+    Clean(w)
+end)
+
+test("game: spell ids that were saved wrongly are not gone by", function()
+    local saved = Proven()
+    saved.learned = { Rend = { casts = 12, hits = 12, ids = "all of them" } }
+    local w, ns, boar = Decided("works", { saved = saved, auraPayload = "lists" })
+    eq(Game(ns).skills.Rend, "the game adds")
+    w:cast(REND, { open = true })
+    eq(ns.db.learned.Rend.ids[REND], true, "and are begun again")
+    eq(ns.Spells:LearnId("Rend", -1), false)
+    eq(ns.Spells:LearnId("Rend", "100"), false)
+    for id = 1000, 1040 do
+        ns.Spells:LearnId("Rend", id)
+    end
+    local count = 0
+    for _ in pairs(ns.db.learned.Rend.ids) do
+        count = count + 1
+    end
+    eq(count, 24, "and no more of them are kept than a skill has ranks")
     Clean(w)
 end)
 
