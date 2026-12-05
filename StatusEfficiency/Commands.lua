@@ -1303,8 +1303,13 @@ function commands.debug()
     else
         local told = {}
         for i = 1, #ranges do
-            told[i] = format("%s to %s yards%s", ranges[i].least, ranges[i].most,
-                ranges[i].proven and "" or " (believed of your target only so far)")
+            local doubt = ""
+            if ranges[i].unsure then
+                doubt = " (asked of a skill the game does not call an attack)"
+            elseif not ranges[i].proven then
+                doubt = " (believed of your target only so far)"
+            end
+            told[i] = format("%s to %s yards%s", ranges[i].least, ranges[i].most, doubt)
         end
         local mine, others, soft = reach.target, reach.plate, reach.softenemy
         print(format("  Enemies out of reach: told by skills that reach %s. Asked about your target, the game "

@@ -1159,6 +1159,9 @@ local function NoteSpell(info, kind, source)
             own = info.ownRead, -- the words that show its effect to be each caster's own
             range = info.range, -- how far it goes, and how near its target may be: what is asked of each enemy
             least = info.least,
+            -- Whom the game says it can be cast on: only a skill for enemies is asked about their distance.
+            aim = (info.harmful == true and "enemy" or "") .. (info.helpful == true and "friend" or "")
+                .. (info.selfOnly == true and "self" or ""),
             around = info.reachRead, -- the words that say how far around you it reaches
         }
         spells[info.name] = entry
@@ -2391,6 +2394,16 @@ end
 --     enemy taken to be out of reach is noted, and from the second one on
 --     the skill is taken to reach past where that enemy stood
 --     (Spells:Outreached).
+--
+-- Some bars hold no attack that tells how near an enemy is: a bear's, with
+-- Maul and a roar on them and nothing else. The game does not call Maul a
+-- skill for enemies, and yet it goes no further than your paws. So where no
+-- attack on the bars has a range, the skills the game calls neither an
+-- attack nor a help are asked in its place. Most of them hit all around
+-- you and say nothing. One that does answer is not known to answer about
+-- distance, so it is only believed once the game has said both yes and no
+-- for it in this session: a skill that always gets the same answer tells
+-- nothing.
 --------------------------------------------------------------------------------
 
 -- What the rest of this file needs of it: Reach.Ask starts a round of asking,
@@ -2404,20 +2417,24 @@ do
     local MELEE = 5 -- yards: what a skill reaches that has no range of its own and answers all the same
     local PROBE_SKILLS = 2 -- skills of one range asked about a unit before that range is given up for it, once one of them is known to answer
 
-    local probes = {} -- the ranges the skills on the bars have: { least, most, name, proven, heard, [1..n] = bar entry }
+    local probes = {} -- the ranges the skills on the bars have: { least, most, name, proven, heard, unsure, [1..n] = bar entry }
     local probesAt -- the reading of the bars they were listed from
     local proven = {} -- range name -> true once it gave two enemies different answers at once: the game heeds whom it is asked about
     local liars = {} -- spell id -> true for a skill that said "out of range" of an enemy inside its range
     local heard = {} -- spell id -> true for a skill the game has answered about: asked before the others of its range
+    local voices = {} -- spell id -> "yes", "no" or "both": what the game has answered for a skill it does not call an attack
     local reachLo = {} -- unit key -> how many yards off it is at the least, this pass; false when not known
     local reachHi = {} -- unit key -> how many yards off it is at the most, this pass, where that is known
+    local reachTell = {} -- unit key -> the shortest range that gave an answer about it that is believed, this pass
     local probeYes, probeNo = {}, {} -- probe -> a unit that got that answer in this round of asking
     local answers, askedOf = {}, {} -- scratch: what each probe said of the unit being asked about, and which skill said it
     local leftOut = {} -- spell name -> true while an enemy is left out of its count
 
     --- The saved report's part on reach: how often the game said yes, no or
     --- nothing when asked whether an enemy is within a skill's range, by the
-    --- kind of unit token asked about; the ranges whose answers about enemies
+    --- kind of unit token asked about, and by the range asked (`ranges`: of
+    --- your target and of others, with the skills that were asked and
+    --- whether each has ever answered); the ranges whose answers about enemies
     --- other than your target were proven; how often each skill began leaving
     --- an enemy out; and a line for everything out of the ordinary.
     local function ReachReport()
@@ -2437,49 +2454,85 @@ do
         return reach
     end
 
+    --- The saved report's line for one range.
+    local function RangeLine(report, probe)
+        local ranges = report.ranges
+        if type(ranges) ~= "table" then
+            ranges = {}
+            report.ranges = ranges
+        end
+        local line = ranges[probe.name]
+        if type(line) ~= "table" then
+            line = {
+                target = { yes = 0, no = 0, silent = 0 },
+                others = { yes = 0, no = 0, silent = 0 },
+                skills = {},
+            }
+            ranges[probe.name] = line
+        end
+        line.unsure = probe.unsure -- asked of skills the game does not call attacks
+        return line
+    end
+
+    --- Puts a button on a list of those to ask, behind the ones that have
+    --- answered before.
+    local function Enlist(list, entry)
+        for c = 1, #list do
+            if list[c].info == entry.info then
+                return -- the same skill on two buttons
+            end
+        end
+        if heard[entry.info.id] then
+            list.heard = (list.heard or 0) + 1
+            tinsert(list, list.heard, entry)
+        else
+            list[#list + 1] = entry
+        end
+    end
+
     --- Lists the ranges of the skills on the bars that go to an enemy, each with
     --- the buttons to ask. A skill that hits all around you has no range of
     --- its own and says nothing when asked: the ones that have answered before
     --- come first, so that such a skill does not stand in the way of one that
-    --- does answer.
+    --- does answer. A range that no attack on the bars has is asked of the
+    --- skills the game calls neither an attack nor a help (`unsure`).
     local function ListProbes()
         probesAt = lastScan
         for i = #probes, 1, -1 do
             probes[i] = nil
         end
-        local byRange = {}
+        local byRange, order = {}, {}
         for i = 1, #entries do
             local entry = entries[i]
             local info = entry.info
-            -- A skill the game calls harmful, or one it calls neither harmful
-            -- nor helpful that has a range of its own (a shout that needs a
-            -- target, say).
             if info and entry.slot and type(info.range) == "number" and not liars[info.id]
-                and (info.harmful == true or (info.helpful ~= true and info.selfOnly ~= true and info.range > 0)) then
+                and (info.harmful == true or (info.helpful ~= true and info.selfOnly ~= true)) then
                 local most = info.range > 0 and info.range or MELEE
                 local least = type(info.least) == "number" and info.least or 0
                 if least < most then
                     local name = least .. "-" .. most
-                    local probe = byRange[name]
-                    if not probe then
-                        probe = { least = least, most = most, name = name, proven = proven[name] }
-                        byRange[name] = probe
-                        probes[#probes + 1] = probe
+                    -- Two lists for a range: the skills to ask, and the ones kept in store.
+                    local lists = byRange[name]
+                    if not lists then
+                        lists = {
+                            { least = least, most = most, name = name, proven = proven[name] },
+                            { least = least, most = most, name = name, proven = proven[name], unsure = true },
+                        }
+                        byRange[name] = lists
+                        order[#order + 1] = lists
                     end
-                    local listed = false
-                    for c = 1, #probe do
-                        listed = listed or probe[c].info == info -- the same skill on two buttons
-                    end
-                    if not listed then
-                        if heard[info.id] then
-                            probe.heard = (probe.heard or 0) + 1
-                            tinsert(probe, probe.heard, entry)
-                        else
-                            probe[#probe + 1] = entry
-                        end
-                    end
+                    -- A skill the game calls harmful, or one it calls neither
+                    -- harmful nor helpful that has a range of its own (a
+                    -- shout that needs a target, say), is asked. One with no
+                    -- range of its own that the game does not call harmful
+                    -- is kept in store.
+                    Enlist(lists[(info.harmful == true or info.range > 0) and 1 or 2], entry)
                 end
             end
+        end
+        for i = 1, #order do
+            -- Where no attack on the bars has the range, the ones in store are asked.
+            probes[i] = #order[i][1] > 0 and order[i][1] or order[i][2]
         end
     end
 
@@ -2493,6 +2546,7 @@ do
         if pass then
             ns.Wipe(reachLo)
             ns.Wipe(reachHi)
+            ns.Wipe(reachTell)
             ns.Wipe(Reach.nobody)
         end
     end
@@ -2516,12 +2570,14 @@ do
         local mine = unit == "target"
         for i = 1, #probes do
             local probe = probes[i]
+            local line = RangeLine(report, probe)
             local answer, asked
             -- Every skill of this range is tried until one of them has
             -- answered; from then on the first few are enough.
             for c = 1, probe.heard and min(#probe, max(PROBE_SKILLS, probe.heard)) or #probe do
                 asked = probe[c]
                 answer = ns.UnitInReach(asked.slot, asked.info.id, unit)
+                line.skills[asked.info.name] = line.skills[asked.info.name] or answer ~= nil
                 if answer ~= nil then
                     if not heard[asked.info.id] then
                         heard[asked.info.id] = true
@@ -2532,15 +2588,22 @@ do
                     break
                 end
             end
-            if answer == nil then
-                tally.silent = tally.silent + 1
-            else
+            local said = answer == nil and "silent" or answer and "yes" or "no"
+            tally[said] = tally[said] + 1
+            line = mine and line.target or line.others
+            line[said] = line[said] + 1
+            if answer ~= nil then
                 local same, other = probeYes, probeNo
-                if answer then
-                    tally.yes = tally.yes + 1
-                else
-                    tally.no = tally.no + 1
+                if not answer then
                     same, other = probeNo, probeYes
+                end
+                local doubted = false
+                if probe.unsure then
+                    local id, word = asked.info.id, answer and "yes" or "no"
+                    if voices[id] ~= word then
+                        voices[id] = voices[id] and "both" or word
+                    end
+                    doubted = voices[id] ~= "both"
                 end
                 same[probe] = same[probe] or key
                 if not probe.proven and other[probe] and other[probe] ~= key then
@@ -2550,8 +2613,11 @@ do
                         report.proven[probe.name] = true
                     end
                 end
-                if not (mine or probe.proven) then
-                    answer = nil -- not believed of anybody but your target yet
+                if doubted or not (mine or probe.proven) then
+                    -- Not believed yet: of anybody but your target, or at
+                    -- all (a skill that is no attack, and has only ever
+                    -- been given this one answer).
+                    answer = nil
                 elseif answer then
                     -- Within this skill's range: no nearer than its shortest, no further than its longest.
                     any = true
@@ -2601,6 +2667,15 @@ do
         end
         reachLo[key] = result
         reachHi[key] = result and hi or nil
+        -- The shortest range that said anything of it that is believed: a
+        -- "yes" from that range is what would put it so near.
+        local tell
+        for i = 1, #probes do
+            if answers[i] ~= nil and (not tell or probes[i].most < tell) then
+                tell = probes[i].most
+            end
+        end
+        reachTell[key] = tell
         return result or nil
     end
 
@@ -2647,9 +2722,17 @@ do
     -- Such an enemy is left out of every skill that reaches no further, like
     -- one proven to be out of reach, until something puts it within that
     -- distance again: the range of one of your skills, a cast that shows on
-    -- it, or the game's word that a cast missed it. Whether it has come
-    -- nearer in the meantime is not told, so it stays left out for as long
-    -- as nothing says so, and no longer than the fight.
+    -- it, or the game's word that a cast missed it or that it is immune, and
+    -- no longer than the fight.
+    --
+    -- An enemy walks. So it is only left out while one of your skills would
+    -- say when it has come that near: a range no longer than the cast's
+    -- reach that answers about this very enemy and is believed (of anybody
+    -- but your target, only once it has told two enemies apart). Where
+    -- there is none, nothing would bring the enemy back, and it counts as
+    -- it always did. (Seen with 0.5.34 on a druid, with nothing on the bars
+    -- to tell: twice in half an hour an enemy that a Roar had gone past
+    -- turned out to be within reach later in that fight.)
     ----------------------------------------------------------------------------
 
     local passed = {} -- unit key -> yards: a skill of yours that reaches that far around you went past it
@@ -2683,7 +2766,8 @@ do
     end
 
     --- True for an enemy that a cast of yours reaching at least `reach` yards
-    --- went past, and that nothing has put within that distance since.
+    --- went past, that nothing has put within that distance since, and of
+    --- which one of your skills would say so.
     function Reach.Passed(unit, key, reach)
         local mark = passed[key]
         if not mark or mark < reach then
@@ -2691,6 +2775,14 @@ do
         end
         if Reach.Near(unit, key, mark) then
             ns.WithinReach(key, mark)
+            return false
+        end
+        local tell = reachTell[key]
+        if not tell or tell > mark then
+            -- Nothing would say that it has come nearer: it counts again.
+            passed[key] = nil
+            local report = ReachReport()
+            report.untold = (report.untold or 0) + 1
             return false
         end
         return true
@@ -3059,12 +3151,16 @@ do
     -- left out of everything that is judged over the enemies of your fight.
     -- What was found is kept in the saved report (`fight`): how many enemies
     -- were in your fight and how many in somebody else's, each counted once
-    -- in a fight for each side it was found on, and a line for the first
-    -- one of a fight that was left out.
+    -- in a fight for each side it was found on, how many of somebody else's
+    -- became yours (`turned`, and `quick` for those that did within a
+    -- second and a half), and a line for the first one of a fight that was
+    -- left out.
     ----------------------------------------------------------------------------
 
     local sides = {} -- unit key -> "yours" or "theirs", as it was last counted in this fight
+    local sidesAt = {} -- unit key -> when it was last counted in this fight
     local sidesNoted = false -- a line was kept for this fight already
+    local SIDE_LAG = 1.5 -- seconds: an enemy that is yours this soon after it was not may never have been anybody else's
 
     --- An enemy with a nameplate is in a fight: yours, or with `theirs`
     --- somebody else's. Counted while you are in a fight yourself.
@@ -3073,18 +3169,30 @@ do
         if not sighting.fighting or sides[key] == side then
             return
         end
+        local now = ns.Now()
+        local since = sidesAt[key]
         sides[key] = side
+        sidesAt[key] = now
         local journal = Journal()
         local tally = journal.fight
         if type(tally) ~= "table" then
-            tally = { yours = 0, theirs = 0, notes = {} }
+            tally = { yours = 0, theirs = 0, turned = 0, quick = 0, notes = {} }
             journal.fight = tally
         end
         tally[side] = tally[side] + 1
+        if since and not theirs then
+            -- Somebody else's, and now yours: you hit it, or it turned on you.
+            -- One that turns this quickly was more likely yours all along,
+            -- with the game a moment late in saying so.
+            tally.turned = tally.turned + 1
+            if now - since < SIDE_LAG then
+                tally.quick = tally.quick + 1
+            end
+        end
         if theirs and not sidesNoted then
             sidesNoted = true
             Keep(tally.notes, format("%s an enemy near you is in a fight with somebody else: it is left out of yours",
-                Stamp(ns.Now())))
+                Stamp(now)))
         end
     end
 
@@ -3092,6 +3200,7 @@ do
     --- goes into the saved report, by the kind of place it was fought in.
     function Reach.Fight(began)
         ns.Wipe(sides)
+        ns.Wipe(sidesAt)
         sidesNoted = false
         ns.Wipe(passed)
         if began then

@@ -15739,7 +15739,7 @@ end)
 -- range of each skill on the bars is, and that is put together.
 --------------------------------------------------------------------------------
 
-local CHARGE, INTIMIDATE, HEX, DUST, SLAM = 6178, 5246, 150, 151, 152
+local CHARGE, INTIMIDATE, HEX, DUST, SLAM, MAUL = 6178, 5246, 150, 151, 152, 153
 
 --- A warrior's bars: Thunder Clap (reaches 8 yards around you) and
 --- Demoralizing Shout (10) on the first two buttons, then the skills whose
@@ -15778,6 +15778,12 @@ local function Warband(options)
         name = "Ground Slam", harmful = false, helpful = false,
         description = "Slams the ground. Enemies within 10 yards are slowed by 20% for 6 sec.",
         effect = { area = true, duration = 6, radius = 10 },
+    })
+    w:addSpell(MAUL, {
+        -- It goes with your next blow, as far as your paws reach. The game
+        -- does not call it a skill for enemies.
+        name = "Maul", harmful = false, helpful = false, melee = true,
+        description = "Increases the damage of your next melee attack by 18.",
     })
     local bar = options.bar or { CLAP, DEMO, REND, CHARGE, INTIMIDATE }
     for i = 1, #bar do
@@ -16165,6 +16171,109 @@ test("reach: how far a skill reaches is read out of its description", function()
     eq(Read("Blasts nearby enemies, slowing their attacks by 10% for 30 sec."), nil)
     eq(Read(""), nil)
     eq(Read(nil), nil)
+end)
+
+test("reach: the notes keep, for each range, the skills that were asked and what the game said of your target and "
+    .. "of the others", function()
+    local w, ns, bandit, mage = Skirmish()
+    w:advance(1)
+    local ranges = ns.db.report.reach.ranges
+    local paws, charge = ranges["0-5"], ranges["8-25"]
+    eq(paws.skills["Rend"], true, "asked, and it answered")
+    check(paws.target.yes > 0, "the bandit is your target, three yards off")
+    eq(paws.target.no + paws.target.silent, 0)
+    check(paws.others.no > 0, "the mage, twenty yards off")
+    eq(paws.others.yes + paws.others.silent, 0)
+    eq(charge.skills["Charge"], true)
+    check(charge.target.no > 0, "the bandit is too close for Charge")
+    eq(charge.target.yes + charge.target.silent, 0)
+    check(charge.others.yes > 0)
+    eq(charge.others.no + charge.others.silent, 0)
+    eq(ranges["0-10"].skills["Intimidating Shout"], true)
+    -- The game stops answering: a skill that has answered is kept as one that does.
+    bandit.distance, mage.distance = nil, nil
+    w:advance(1)
+    eq(paws.skills["Rend"], true)
+    check(paws.target.silent > 0 and paws.others.silent > 0)
+    Clean(w)
+
+    -- A skill that says nothing is kept as one that was asked and has never answered.
+    w, ns = Skirmish({ bar = { CLAP, DEMO, HEROIC, BLOODTHIRST, REND } })
+    w:advance(1)
+    paws = ns.db.report.reach.ranges["0-5"]
+    eq(paws.skills["Heroic Strike"], false)
+    eq(paws.skills["Bloodthirst"], false)
+    eq(paws.skills["Rend"], true)
+    eq(paws.target.silent + paws.others.silent, 0, "the range answered each time, through Rend")
+    Clean(w)
+
+    -- And a game that keeps range to itself as one that said nothing at all.
+    w, ns = Skirmish({ usableAPI = "secret" })
+    w:advance(1)
+    paws = ns.db.report.reach.ranges["0-5"]
+    eq(paws.skills["Rend"], false)
+    check(paws.target.silent > 0 and paws.others.silent > 0)
+    eq(paws.target.yes + paws.target.no + paws.others.yes + paws.others.no, 0)
+    Clean(w)
+end)
+
+test("reach: the notes say whom the game says each skill you cast is for", function()
+    local w, ns = Skirmish({ bar = { CLAP, DEMO, REND, SHOUT, BLOCK } })
+    for _, id in ipairs({ REND, CLAP, SHOUT, BLOCK }) do
+        w:cast(id)
+        w:advance(2)
+    end
+    local spells = ns.db.report.spells
+    eq(spells["Rend"].aim, "enemy")
+    eq(spells["Thunder Clap"].aim, "", "neither for enemies nor for friends, as the game has it")
+    eq(spells["Battle Shout"].aim, "friend")
+    eq(spells["Shield Block"].aim, "self")
+    Clean(w)
+end)
+
+test("reach: a skill the game does not call an attack is only asked where no attack on your bars has its range",
+    function()
+    local w, ns = Skirmish({ bar = { CLAP, DEMO, MAUL, REND } })
+    w:advance(1)
+    local paws = ns.db.report.reach.ranges["0-5"]
+    eq(paws.skills["Rend"], true)
+    eq(paws.skills["Maul"], nil, "not asked: Rend is an attack, and tells")
+    eq(paws.skills["Thunder Clap"], nil)
+    eq(paws.unsure, nil)
+    Clean(w)
+
+    -- A bear's bars: nothing on them that the game calls an attack.
+    w, ns = Skirmish({ bar = { CLAP, DEMO, MAUL } })
+    w:advance(1)
+    paws = ns.db.report.reach.ranges["0-5"]
+    eq(paws.skills["Maul"], true, "asked, and it answered")
+    eq(paws.skills["Thunder Clap"], false, "asked as well: it hits all around you, and says nothing")
+    eq(paws.skills["Demoralizing Shout"], false)
+    eq(paws.unsure, true)
+    eq(paws.target.silent + paws.others.silent, 0, "the range answered each time, through Maul")
+    eq(ns.db.report.reach.proven["0-5"], true, "Maul reaches the bandit and not the mage")
+    w:slash("debug")
+    local debug = w:drain()
+    check(debug:find("Enemies out of reach: told by skills that reach 0 to 5 yards (asked of a skill the game does "
+        .. "not call an attack).", 1, true), debug)
+    Clean(w)
+end)
+
+test("reach: a skill that is no attack is not believed while it has only ever given one answer", function()
+    -- This game says yes for Maul whoever it is asked about, and however far off they are.
+    local w, ns = Warband({ bar = { DEMO, MAUL, HEX } })
+    local bandit = Foe(w, "Bandit", 3)
+    local mage = Foe(w, "Bandit Mage", 40)
+    w:setRange(2, true)
+    w:setRange(2, true, bandit.plate)
+    w:setRange(2, true, mage.plate)
+    w:target(mage)
+    w:enterCombat()
+    w:advance(1)
+    local reach = ns.db.report.reach
+    eq(reach.ranges["0-5"].skills["Maul"], true, "it answers")
+    eq(#reach.notes, 0, "Hex says the mage is out of its range, and nothing that is believed says otherwise")
+    Clean(w)
 end)
 
 --------------------------------------------------------------------------------
@@ -18588,7 +18697,8 @@ test("late: alone, a skill for every enemy near you lands late on each enemy tha
     Clean(w)
 
     -- One it did not reach shows nothing, and is not taken to carry it: the
-    -- cast went past it, so it is out of reach (see "passed over:").
+    -- cast went past it (see "passed over:"). Nothing here tells how far off
+    -- the wolf is, so it goes on counting as an enemy that lacks it.
     w, ns, boar = Spoken()
     wolf = w:addMob("Wolf")
     w:showPlate(wolf)
@@ -18596,10 +18706,11 @@ test("late: alone, a skill for every enemy near you lands late on each enemy tha
     w:advance(0.3)
     w:cast(CLAP, { travel = 0.15, hits = { boar } })
     w:advance(0.7)
-    eq(w:icon("ActionButton3"), KindsTold() and "cross" or "check", "the boar carries it, and the wolf was passed over")
+    eq(w:icon("ActionButton3"), KindsTold() and "partial" or "check", "the boar carries it, and the wolf does not")
     if KindsTold() then
         eq(ns.db.report.verdicts["passed over"], 1)
         eq(ns.db.report.verdicts.changed, 1, "the wolf is not taken to carry it")
+        eq(ns.db.report.reach.untold, 1, "and nothing would say when it has come near")
     end
     Clean(w)
 end)
@@ -18614,8 +18725,9 @@ test("late: once the cast showed in its frame on one enemy, a later change on an
     w:advance(0.2)
     w:applyAura(wolf, "Thorns", 30, false)
     w:advance(0.6)
-    eq(w:icon("ActionButton3"), "cross", "the game's answer was on time: the cast went past the wolf")
+    eq(w:icon("ActionButton3"), "partial", "the game's answer was on time: the cast went past the wolf")
     eq(ns.db.report.verdicts["passed over"], 1, "the wolf is not taken to carry it")
+    eq(ns.db.report.reach.untold, 1, "nothing tells how far off it is: it goes on counting")
     eq(ns.db.report.verdicts.changed, 1)
     eq(#ns.db.report.late, 0, "and nothing came too late for a cast that showed")
     Clean(w)
@@ -22294,6 +22406,54 @@ do
         eq(#tally.notes, 2, "and a line for that one")
         Clean(w)
     end)
+
+    test("your fight: an enemy that was somebody else's and becomes yours is counted, and one that does so at "
+        .. "once is counted apart", function()
+        local w, ns, bandit, wolf = Crowded()
+        local tally = ns.db.report.fight
+        eq(tally.theirs, 1, "the wolf")
+        eq(tally.turned, 0)
+        eq(tally.quick, 0)
+        w:advance(2)
+        wolf.busy, wolf.engaged = nil, true -- it turns on you
+        w:advance(0.5)
+        eq(tally.yours, 2)
+        eq(tally.turned, 1)
+        eq(tally.quick, 0, "it was somebody else's for more than two seconds")
+
+        -- A boar runs up: for a moment the game does not have you on its list.
+        local boar = w:addMob("Boar", { distance = 4, busy = true })
+        w:showPlate(boar)
+        w:advance(0.5)
+        eq(tally.theirs, 2)
+        eq(tally.turned, 1)
+        boar.busy, boar.engaged = nil, true
+        w:advance(0.5)
+        eq(tally.yours, 3)
+        eq(tally.turned, 2)
+        eq(tally.quick, 1, "yours within a second and a half: most likely yours from the start")
+
+        -- The wolf leaves you for somebody else: that is not what is counted here.
+        wolf.busy, wolf.engaged = true, nil
+        w:advance(0.5)
+        eq(tally.theirs, 3)
+        eq(tally.turned, 2)
+
+        -- One that is somebody else's when your fight ends, and yours from
+        -- the start of the next one, has not turned in that fight.
+        local stag = w:addMob("Stag", { distance = 15, busy = true })
+        w:showPlate(stag)
+        w:advance(0.5)
+        eq(tally.theirs, 4)
+        w:leaveCombat()
+        w:advance(5)
+        stag.busy, stag.engaged, bandit.engaged = nil, true, true
+        w:enterCombat()
+        w:advance(0.5)
+        eq(tally.turned, 2)
+        eq(tally.quick, 1)
+        Clean(w)
+    end)
 end
 
 --------------------------------------------------------------------------------
@@ -22764,6 +22924,179 @@ do
         w:advance(0.5)
         eq(#mage.auras, 0)
         eq(w:icon("ActionButton1"), "partial", "the mage does not have it: the shout never got there")
+        Clean(w)
+    end)
+
+    test("passed over: where no skill of yours could tell that the enemy has come nearer, it counts as before",
+        function()
+        -- A druid in bear form: the one range on the bars is thirty yards.
+        local w, ns, bandit, mage = Standoff({ bar = { DEMO, HEX } })
+        mage.distance = 4
+        w:advance(0.5)
+        w:cast(DEMO) -- on both: the game is heard to report what changes on them
+        w:advance(46)
+        mage.distance = 20
+        w:advance(0.5)
+        w:cast(DEMO)
+        w:advance(3)
+        eq(#bandit.auras, 1)
+        eq(#mage.auras, 0)
+        local report = ns.db.report
+        check(Last(report.casts):find("changed, passed over", 1, true), Last(report.casts))
+        eq(report.reach.passed, 1)
+        eq(w:icon("ActionButton1"), "partial", "the mage may have walked up to you since: nothing would say so")
+        eq(report.reach.untold, 1)
+        eq(report.reach.left["Demoralizing Shout"], nil)
+
+        -- And the next cast expects nothing less of it than of any other enemy.
+        mage.distance = 4
+        w:advance(46)
+        w:cast(DEMO, { hits = { bandit } }) -- nothing lands on the mage, and the game says nothing of it
+        w:advance(3)
+        eq(report.verdicts["out of reach"], nil)
+        eq(report.reach.back, nil, "it was not being left out: there is nothing to take back")
+        eq(report.reach.untold, 2, "passed over again, and again nothing can tell")
+        Clean(w)
+    end)
+
+    test("passed over: a skill that reaches further than the cast does not tell when the enemy has come within "
+        .. "its reach", function()
+        local w, ns, bandit, mage = Standoff({ bar = { DEMO, HEX } })
+        Foe(w, "Bandit Archer", 40) -- Hex does not reach it: the game is seen to heed whom it is asked about
+        w:advance(0.5)
+        eq(ns.db.report.reach.proven["0-30"], true)
+        w:cast(DEMO)
+        w:advance(3)
+        eq(#bandit.auras, 1)
+        eq(#mage.auras, 0)
+        local reach = ns.db.report.reach
+        eq(reach.passed, 1, "the mage: the archer was known to be too far off")
+        eq(w:icon("ActionButton1"), "partial", "Hex reaches the mage at twenty yards as it would at five")
+        eq(reach.untold, 1)
+        Clean(w)
+    end)
+
+    --- Rend reaches as far as your paws, and this client answers for your
+    --- target whoever it is asked about: what Rend says is believed of your
+    --- target and of nobody else. A bandit three yards off and a mage, your
+    --- target, that has walked off to twenty yards after a shout landed on
+    --- both; the next shout goes past the mage.
+    local function Deaf(skill)
+        local w, ns = Warband({ bar = { DEMO, skill or REND } })
+        local bandit = Foe(w, "Bandit", 3)
+        local mage = Foe(w, "Bandit Mage", 4)
+        w:target(mage)
+        w:enterCombat()
+        w:advance(0.5)
+        w:said(bandit, "WOUND")
+        w:advance(0.5)
+        w:cast(DEMO)
+        w:advance(46)
+        mage.distance = 20
+        w:setRange(2, false, bandit.plate) -- (the answer about your target, given for the bandit)
+        w:advance(0.5)
+        eq(ns.db.report.reach.proven["0-5"], nil, "the skill has not told two enemies apart")
+        w:cast(DEMO)
+        w:advance(3)
+        eq(#bandit.auras, 1)
+        eq(#mage.auras, 0)
+        eq(ns.db.report.reach.passed, 1, "the mage")
+        eq(w:icon("ActionButton1"), "cross", "your target is out of reach, and the skill will say when it is back")
+        return w, ns, bandit, mage
+    end
+
+    test("passed over: your target is left out on the word of a skill that is believed of your target alone",
+        function()
+        local w, ns, bandit, mage = Deaf()
+        mage.distance = 4
+        w:setRange(2, true, bandit.plate)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "partial", "Rend reaches your target again")
+        eq(ns.db.report.reach.back, 1)
+        eq(ns.db.report.reach.untold, nil)
+        Clean(w)
+    end)
+
+    test("passed over: an enemy that is no longer your target counts again when nothing is believed of it",
+        function()
+        local w, ns, bandit, mage = Deaf()
+        w:setRange(2, nil, bandit.plate)
+        w:setRange(2, true, mage.plate) -- (the answer about your target, given for the mage)
+        w:target(bandit)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "partial", "the mage may walk up now without anything saying so")
+        eq(ns.db.report.reach.untold, 1)
+        eq(ns.db.report.reach.back, nil)
+        Clean(w)
+    end)
+
+    test("passed over: on bars with no attack that tells how near an enemy is, a skill like Maul is taken to say "
+        .. "when it has come near", function()
+        -- Hex reaches thirty yards, and not as far as the archer: it is believed
+        -- as well. That it reaches the mage says nothing of the ten yards the
+        -- shout has: the shorter range is the one that tells.
+        local w, ns, bandit, mage = Standoff({ bar = { DEMO, MAUL, HEX } })
+        Foe(w, "Bandit Archer", 40)
+        w:advance(0.5)
+        eq(ns.db.report.reach.proven["0-30"], true)
+        w:cast(DEMO)
+        w:advance(3)
+        eq(#bandit.auras, 1)
+        eq(#mage.auras, 0)
+        eq(w:icon("ActionButton1"), "cross", "the shout went past the mage, and Maul will say when it has come near")
+        local reach = ns.db.report.reach
+        eq(reach.passed, 1)
+        eq(reach.untold, nil)
+        eq(reach.ranges["0-5"].unsure, true)
+        mage.distance = 4
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "partial", "Maul reaches the mage")
+        eq(reach.back, 1)
+        Clean(w)
+    end)
+
+    test("passed over: a skill that is no attack is believed of your target once the game has answered both yes "
+        .. "and no for it", function()
+        local w, ns, bandit, mage = Deaf(MAUL)
+        mage.distance = 4
+        w:setRange(2, true, bandit.plate)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "partial", "Maul reaches your target again")
+        eq(ns.db.report.reach.back, 1)
+        eq(ns.db.report.reach.untold, nil)
+        Clean(w)
+    end)
+
+    test("passed over: a skill that is no attack and has only ever said no is not taken to say when an enemy has "
+        .. "come near", function()
+        -- This game says no for Maul whoever it is asked about, and however near they are.
+        local w, ns = Warband({ bar = { DEMO, MAUL } })
+        local bandit = Foe(w, "Bandit", 3)
+        local mage = Foe(w, "Bandit Mage", 4)
+        w:setRange(2, false)
+        w:setRange(2, false, bandit.plate)
+        w:setRange(2, false, mage.plate)
+        w:target(mage)
+        w:enterCombat()
+        w:advance(0.5)
+        w:said(bandit, "WOUND")
+        w:advance(0.5)
+        w:cast(DEMO)
+        w:advance(46)
+        mage.distance = 20
+        w:advance(0.5)
+        w:cast(DEMO)
+        w:advance(3)
+        eq(#bandit.auras, 1)
+        eq(#mage.auras, 0)
+        local reach = ns.db.report.reach
+        eq(reach.passed, 1, "the mage, your target")
+        eq(w:icon("ActionButton1"), "partial", "Maul would not say when the mage is back: the mage counts")
+        eq(reach.untold, 1)
+        mage.distance = 4
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "partial")
+        eq(reach.back, nil)
         Clean(w)
     end)
 end
