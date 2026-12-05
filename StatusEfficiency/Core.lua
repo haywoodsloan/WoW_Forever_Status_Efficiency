@@ -1176,8 +1176,8 @@ local function NoteSpell(info, kind, source)
 end
 
 local VERDICTS = {
-    "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "out of reach", "taken as immune",
-    "unproven", "unclear", "assumed", "unknown",
+    "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "passed over", "out of reach",
+    "taken as immune", "unproven", "unclear", "assumed", "unknown",
 }
 
 -- Whose effects each kind of unit token reports changes to, for a line in chat.
@@ -2632,6 +2632,70 @@ do
         stateDirty = true
     end
 
+    ----------------------------------------------------------------------------
+    -- Passed over by your own cast
+    --
+    -- The ranges of your skills only tell apart the distances they happen to
+    -- have: a bear's bars hold nothing that reaches further than its paws,
+    -- and so nothing that says an enemy is more than ten yards off. A cast
+    -- of the skill itself does. It shows on every enemy within its reach,
+    -- or the game says that it missed them. An enemy in plain sight that it
+    -- left untouched without a word was too far off (the tracker says so
+    -- when it has judged the cast, and only where that is safe to say: see
+    -- Finish in Tracker.lua).
+    --
+    -- Such an enemy is left out of every skill that reaches no further, like
+    -- one proven to be out of reach, until something puts it within that
+    -- distance again: the range of one of your skills, a cast that shows on
+    -- it, or the game's word that a cast missed it. Whether it has come
+    -- nearer in the meantime is not told, so it stays left out for as long
+    -- as nothing says so, and no longer than the fight.
+    ----------------------------------------------------------------------------
+
+    local passed = {} -- unit key -> yards: a skill of yours that reaches that far around you went past it
+
+    --- A cast of a skill that reaches `reach` yards around you went past an
+    --- enemy.
+    function ns.PassedOver(key, reach)
+        passed[key] = reach -- (further than any it was passed over by before: a shorter one would have expected it)
+        local report = ReachReport()
+        report.passed = (report.passed or 0) + 1
+    end
+
+    --- An enemy was found within `reach` yards of you: a cast of a skill
+    --- that reaches so far showed on it, or the game said it missed it, or
+    --- the ranges of your skills say so. One that was passed over by a skill
+    --- reaching at least as far is no longer taken to be out of reach.
+    function ns.WithinReach(key, reach)
+        local mark = passed[key]
+        if mark and reach <= mark then
+            passed[key] = nil
+            local report = ReachReport()
+            report.back = (report.back or 0) + 1
+        end
+    end
+
+    --- True for an enemy the ranges of your skills put within `yards` of you.
+    function Reach.Near(unit, key, yards)
+        FarAtLeast(unit, key)
+        local hi = reachHi[key]
+        return hi ~= nil and hi <= yards
+    end
+
+    --- True for an enemy that a cast of yours reaching at least `reach` yards
+    --- went past, and that nothing has put within that distance since.
+    function Reach.Passed(unit, key, reach)
+        local mark = passed[key]
+        if not mark or mark < reach then
+            return false
+        end
+        if Reach.Near(unit, key, mark) then
+            ns.WithinReach(key, mark)
+            return false
+        end
+        return true
+    end
+
     --- What is known of reach, for /se debug: the ranges the skills on the bars
     --- give to ask about, each as { least, most, proven = true once its answers
     --- about enemies other than your target are believed, [1..n] = bar entry },
@@ -2882,13 +2946,6 @@ do
         return Reach.Keep(ns.Now(), true)
     end
 
-    --- True for an enemy the ranges of your skills put within `yards` of you.
-    local function Within(unit, key, yards)
-        FarAtLeast(unit, key)
-        local hi = reachHi[key]
-        return hi ~= nil and hi <= yards
-    end
-
     --- Called in each pass: `walked` says whether the nameplates were gone
     --- over in it, and `plates` how many of them showed an enemy. Works out
     --- whether there are nameplates to go by at all.
@@ -2933,7 +2990,7 @@ do
         -- off. Next to your target in a fight, that is not how it looks where
         -- nameplates are shown: its own would be there. (Out of a fight it
         -- may be: the game can be set to show nameplates in fights only.)
-        if ns.InCombat() and primaryKey and engagedKeys[primaryKey] and Within(primaryUnit, primaryKey, NEAR) then
+        if ns.InCombat() and primaryKey and engagedKeys[primaryKey] and Reach.Near(primaryUnit, primaryKey, NEAR) then
             sighting.unseenSince = sighting.unseenSince or now
             if now - sighting.unseenSince >= UNSEEN_WAIT then
                 Reach.blind, Reach.why = true, "unseen"
@@ -2994,9 +3051,49 @@ do
         return others
     end
 
+    ----------------------------------------------------------------------------
+    -- Whose fight it is
+    --
+    -- An enemy near you that is in a fight with somebody else is not in
+    -- yours (see ns.IsEngaged in Compat.lua for how that is told), and is
+    -- left out of everything that is judged over the enemies of your fight.
+    -- What was found is kept in the saved report (`fight`): how many enemies
+    -- were in your fight and how many in somebody else's, each counted once
+    -- in a fight for each side it was found on, and a line for the first
+    -- one of a fight that was left out.
+    ----------------------------------------------------------------------------
+
+    local sides = {} -- unit key -> "yours" or "theirs", as it was last counted in this fight
+    local sidesNoted = false -- a line was kept for this fight already
+
+    --- An enemy with a nameplate is in a fight: yours, or with `theirs`
+    --- somebody else's. Counted while you are in a fight yourself.
+    function Reach.Side(key, theirs)
+        local side = theirs and "theirs" or "yours"
+        if not sighting.fighting or sides[key] == side then
+            return
+        end
+        sides[key] = side
+        local journal = Journal()
+        local tally = journal.fight
+        if type(tally) ~= "table" then
+            tally = { yours = 0, theirs = 0, notes = {} }
+            journal.fight = tally
+        end
+        tally[side] = tally[side] + 1
+        if theirs and not sidesNoted then
+            sidesNoted = true
+            Keep(tally.notes, format("%s an enemy near you is in a fight with somebody else: it is left out of yours",
+                Stamp(ns.Now())))
+        end
+    end
+
     --- A fight began (`began`) or ended. What was seen of nameplates in it
     --- goes into the saved report, by the kind of place it was fought in.
     function Reach.Fight(began)
+        ns.Wipe(sides)
+        sidesNoted = false
+        ns.Wipe(passed)
         if began then
             sighting.fighting = true
             sighting.fightPlates, sighting.fightEvents = 0, 0
@@ -3067,7 +3164,7 @@ local function AreaState(info, name, now, calm, most, anyone)
         local enemy = fight[i]
         local carries = Carries(enemy.unit, enemy.key, name, now, calm, "debuff", most, anyone)
         local wants = carries ~= "all" and not ImmuneTo(enemy.key, name, now)
-        if reach and Reach.Beyond(enemy.unit, enemy.key, reach) then
+        if reach and (Reach.Beyond(enemy.unit, enemy.key, reach) or Reach.Passed(enemy.unit, enemy.key, reach)) then
             if carries == "all" then
                 farFull = farFull + 1
             elseif wants then
@@ -3214,9 +3311,13 @@ local function Refresh(now)
             if Attackable(token) then
                 plates = plates + 1
                 local key = Look(token, now, calm, "debuff")
-                if ns.IsEngaged(token) then
+                local engaged, theirs = ns.IsEngaged(token)
+                if engaged then
                     engagedKeys[key] = true
                     AddToFight(token, key)
+                end
+                if engaged or theirs then
+                    Reach.Side(key, theirs)
                 end
             end
         end
@@ -3409,6 +3510,11 @@ local function Snapshot(info, area, now, late, kind)
     local reach = area and kind ~= "buff" and Spells:Reach(info) or nil
     if reach then
         Reach.Ask()
+        -- For what a unit's silence says of how far off it is (`passed`,
+        -- `near`: see "Passed over by your own cast"). Nothing is made of it
+        -- for a spell whose reach is not known: `alone` is not told then.
+        snapshot.reach = reach
+        snapshot.alone = ns.GroupState() == "alone"
     end
     if kind == "buff" then
         local unit = BuffUnit(info)
@@ -3432,6 +3538,8 @@ local function Snapshot(info, area, now, late, kind)
             pre = not late and Sample(unit, now, calm, kind) or nil,
             engaged = ns.IsEngaged(unit),
             far = reach and Reach.Beyond(unit, key, reach) or nil,
+            passed = reach and Reach.Passed(unit, key, reach) or nil,
+            near = reach and Reach.Near(unit, key, reach) or nil,
             spared = ImmuneTo(key, name, now) or nil,
         }, unit)
     end
@@ -3448,6 +3556,8 @@ local function Snapshot(info, area, now, late, kind)
                         pre = not late and Sample(token, now, calm, kind) or nil,
                         engaged = ns.IsEngaged(token),
                         far = reach and Reach.Beyond(token, key, reach) or nil,
+                        passed = reach and Reach.Passed(token, key, reach) or nil,
+                        near = reach and Reach.Near(token, key, reach) or nil,
                         spared = ImmuneTo(key, name, now) or nil,
                     }, token)
                 end
@@ -3466,6 +3576,8 @@ local function Snapshot(info, area, now, late, kind)
                         pre = not late and Sample(token, now, calm, kind) or nil,
                         engaged = true,
                         far = reach and Reach.Beyond(token, key, reach) or nil,
+                        passed = reach and Reach.Passed(token, key, reach) or nil,
+                        near = reach and Reach.Near(token, key, reach) or nil,
                         spared = ImmuneTo(key, name, now) or nil,
                     }, token)
                 end

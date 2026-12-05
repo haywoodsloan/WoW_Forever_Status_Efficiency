@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.33"
+ns.VERSION = "0.5.34"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -268,20 +268,6 @@ function ns.CanAssist(unit)
     return Flag(UnitIsFriend, "player", unit) == true or IsSelf(unit)
 end
 
---- True when the unit is in a fight (ideally with us), so an area spell cast now
---- could plausibly hit it.
-function ns.IsEngaged(unit)
-    local threat, known = Call(UnitThreatSituation, "player", unit)
-    if known and threat ~= nil then
-        return true
-    end
-    local fighting = Flag(UnitAffectingCombat, unit)
-    if fighting ~= nil then
-        return fighting
-    end
-    return ns.InCombat()
-end
-
 --------------------------------------------------------------------------------
 -- Your group
 --
@@ -388,6 +374,99 @@ function ns.GroupState()
         state = Members(RAID_TOKENS, state)
     end
     return state
+end
+
+--------------------------------------------------------------------------------
+-- Whose fight it is
+--
+-- A skill that hits every enemy around you is judged over the enemies in
+-- your fight. An enemy near you that is in a fight need not be in yours:
+-- another player's, a few yards off, is in one too.
+--
+-- The game keeps, for every creature, a list of whom it has a quarrel with,
+-- and says plainly whether you, your pet or someone in your party is on it
+-- (UnitThreatSituation: a number is "yes", nothing at all is "no"). A
+-- creature in a fight that has none of you on its list, and has not turned
+-- on any of you, is fighting somebody else.
+--
+-- That is only gone by where it is safe to:
+--
+--   * A "no" is believed through a kind of unit token (your target, a
+--     nameplate) once the game has said "yes" through that kind in this
+--     session. A client that never answers the question would empty every
+--     fight otherwise.
+--   * A player, and a creature a player commands, keeps no such list. For
+--     those, being in a fight is all there is to go by, as it always was.
+--   * In a raid there are too many to ask about in every pass: there an
+--     enemy in a fight counts, as it always did. So it does wherever the
+--     game keeps one of the answers back: who is on the list, or whom the
+--     enemy has turned on (the documentation has that for a map on which
+--     addons are restricted).
+--------------------------------------------------------------------------------
+
+local PARTY_PETS = {}
+for i = 1, 4 do
+    PARTY_PETS[i] = "partypet" .. i
+end
+local listHeard = {} -- kind of unit token -> true once the game said through it that you are on an enemy's list
+
+--- Whether `who`, one of yours, is on an enemy's list of foes or is whom the
+--- enemy has turned on: true, false, or nil when the game will not say.
+local function Quarrels(who, unit)
+    if not ns.Exists(who) then
+        return false
+    end
+    local threat, known = Call(UnitThreatSituation, who, unit)
+    if not known then
+        return nil
+    elseif threat ~= nil then
+        return true
+    end
+    return ns.SameUnit(unit .. "target", who)
+end
+
+--- Whether an enemy has a quarrel with one of yours other than you: your
+--- pet, someone in your party, or one of their pets. True, false, or nil
+--- when the game will not say or there are too many to ask about.
+local function Sided(unit)
+    if ns.InRaid() then
+        return nil
+    end
+    local sided = Quarrels("pet", unit)
+    for i = 1, #PARTY_TOKENS do
+        if sided ~= false then
+            return sided
+        end
+        sided = Quarrels(PARTY_TOKENS[i], unit)
+        if sided == false then
+            sided = Quarrels(PARTY_PETS[i], unit)
+        end
+    end
+    return sided
+end
+
+--- True when the unit is in your fight, so that a skill of yours that hits
+--- every enemy around you has to do with it. With false, the second answer
+--- is true for an enemy that is in a fight with somebody else.
+function ns.IsEngaged(unit)
+    local threat, known = Call(UnitThreatSituation, "player", unit)
+    local kind = unit:gsub("%d+", "") -- "nameplate7" -> "nameplate"
+    if known and threat ~= nil then
+        listHeard[kind] = true
+        return true
+    end
+    local fighting = Flag(UnitAffectingCombat, unit)
+    if fighting == nil then
+        return ns.InCombat()
+    elseif not fighting then
+        return false
+    end
+    -- In a fight, and the game did not say that you are on its list.
+    if known and listHeard[kind] and Flag(UnitPlayerControlled, unit) == false
+        and ns.SameUnit(unit .. "target", "player") == false and Sided(unit) == false then
+        return false, true
+    end
+    return true
 end
 
 --------------------------------------------------------------------------------

@@ -51,6 +51,21 @@
 --                  stay readable.
 --   secretFlags    true: UnitExists, UnitCanAttack and friends answer with
 --                  secret booleans in combat.
+--   threat         what the client answers when asked whether you, your
+--                  pet or someone in your party is on an enemy's list of
+--                  foes (UnitThreatSituation): by default plainly, a number
+--                  for "yes" and nil for "no", as the 12.1.5 documentation
+--                  has it for such a pair of units. "secret": a secret
+--                  value for every "yes". "never": nil whoever is asked
+--                  about, as on a client that keeps no such lists. "hidden":
+--                  a secret value whatever the answer. "group": that, for
+--                  everyone but you. (world.options.threat may be set in
+--                  the middle of a scenario.)
+--   compare        "secret": whether two unit tokens mean the same unit
+--                  (UnitIsUnit) is answered with a secret boolean when one
+--                  of them is a compound one, like "nameplate1target", as
+--                  the 12.1.5 documentation has it for a map on which
+--                  addons are restricted.
 --   raid           true: you are in a raid, not a party. world:addPartyMember
 --                  then gives out the names raid2, raid3, ... and raid1 is you.
 --   groupFlags     "secret": whether someone in your group is in combat, and
@@ -671,9 +686,17 @@ function Mock.new(options)
         return Answer(mob ~= nil and not mob.hostile, unit)
     end
 
+    local function Compound(unit)
+        return unit ~= "target" and unit:find("target$") ~= nil
+    end
+
     function env.UnitIsUnit(unit, other)
         local mob = Resolve(unit)
-        return Answer(mob ~= nil and mob == Resolve(other), unit)
+        local same = mob ~= nil and mob == Resolve(other)
+        if options.compare == "secret" and (Compound(unit) or Compound(other)) then
+            return Secret(same)
+        end
+        return Answer(same, unit)
     end
 
     function env.UnitReaction(unit)
@@ -693,15 +716,39 @@ function Mock.new(options)
         return Answer(mob ~= nil and mob.dead == true, unit)
     end
 
-    function env.UnitThreatSituation(_, unit)
+    -- An enemy keeps a list of whom it has a quarrel with. mob.engaged puts
+    -- you on it. mob.busy is an enemy in a fight with somebody else: true
+    -- for a stranger, or whom it is fighting, someone in your group or your
+    -- pet (world.tokens.pet). mob.listless is a creature that keeps no such
+    -- list at all.
+    function env.UnitThreatSituation(who, unit)
         local mob = Resolve(unit)
-        if not mob or not mob.engaged then
+        if not mob or mob.listless or options.threat == "never" then
             return nil
         end
-        if FlagsHidden(unit) then
+        local listed
+        if who == "player" then
+            listed = mob.engaged == true
+        else
+            local whom = Resolve(who)
+            listed = whom ~= nil and whom ~= world.player and mob.busy == whom
+        end
+        if options.threat == "hidden" or (options.threat == "group" and who ~= "player") then
+            return Secret(listed and 1 or 0)
+        end
+        if not listed then
+            return nil
+        end
+        if FlagsHidden(unit) or options.threat == "secret" then
             return Secret(1)
         end
         return 1
+    end
+
+    -- A player, or a creature a player commands (mob.owned).
+    function env.UnitPlayerControlled(unit)
+        local mob = Resolve(unit)
+        return Answer(mob ~= nil and (not mob.npc or mob.owned == true), unit)
     end
 
     --- Whether a question about someone in your group is one this client
@@ -713,7 +760,7 @@ function Mock.new(options)
 
     function env.UnitAffectingCombat(unit)
         local mob = Resolve(unit)
-        local fighting = mob ~= nil and mob.engaged == true
+        local fighting = mob ~= nil and (mob.engaged == true or (mob.busy and true) or false)
         if mob == world.player then
             fighting = world.combat == true
         end
@@ -3307,8 +3354,9 @@ function Mock.new(options)
     --- lands, early = seconds the effect shows on the unit before the cast is
     --- announced, castTime = seconds between sent and success, noSent = true,
     --- fail = true (the cast is sent and then fails), hits = list of mobs an
-    --- area spell reaches (default: every engaged mob plus the target, short
-    --- of the ones standing further off than the effect's `radius`),
+    --- area spell reaches (default: every mob in a fight, yours or somebody
+    --- else's, plus the target, short of the ones standing further off than
+    --- the effect's `radius`),
     --- quiet = true (does not start combat).
     ---
     --- A debuff that leaves nothing on an enemy has the game say why (see
@@ -3365,7 +3413,7 @@ function Mock.new(options)
                         -- One that stands further off than the effect reaches is not hit.
                         local near = not (effect.radius and type(mob.distance) == "number"
                             and mob.distance > effect.radius)
-                        if not mob.dead and (mob.engaged or mob == target) and near then
+                        if not mob.dead and (mob.engaged or mob.busy or mob == target) and near then
                             victims[#victims + 1] = mob
                         end
                     end
@@ -3413,6 +3461,9 @@ function Mock.new(options)
                 if mob and not mob.dead and not (not effect.buff and Immune(mob, effect.name or data.name)) then
                     if effect.replaces then
                         self:removeAura(mob, effect.replaces)
+                    end
+                    if mob.busy and mob.hostile and not effect.buff then
+                        mob.engaged = true -- it was fighting somebody else: now it has a quarrel with you as well
                     end
                     local name = effect.name or data.name
                     local up = false

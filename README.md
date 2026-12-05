@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.33 is an early draft. It loads and draws its icons in the real
+Version 0.5.34 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.33."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.34."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -844,9 +844,11 @@ guesses went.
 - A debuff aimed at one enemy is judged against your target (or the enemy the
   game's soft targeting has picked).
 - A debuff that hits everything around you is judged against the enemies that
-  are in the fight and have a nameplate showing, plus your target. While no
+  are in your fight and have a nameplate showing, plus your target. While no
   enemy has a nameplate, the few enemies the game names in another way take
   their place (see [Without enemy nameplates](#without-enemy-nameplates)).
+- An enemy near you that is fighting somebody else is not in your fight (see
+  [Whose fight it is](#whose-fight-it-is)).
 - A debuff that hits everything around you leaves out the enemies that stand
   further off than it reaches (see
   [Enemies out of reach](#enemies-out-of-reach)).
@@ -856,6 +858,35 @@ guesses went.
   the green check otherwise, also when none of them is in sight.
 - A buff is judged on you. One that can be cast on other people is judged on
   your target instead while that target is a living friend.
+
+### Whose fight it is
+
+An enemy near you that is in a fight need not be in yours. Another player's
+enemy a few yards off is in a fight too, and it is no reason to use a skill
+of yours that hits every enemy around you. Before 0.5.34 it was counted, so
+such a skill could show the yellow half circle while the one enemy you were
+fighting carried its effect.
+
+The game keeps, for every creature, a list of whom it has a quarrel with, and
+says plainly whether you, your pet or someone in your party is on it. A
+creature in a fight that has none of you on its list, and has not turned on
+any of you, is fighting somebody else and is left out. Once your skill lands
+on it, it has you on its list and is yours.
+
+That is only gone by where it is safe to:
+
+- **A "no" is believed through a nameplate once the game has said "yes"
+  through one** in this session, and the same for your target. A game that
+  never answers the question would empty every fight otherwise.
+- **A player keeps no such list**, and neither does a creature a player
+  commands. For those, being in a fight is all there is to go by, as before.
+- **In a raid** there are too many to ask about each time, so an enemy in a
+  fight counts, as before. So it does wherever the game keeps one of the
+  answers to itself: who is on the list, or whom the enemy has turned on.
+
+The record's `fight` part says how many enemies were found in your fight and
+how many in somebody else's (see
+[Checking it against your client](#checking-it-against-your-client)).
 
 ### Enemies out of reach
 
@@ -898,6 +929,28 @@ A cast with an enemy out of reach is not expected to show on that enemy, and
 that it does not is never held against the skill. The record's `reach` part
 says what your game answered (see
 [Checking it against your client](#checking-it-against-your-client)).
+
+**What a cast of the skill itself tells (since 0.5.34).** The ranges of your
+skills only tell apart the distances they happen to have. A druid in bear
+form has nothing on the bars that reaches further than its paws, so nothing
+there says that an enemy is more than 10 yards off, which is how far
+Demoralizing Roar gets. A cast of the skill itself does say it. It shows on
+every enemy within its reach, or the game says that it missed them. An enemy
+in plain sight that the cast left untouched without a word was too far off,
+and from then on it is left out of that skill, and of every skill that
+reaches no further, like one proven to be out of reach. It counts again when
+something puts it within reach: one of your skills reaches it, a later cast
+shows on it, or the game says that a cast missed it or that it is immune. It
+is forgotten when the fight ends.
+
+This is only gone by where nothing else could have kept that enemy silent:
+the game has been heard, in this session, to say what attacks do; it showed
+or said something of that very cast on another enemy; your other skills do
+not put the enemy within the skill's reach; and you are in no group, where
+someone else's stronger effect of the same kind keeps yours off without a
+word. It is also only gone by for a skill that has its icon and whose reach
+the addon knows. The cast's line in the record calls such an enemy "passed
+over".
 
 ### Without enemy nameplates
 
@@ -1184,8 +1237,14 @@ game said when asked whether an enemy is within the range of a skill
 (`reach`): how often it said yes, no or nothing, of your target, your soft
 target and the nameplates, which ranges gave two enemies different answers
 at once and so are believed of enemies other than your target (`proven`), how
-often each skill began leaving an enemy out of its count (`left`), and a line
-for everything out of the ordinary (`notes`). Each area skill's entry under
+often each skill began leaving an enemy out of its count (`left`), how often
+a cast went past an enemy that was then taken to be out of reach (`passed`)
+and how often such an enemy was found within reach again (`back`), and a line
+for everything out of the ordinary (`notes`). And whose fight the enemies
+near you were in (`fight`): how many were in yours (`yours`) and how many in
+a fight with somebody else and left out for it (`theirs`), each counted once
+in a fight for each side it was found on, with a line for the first one of a
+fight that was left out (`notes`). Each area skill's entry under
 `spells` gives how far it is taken to reach (`reach`) and the words that was
 read from (`around`). And what was seen of enemy nameplates (`sight`): for
 each kind of place you fought in (`none` is the open world, `party` a
@@ -1423,12 +1482,21 @@ Since 0.5.33 the record says what the game was left to decide, and since
   totem put down in the fight is judged like any enemy, as before 0.5.28. The
   record says what your client does (`combat`, under `sorts`).
 - **How far off an enemy stands is only known through the ranges of your own
-  skills** (see [Enemies out of reach](#enemies-out-of-reach)). With nothing
-  but melee skills on the bars an enemy 6 yards off and one 30 yards off look
-  the same, and neither is left out of a skill that reaches 8 yards. An enemy
-  standing between a skill's reach and the next range your skills can tell
-  apart is counted as within reach, so the yellow half circle can still show
-  for it.
+  skills and through what a cast shows** (see
+  [Enemies out of reach](#enemies-out-of-reach)). With nothing but melee
+  skills on the bars an enemy 6 yards off and one 30 yards off look the same,
+  and neither is left out of a skill that reaches 8 yards until that skill
+  has been cast once and gone past one of them. So the yellow half circle
+  can still show for an enemy out of reach until the first cast, and in a
+  group, where a cast going past an enemy is not gone by. And an enemy that
+  a cast went past stays left out until something puts it within reach
+  again: one that has since come nearer than the skill reaches, but no nearer
+  than your other skills can tell, shows the red X until the next cast.
+- **Whose fight an enemy is in comes from the game's list of whom it has a
+  quarrel with** (see [Whose fight it is](#whose-fight-it-is)). An enemy
+  another player is fighting is left out even when it stands within your
+  skill's reach and the cast would land on it. In a raid, and wherever the
+  game does not answer, every enemy near you that is in a fight counts.
 - **A skill is held to the moment of its cast only after three landings.**
   Until then its casts are waited for a little longer, and in that time
   another effect arriving on the enemy after a miss can pass for the landing,

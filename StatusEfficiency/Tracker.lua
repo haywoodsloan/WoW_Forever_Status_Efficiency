@@ -1266,6 +1266,12 @@ function Tracker:Succeeded(snapshot, spell, now)
         -- A change on the unit this soon before the cast was reported is its doing.
         from = max(snapshot.time or now, now - EARLY),
         ends = now + GRACE,
+        -- How far around you an area spell reaches, and whether you were in
+        -- no group when it was cast, both only where its reach is known: for
+        -- what a unit's silence says of how far off it is (see "Passed over"
+        -- above Finish).
+        reach = snapshot.reach,
+        alone = snapshot.alone,
         units = {},
     }
 
@@ -1273,7 +1279,7 @@ function Tracker:Succeeded(snapshot, spell, now)
         local unit
         if spell.area then
             unit = { pre = not snapshot.late and was.pre or nil, engaged = was.engaged, far = was.far,
-                spared = was.spared }
+                spared = was.spared, passed = was.passed, near = was.near }
         elseif key == snapshot.primary then
             unit = { pre = not snapshot.late and was.pre or nil, engaged = true, spared = was.spared }
         end
@@ -1995,11 +2001,38 @@ local function Confirm(cast, key, unit, gained, sample, now)
     ns.Log("%s: confirmed, a new effect of yours appeared", name)
 end
 
+-- Passed over
+--
+-- A spell that hits every enemy around you shows on each one within its
+-- reach, or the game says that it missed. So a unit in plain sight that a
+-- cast left untouched without a word was not within reach, and that is
+-- worth more than its silence: until something puts it within reach again
+-- it is no reason to cast (ns.PassedOver; what is done with it is in
+-- Core.lua, "Passed over by your own cast"). It is only said where nothing
+-- else could have kept the unit silent:
+--
+--   * the game has been heard to say what attacks do, in this session: on
+--     a client that says no such thing, silence may be a miss;
+--   * the game showed or said something of this very cast on another unit;
+--   * you are in no group: someone else's stronger effect of the same kind
+--     keeps yours off without a word, and that ends when theirs does;
+--   * the ranges of your skills do not put the unit within the spell's
+--     reach: of one they do, silence is a miss the game did not name;
+--   * the spell has its icon: of one that is only being learned, nothing
+--     says yet that it leaves an effect on every enemy it reaches.
+--
+-- A unit that was passed over before is expected to stay silent: that is
+-- the verdict "out of reach". A cast that shows on it, and the game's word
+-- that a cast missed it or that it is immune, put it within reach again
+-- (ns.WithinReach).
+
 local function Finish(cast, now, engaged)
     local name = cast.name
     local clean, unclear = false, false -- what counting the unit's effects showed
     local signalled, quiet = false, false -- what the unit's change reports showed
     local blind = false -- a unit the cast may have changed without anyone being told
+    local over -- the units the cast may have gone past: silent, and not known to be within its reach
+    local spoken = false -- the game said of a unit that the cast missed it, or that the unit is immune
     local tally = {} -- how each unit came out, for the report: verdict -> units
     local delay -- how long after the cast a unit's effects were seen to change
     local unheard -- kinds of token that reported nothing, and never have
@@ -2045,6 +2078,10 @@ local function Finish(cast, now, engaged)
             verdict = "out of reach"
         elseif Missed(unit) and not unit.signal then
             missed = true
+        elseif unit.passed and not unit.signal then
+            -- An earlier cast went past it, and nothing has put it within
+            -- reach since: nothing was to be expected there this time.
+            verdict = "out of reach"
         elseif unit.spared and not unit.signal then
             -- Taken to be immune to the spell when it was cast (a totem, or
             -- an enemy the game called immune before): nothing was to be
@@ -2110,7 +2147,12 @@ local function Finish(cast, now, engaged)
             if told and not cast.forced and (silent or unit.trusted) then
                 if silent then
                     verdict = "silent"
-                    quiet = true
+                    if cast.alone and cast.tracked and not unit.near then
+                        over = over or {}
+                        over[#over + 1] = key -- told against the spell only if it was not passed over: see below
+                    else
+                        quiet = true
+                    end
                     if mine then
                         -- Assumed when it was cast, before any report had come in.
                         if rec.sticky then
@@ -2169,6 +2211,7 @@ local function Finish(cast, now, engaged)
             -- spell, only about the unit: it is left out of what the cast
             -- tells of the spell.
             verdict = "immune"
+            spoken = true
             if mine then
                 Drop(key, name) -- taken to land when it was cast, or when the unit changed
             end
@@ -2182,6 +2225,7 @@ local function Finish(cast, now, engaged)
             -- the cast tells of the spell, and the unit's silence is held
             -- against nobody.
             verdict = "missed"
+            spoken = true
             if mine then
                 Drop(key, name) -- taken to land when it was cast
             elseif restarted then
@@ -2203,6 +2247,11 @@ local function Finish(cast, now, engaged)
                 Elsewhere(key, unit.refused)
             end
         end
+        -- The cast showed on the unit, or the game said why it did not: the
+        -- unit is within the spell's reach, whatever went past it before.
+        if cast.reach and (verdict == "changed" or verdict == "missed" or verdict == "immune") then
+            ns.WithinReach(key, cast.reach)
+        end
         -- A cast that showed on a unit taken to be out of its reach: the
         -- spell reaches further than was thought.
         if unit.far and cast.tracked and (verdict == "seen" or (verdict == "changed" and not unit.lost
@@ -2215,6 +2264,19 @@ local function Finish(cast, now, engaged)
         if cast.tracked and cast.kind == "debuff"
             and (verdict == "seen" or (verdict == "changed" and not unit.lost and not unit.refused)) then
             Taken(key, name, now)
+        end
+    end
+
+    if over then
+        if voiced and (signalled or spoken) then
+            -- The cast went past them (see "Passed over").
+            for i = 1, #over do
+                ns.PassedOver(over[i], cast.reach)
+            end
+            tally.silent = tally.silent > #over and tally.silent - #over or nil
+            tally["passed over"] = #over
+        else
+            quiet = true
         end
     end
 
@@ -2258,7 +2320,7 @@ local function Lose(cast, key, unit)
     if not unit.trusted or unit.signal or unit.settled or Answered(unit) or Missed(unit) or not cast.tracked then
         return -- (the game's "immune" or "miss" leaves no doubt to give the benefit of)
     end
-    if unit.spared or (cast.area and (not unit.engaged or unit.far)) then
+    if unit.spared or (cast.area and (not unit.engaged or unit.far or unit.passed)) then
         return -- (nor on an enemy that was out of the spell's reach, or taken to be immune to it)
     end
     local name = cast.name
