@@ -272,6 +272,11 @@ of what would tell being emptied with each pass (every enemy that is looked
 at gets a fresh entry anyway), and the same skill on two buttons being
 listed once (asked twice, it would say the same).
 
+The two "panel:" entries that came with 0.5.41 are for the tooltips of the
+row "On which skills" and of its choice "Only skills you can use right now",
+which name the skills the addon itself hides for want of an enemy to use them
+on (0.5.39 and 0.5.40), not only the ones the game says cannot be used.
+
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
 
@@ -2385,6 +2390,12 @@ MUTATIONS = [
     ('panel: what does not count is said under every skill', 'Options.lua',
      '            and "A skill that is only waiting for rage, mana, energy or its cooldown keeps its icon." or "")',
      '            and "" or "A skill that is only waiting for rage, mana, energy or its cooldown keeps its icon.")'),
+    ('panel: the tooltip of the usable skills does not name a skill with no enemy targeted', 'Options.lua',
+     ' while no enemy is targeted for a skill that goes to one enemy, and while no enemy is "\n            .. "near enough',
+     ' and while no enemy is "\n            .. "near enough'),
+    ('panel: the row of the usable skills says that only the game decides', 'Options.lua',
+     '"Choose whether a skill keeps its icon while you cannot use the skill right now."',
+     '"Choose whether a skill keeps its icon while the game will not let you use the skill."'),
     ('panel: the set in use is not named', 'Options.lua',
      'setName.Tell(set and set.name or "Your own mix of icons")',
      'setName.Tell("Your own mix of icons")'),

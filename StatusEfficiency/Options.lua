@@ -149,9 +149,10 @@ local USABLE_CHOICES = {
         body = "Every skill keeps its icon, even while you cannot use it." },
     { key = "usable", label = "Only skills you can use right now",
         words = "only on skills you can use right now", tip = "Only skills you can use right now",
-        body = "A skill's icon is hidden while the game says you cannot use the skill, for example because you "
-            .. "are out of range or in the wrong stance. Being low on rage, mana or energy does not hide the "
-            .. "icon, and neither does a cooldown." },
+        body = "A skill's icon is hidden while you cannot use the skill: while you are out of range or in the "
+            .. "wrong stance, while no enemy is targeted for a skill that goes to one enemy, and while no enemy is "
+            .. "near enough for a skill that hits every enemy around you. Being low on rage, mana or energy does "
+            .. "not hide the icon, and neither does a cooldown." },
 }
 Options.USABLE_CHOICES = USABLE_CHOICES
 
@@ -1418,8 +1419,8 @@ local function BuildDisplay(view, page)
     end
     view.appear = appear
 
-    RowLabel(page, "On which skills", L.label, -144, labelRoom,
-        "Choose whether a skill keeps its icon while the game will not let you use the skill.")
+    view.usableLabel = RowLabel(page, "On which skills", L.label, -144, labelRoom,
+        "Choose whether a skill keeps its icon while you cannot use the skill right now.")
     local usable = RadioList(page, USABLE_CHOICES, wide)
     usable.frame:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, -143)
     usable.onPick = function(key)

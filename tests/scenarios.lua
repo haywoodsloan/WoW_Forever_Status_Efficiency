@@ -10303,9 +10303,20 @@ panel("picking on which skills the icons appear", function(options)
 
     local title, lines = w:hover(view.usable.buttons.usable)
     eq(title, "Only skills you can use right now")
-    check(lines[1]:find("out of range", 1, true), "each choice explains itself: " .. tostring(lines[1]))
-    check(lines[1]:find("cooldown", 1, true), "and says what does not count")
+    eq(lines[1], "A skill's icon is hidden while you cannot use the skill: while you are out of range or in the "
+        .. "wrong stance, while no enemy is targeted for a skill that goes to one enemy, and while no enemy is near "
+        .. "enough for a skill that hits every enemy around you. Being low on rage, mana or energy does not hide the "
+        .. "icon, and neither does a cooldown.", "each choice explains itself, and says what does not count")
     w:unhover(view.usable.buttons.usable)
+    title, lines = w:hover(view.usable.buttons.always)
+    eq(title, "Every skill")
+    eq(lines[1], "Every skill keeps its icon, even while you cannot use it.")
+    w:unhover(view.usable.buttons.always)
+    title, lines = w:hover(view.usableLabel)
+    eq(title, "On which skills")
+    eq(lines[1], "Choose whether a skill keeps its icon while you cannot use the skill right now.",
+        "the row does not say that only the game decides: the addon also hides a skill with nobody to use it on")
+    w:unhover(view.usableLabel)
 
     w:click(view.enable.frame)
     near(view.usable.frame:GetAlpha(), 0.35, "dimmed while the icons are off")

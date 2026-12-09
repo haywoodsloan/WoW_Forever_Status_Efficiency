@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.40 is an early draft. It loads and draws its icons in the real
+Version 0.5.41 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.40."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.41."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -197,8 +197,9 @@ The **Display** tab is about whether the icons show, and where:
 - **On which skills**: **Every skill**, or **Only skills you can use right now**
   (the default), which leaves a skill bare while you cannot use it: too close
   or too far, in the wrong stance, no enemy targeted for a skill that goes to
-  one, and the like. Being short of rage, mana or
-  energy does not count, and neither does a cooldown.
+  one, no enemy near enough for a skill that hits every enemy around you, and
+  the like. Being short of rage, mana or energy does not count, and neither
+  does a cooldown. The tooltips of the row and of the choice say the same.
 - **Recast early**: an effect can count as gone a little before it runs out,
   so that the icon tells you in time to cast the skill again. **Off** (the
   default) waits until the effect has run out; the other choices are 1, 2 and
