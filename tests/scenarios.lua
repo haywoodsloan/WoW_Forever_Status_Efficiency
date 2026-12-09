@@ -1580,7 +1580,7 @@ test("reports: what an enemy's death taught an earlier version does not earn a s
     end
 
     local w, ns = Play(1)
-    eq(ns.db.version, 3, "the saved settings are brought up to date")
+    eq(ns.db.version, 4, "the saved settings are brought up to date")
     eq(w:icon("ActionButton1"), nil, "the finishing move is without its icon")
     eq(ns.db.learned["Finishing Blow"].casts, 15)
     eq(ns.db.learned["Finishing Blow"].hits, 11, "its count is taken down to short of earning one")
@@ -1603,7 +1603,7 @@ test("reports: what an enemy's death taught an earlier version does not earn a s
     -- Loaded a second time, nothing is taken down again.
     local again = World()
     again:addButton("ActionButton1", 1, REND)
-    local kept = { version = 2, learned = { Rend = { casts = 13, hits = 13 }, ["Finishing Blow"] = { casts = 15, hits = 12 } } }
+    local kept = { version = 4, learned = { Rend = { casts = 13, hits = 13 }, ["Finishing Blow"] = { casts = 15, hits = 12 } } }
     local ns2 = again:load(kept)
     eq(ns2.db.learned.Rend.hits, 13, "counts of this version are left alone")
     eq(ns2.db.learned["Finishing Blow"].hits, 12)
@@ -1919,6 +1919,172 @@ test("reports: a spell nobody took for a status spell earns an icon by what the 
     local list = w:drain()
     check(list:find("Gouge Armor|r puts a debuff that lasts 12 seconds on your target. It has an icon because 6 of your "
         .. "6 casts left an effect behind.", 1, true), "/se list says what it earned its icon by: " .. list)
+    Clean(w)
+end)
+
+test("reports: other players' effects do not earn a skill that leaves nothing an icon while your group fights", function()
+    -- A druid's Wrath, in a party (2026-12-08): the others' effects came and
+    -- went on the enemy all through the fight, two casts of the nuke in three
+    -- were followed by one within its wait, and in a good stretch that was
+    -- enough to earn it an icon. A report does not say whose effect changed.
+    -- So while someone in your group fights near you, reports teach nothing
+    -- about a skill whose icon rests on what was counted of its casts alone:
+    -- neither a change nor silence.
+    local w = World()
+    w:addSpell(905, {
+        name = "Starbolt", harmful = true, range = 30,
+        description = "Hurls a bolt of starlight at the enemy, causing 40 Nature damage.",
+    })
+    w:addSpell(902, {
+        -- Castable on enemies, its tooltip mentions no duration, and it
+        -- earned its icon by what its casts left.
+        name = "Gouge Armor", harmful = true,
+        description = "Tears at the target's armor until it gives way.",
+        effect = { duration = 12 },
+    })
+    w:addSpell(906, {
+        -- Its tooltip names a length, but it leaves nothing.
+        name = "Hollow Strike", harmful = true,
+        description = "Strikes at the enemy's guard. Lasts 10 sec.",
+    })
+    w:addButton("ActionButton1", 1, 905)
+    w:addButton("ActionButton2", 2, 902)
+    w:addButton("ActionButton3", 3, 906)
+    local saved = Proven()
+    saved.learned = { ["Gouge Armor"] = { casts = 8, hits = 8 } }
+    local ns = w:load(saved)
+    local ally = w:addPartyMember("Ally", { engaged = true })
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:enterCombat()
+    w:advance(0.3)
+    eq(ns.GroupState(), "fighting", "the ally fights near you")
+    eq(w:icon("ActionButton1"), nil, "no icon to begin with")
+    eq(w:icon("ActionButton2"), "check", "Gouge Armor earned its icon before")
+
+    for cast = 1, 8 do
+        w:cast(905)
+        w:advance(0.5)
+        w:applyAura(boar, "Curse of the Ally", 10, false) -- the ally's, put on or put on again
+        w:advance(4)
+        eq(w:icon("ActionButton1"), nil, "no icon after cast " .. cast .. ", though the boar's effects changed")
+    end
+    w:cast(905)
+    w:advance(4)
+    local learned = ns.db.learned.Starbolt
+    eq(learned and learned.hits or 0, 0, "the ally's effects are not counted for the skill")
+    eq(learned and learned.casts or 0, 0, "and a cast that changed nothing is not counted against it either")
+    local line = ns.db.report.learning.Starbolt
+    eq(line.casts, 9, "the report counts its casts all the same")
+    eq(line.changed, 8, "and what the boar did after them")
+    eq(line.crowded, 9, "and how many went off while someone in your group was fighting near you")
+
+    -- The same holds for the skill that earned its icon that way: its misses
+    -- are not counted against it while its landings cannot be told apart.
+    for _ = 1, 6 do
+        w:cast(902, { miss = true, word = false })
+        w:advance(4)
+    end
+    eq(ns.db.learned["Gouge Armor"].casts, 8, "six misses in the fight are not counted")
+    eq(ns.db.learned["Gouge Armor"].hits, 8)
+    eq(w:icon("ActionButton2"), "check", "and it keeps its icon")
+
+    -- A skill with an icon from its tooltip is judged as it always was.
+    eq(w:icon("ActionButton3"), "check", "Hollow Strike has its icon from its tooltip")
+    for _ = 1, 3 do
+        w:cast(906)
+        w:advance(4)
+    end
+    eq(ns.db.learned["Hollow Strike"].casts, 3, "its casts are counted in the fight")
+    eq(ns.db.learned["Hollow Strike"].hits, 0)
+    eq(w:icon("ActionButton3"), nil, "and three that left nothing cost it its icon")
+
+    -- The ally leaves the fight: casts teach as they always did.
+    ally.engaged = false
+    w:advance(0.3)
+    eq(ns.GroupState(), "quiet")
+    for _ = 1, 3 do
+        w:cast(905)
+        w:advance(4)
+    end
+    eq(ns.db.learned.Starbolt.casts, 3, "three casts that changed nothing on the boar are counted now")
+    eq(ns.db.learned.Starbolt.hits, 0)
+
+    -- One who joins the fight while a cast waits is fighting alongside you too.
+    w:cast(905)
+    w:advance(0.3)
+    ally.engaged = true
+    w:applyAura(boar, "Curse of the Ally", 10, false)
+    w:advance(4)
+    eq(ns.db.learned.Starbolt.casts, 3, "the cast the ally's effect came after is not counted")
+    eq(ns.db.learned.Starbolt.hits, 0)
+    eq(ns.db.report.learning.Starbolt.crowded, 10)
+
+    -- And one who was fighting as it went off, and is done before its wait is.
+    w:cast(905)
+    w:advance(0.3)
+    w:applyAura(boar, "Curse of the Ally", 10, false)
+    ally.engaged = false
+    w:advance(4)
+    eq(ns.db.learned.Starbolt.casts, 3, "nor the cast the ally's last effect came after")
+    eq(ns.db.learned.Starbolt.hits, 0)
+    eq(ns.db.report.learning.Starbolt.crowded, 11)
+    eq(w:icon("ActionButton1"), nil, "and the skill has no icon")
+    Clean(w)
+
+    -- A client that will not say whether the others are fighting: they may be.
+    w = World({ groupFlags = "secret" })
+    ns = w:load(Proven())
+    w:addPartyMember("Ally", { engaged = true })
+    w:advance(0.3)
+    eq(ns.GroupState(), "unsaid")
+    eq(ns.Crowded(), true, "reports may be about effects of theirs")
+    Clean(w)
+end)
+
+test("reports: what a group's effects taught 0.5.35 does not keep a skill its icon", function()
+    -- Saved by 0.5.35 after the fights of the scenario above: a nuke at 18
+    -- landings of 22 earned its icon on the ally's effects. Its count is taken
+    -- down once, to short of earning one, for every skill whose effect was
+    -- never read by name: which of its landings were someone else's is not
+    -- known. A skill that leaves something gets its icon back from the casts
+    -- that land when nobody fights alongside you.
+    local function Play(version)
+        local w = World()
+        w:addSpell(905, {
+            name = "Starbolt", harmful = true, range = 30,
+            description = "Hurls a bolt of starlight at the enemy, causing 40 Nature damage.",
+        })
+        w:addButton("ActionButton1", 1, 905)
+        w:addButton("ActionButton2", 2, REND)
+        local saved = Proven()
+        saved.version = version
+        saved.learned = {
+            Starbolt = { casts = 22, hits = 18.34 },
+            Rend = { casts = 24, hits = 24, exact = true, duration = 18 },
+        }
+        local ns = w:load(saved)
+        local boar = w:addMob("Boar")
+        w:showPlate(boar)
+        w:target(boar)
+        w:advance(0.3)
+        return w, ns
+    end
+
+    local w, ns = Play(3)
+    eq(ns.db.version, 4, "the saved settings are brought up to date")
+    eq(ns.db.learned.Starbolt.casts, 22)
+    eq(ns.db.learned.Starbolt.hits, 16, "the nuke's count is taken down")
+    eq(w:icon("ActionButton1"), nil, "and it has no icon")
+    eq(ns.db.learned.Rend.hits, 24, "Rend was read by name: its count stands")
+    eq(w:icon("ActionButton2"), "check", "and so does its icon")
+    Clean(w)
+
+    w, ns = Play(4)
+    eq(ns.db.learned.Starbolt.hits, 18.34, "settings saved since are left as they are")
+    eq(w:icon("ActionButton1"), "check")
     Clean(w)
 end)
 
@@ -4494,7 +4660,7 @@ test("nothing is said in chat when the addon loads", function()
         ["Heroic Strike"] = { casts = 9, hits = 8 },
     } })
     w3:advance(2)
-    eq(ns3.db.version, 3, "the settings were brought up to date")
+    eq(ns3.db.version, 4, "the settings were brought up to date")
     eq(w3:drain(), "", "chat after the first login with a new version")
 
     -- The version is there for the asking.
@@ -18054,11 +18220,11 @@ test("charges: the numbers an earlier version took for stacks are dropped when i
     end
     -- Saved by 0.5.19: Retaliation read with twenty-nine charges left.
     local w, ns = Retaliating({ maxStacks = "none" }, Saved(2))
-    eq(ns.db.version, 3)
+    eq(ns.db.version, 4)
     eq(ns.db.learned.Retaliation.stacks, nil, "dropped")
     eq(ns.db.learned.Retaliation.duration, 15, "what else was learned of the skill stays")
     eq(ns.db.learned["Creeping Rot"].stacks, nil, "and so is every other number read: it is read again")
-    eq(ns.db.learned["Creeping Rot"].hits, 5)
+    eq(ns.db.learned["Creeping Rot"].hits, 3, "its landings are taken down as every version before 0.5.36's are")
     eq(Most(ns, RETALIATION), nil)
     w:cast(RETALIATION)
     w:spendCharge(w.player, "Retaliation")

@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.35"
+ns.VERSION = "0.5.36"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -374,6 +374,15 @@ function ns.GroupState()
         state = Members(RAID_TOKENS, state)
     end
     return state
+end
+
+--- True while someone in your party or raid may be putting effects on the
+--- enemies near you: they are in combat close by, or the game will not say
+--- whether they are. A report that an enemy's effects changed may then be
+--- about an effect of theirs.
+function ns.Crowded()
+    local state = ns.GroupState()
+    return state == "fighting" or state == "unsaid"
 end
 
 --------------------------------------------------------------------------------

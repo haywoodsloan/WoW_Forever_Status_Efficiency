@@ -60,7 +60,7 @@ local EMPTY_CASTS = 3
 -- that a spell near the line does not keep losing and regaining it.
 local RESTORE_RATIO = 0.4
 local PROMOTE_CASTS, PROMOTE_RATIO = 6, 0.8 -- an unlikely one that keeps leaving something
-local EARLIER_RATIO = 0.75 -- the most that counts from before 0.3.6 are taken to show: short of earning an icon
+local EARLIER_RATIO = 0.75 -- the most that counts from before 0.5.36 are taken to show: short of earning an icon
 local EVIDENCE_CAP = 40 -- halve the counts past this so old results fade
 -- An effect that lasts no longer than this many seconds is over at once: you
 -- cannot use the skill again much sooner than that, so its icon would show
@@ -830,14 +830,21 @@ function Spells:Evidence(name, hit, kind)
     ns.MarkDirty()
 end
 
---- Takes down what versions before 0.3.6 counted, once, when their saved
---- settings are first loaded. Then a skill used on an enemy that died in that
---- moment counted as having left something there: the dead enemy's effects
---- going looked like one arriving. For a real status spell that only ever
---- erred on the side of keeping its icon, and nothing changes for it here. For
---- a finishing move it could add up to an icon it should not have. So those
---- counts no longer earn an icon by themselves: a skill that nothing else
---- speaks for has to be seen leaving something a few more times.
+--- Takes down what earlier versions counted, once, when their saved settings
+--- are first loaded.
+---
+--- Before 0.3.6, a skill used on an enemy that died in that moment counted
+--- as having left something there: the dead enemy's effects going looked
+--- like one arriving. Before 0.5.36, a change on an enemy within a cast's
+--- wait counted for the cast even while somebody in your group was fighting
+--- near you, whose own effects were as likely to be the change (see
+--- "Someone else's effects" in Tracker.lua): that earned a druid's Wrath an
+--- icon in a party. For a real status spell either only ever erred on the
+--- side of keeping its icon, and nothing changes for it here. For a skill
+--- that leaves nothing it could add up to an icon it should not have. Which
+--- of the counts came that way is not known, so they no longer earn an icon
+--- by themselves: a skill that nothing else speaks for has to be seen
+--- leaving something a few more times.
 function Spells.DiscountEarlier(learned)
     for _, record in pairs(learned) do
         if type(record) == "table" and not record.exact then

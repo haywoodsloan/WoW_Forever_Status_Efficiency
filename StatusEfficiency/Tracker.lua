@@ -1227,7 +1227,8 @@ local function LandsLate(cast, unit, when, fresh)
 end
 
 --- A cast went off.
---- spell = { name, info, tracked, area, duration, forced, wait, sharp, loose, atOnce, learning, most, patient }
+--- spell = { name, info, tracked, area, duration, forced, wait, sharp, loose, atOnce, learning, most, patient,
+---           counted, crowded }
 ---   info      what Spells:Get gave for the spell
 ---   most      how many times over its effect can be on one unit, for one
 ---             that stacks
@@ -1246,6 +1247,10 @@ end
 ---             a spell earns one, or earns back the one it lost
 ---   patient   a cast of it that nothing answers in its frame may still land
 ---             a little later (see "Landing late")
+---   counted   what is counted of its casts is all that decides its icon: it
+---             has none, or it earned one that way
+---   crowded   someone in your group was fighting near you as it went off
+---             (see "Someone else's effects")
 function Tracker:Succeeded(snapshot, spell, now)
     local name = spell.name
     local cast = {
@@ -1254,6 +1259,8 @@ function Tracker:Succeeded(snapshot, spell, now)
         kind = snapshot.kind or "debuff",
         tracked = spell.tracked,
         learning = (not spell.tracked and spell.learning) or nil,
+        counted = spell.counted or nil,
+        crowded = spell.crowded or nil,
         area = spell.area,
         duration = spell.duration,
         most = spell.most,
@@ -2291,7 +2298,23 @@ local function Finish(cast, now, engaged)
     -- enemies nobody reports on has not left nothing. And a change only tells
     -- for a spell on a unit that was still there afterwards: this is what
     -- keeps a finishing move from earning an icon one kill at a time.
-    local reports = cast.kind == "debuff"
+    --
+    -- Someone else's effects. Where somebody in your group is fighting near
+    -- you, effects of theirs come and go on your enemies all through the
+    -- fight, and a report does not say whose effect changed. In play, two
+    -- casts in three of a nuke that leaves nothing (a druid's Wrath, in a
+    -- party) were followed by such a change within its wait, and in a good
+    -- stretch that was enough to earn it an icon. So for a spell whose icon
+    -- rests on what is counted of its casts alone, reports teach nothing
+    -- while that is so, from the cast to the end of its wait. Silence is not
+    -- counted either: counted alone, it would talk a spell that does leave
+    -- something down, as above. What counting your own effects shows still
+    -- counts, whoever else is there. A spell that has its icon for another
+    -- reason goes on being judged as before: reports in its favour only keep
+    -- it from losing an icon it has good grounds for.
+    local crowded = cast.counted and (cast.crowded or ns.Crowded()) or false
+    cast.crowded = crowded or nil -- for the saved report
+    local reports = cast.kind == "debuff" and not crowded
     if cast.hit or (reports and signalled) then
         ns.Spells:Evidence(name, true, cast.kind)
         if not cast.tracked and cast.info and ns.Spells:Tracking(cast.info) then
