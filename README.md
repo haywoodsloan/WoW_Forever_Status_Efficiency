@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.38 is an early draft. It loads and draws its icons in the real
+Version 0.5.39 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.38."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.39."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -123,7 +123,9 @@ ends. You can have it only tell you, or do nothing, with
 A skill you cannot use right now shows no icon either, whatever the icon would
 have said: the target is too close or too far, you are in the wrong stance, the
 skill cannot be used during a fight, and so on. It is the test the game uses to
-grey a button out or turn its key red.
+grey a button out or turn its key red. A skill that hits every enemy around you
+shows no icon while no enemy is near enough for it to hit, also during a fight
+and with an enemy targeted (see [Enemies out of reach](#enemies-out-of-reach)).
 
 Two things do not hide an icon. Being short of rage, mana or energy is one:
 rage comes and goes all through a fight, and an icon that left each time a
@@ -966,8 +968,10 @@ A skill that hits every enemy around you does nothing for one that stands
 further off than it reaches. Such an enemy is left out when the skill is
 judged: it is no reason to cast, and none not to. With every enemy out of
 reach there is nobody to judge the skill on, and its icon is hidden like that
-of any skill that can do nothing right now. (With **Every skill** chosen it
-shows what it would with all of them within reach.)
+of any skill that can do nothing right now. The same goes for a fight with no
+enemy in sight at all, for instance once your last target has died (since
+0.5.39; before, the icon showed the green check there). (With **Every skill**
+chosen it shows what it would with all of them within reach.)
 
 The game does not tell an addon how far away an enemy is. It does say whether
 an enemy is within the range of each of your skills, which is what turns the
@@ -977,10 +981,27 @@ For a warrior: Rend reaches the enemy, so it is within 5 yards. Charge does, so
 it is 8 to 25 yards off. Neither does and Intimidating Shout does not either,
 so it is more than 25 yards off.
 
-An enemy is only left out when that proves it to be further off than the
-skill reaches. How far a skill reaches is read out of its description ("all
-enemies within 10 yards"), and for the well known ones that do not say it
-comes from a list (Thunder Clap: 8 yards). A skill whose reach is not known
+An enemy is left out when that proves it to be further off than the skill
+reaches. Since 0.5.39 it is also left out when the ranges only narrow it down,
+and not far enough: it counts when the skill's reach covers at least half of
+the distances still open. A bear with Maul and Moonfire on the bars that hears
+"Maul cannot reach it, Moonfire can" knows the enemy is 5 to 30 yards off.
+Demoralizing Roar reaches 10 of those yards, well under half, so the enemy is
+left out, and with nobody else near, the roar has no icon. A warrior whose
+Rend cannot reach an enemy and whose Intimidating Shout can knows it is 5 to
+10 yards off, and Thunder Clap's 8 yards cover more than half of that: it
+counts. An enemy that no skill reaching as short a distance as the skill
+itself has said anything about counts as it always did: on bars whose
+shortest range is 30 yards, nothing tells whether an enemy is within 10.
+
+The price is that an enemy just beyond melee range and well inside the
+skill's reach (6 yards off, for a roar of 10) is left out when nothing on the
+bars tells it apart from one 25 yards off. That seldom lasts: an enemy so near
+is usually on its way to you or away from you.
+
+How far a skill reaches is read out of its description ("all enemies within
+10 yards"), from the game's spell data, and for the well known ones that say it
+nowhere from a list (Thunder Clap: 8 yards). A skill whose reach is not known
 leaves nobody out, and an enemy of whom the game says nothing counts as it
 always did.
 
@@ -1009,8 +1030,10 @@ for enemies, and yet it goes no further than your paws. So where no attack
 on the bars has a range, the skills the game calls neither an attack nor a
 help are asked in its place. Most of them hit all around you and say
 nothing. One that does answer is not known to answer about distance, so it
-is only believed once the game has said both yes and no for it in this
-session: a skill that always gets the same answer tells nothing.
+is only believed once the game has said both yes and no for it: a skill that
+always gets the same answer tells nothing. Since 0.5.39 that is kept with
+your settings for the version of the game it was heard on, so the next
+session believes it from its first answer.
 
 **What a cast of the skill itself tells (since 0.5.34).** The ranges of your
 skills only tell apart the distances they happen to have. A druid in bear

@@ -2387,9 +2387,14 @@ end
 -- Rend can reach it (within 5 yards), or Charge can (8 to 25), or neither
 -- can and Intimidating Shout cannot either (beyond 10, so beyond 25).
 --
--- An enemy is only left out when that proves it to be further off than the
--- skill reaches. One that nothing is known of counts as before, and so does
--- every enemy while the skill's own reach is not known (see Spells:Reach).
+-- An enemy is left out when that proves it to be further off than the
+-- skill reaches, and (since 0.5.39) when they speak of it without putting it
+-- near enough: that Maul cannot reach it and Moonfire can is no reason to
+-- think that a roar reaching ten yards would get to it (see Reach.Within).
+-- One that nothing is known of counts as before, and so does every enemy
+-- while the skill's own reach is not known (see Spells:Reach). The icon of
+-- a skill that has nobody left to hit, or no enemy in sight at all in a
+-- fight, is hidden while icons show only on usable skills.
 --
 -- Three things could make such a proof wrong, and each is watched for:
 --
@@ -2411,14 +2416,17 @@ end
 -- attack nor a help are asked in its place. Most of them hit all around
 -- you and say nothing. One that does answer is not known to answer about
 -- distance, so it is only believed once the game has said both yes and no
--- for it in this session: a skill that always gets the same answer tells
--- nothing.
+-- for it: a skill that always gets the same answer tells nothing. Since
+-- 0.5.39 that is kept with the settings (`voices`, by spell id, for the
+-- version of the game it was heard on), so a new session believes it from
+-- the first answer.
 --------------------------------------------------------------------------------
 
 -- What the rest of this file needs of it: Reach.Ask starts a round of asking,
--- Reach.Beyond says whether an enemy is out of a skill's reach, Reach.Leaves
--- keeps count for the saved report, and Reach.nobody holds, by name, the
--- area skills that have every enemy out of their reach in this pass.
+-- Reach.Beyond says whether an enemy is proven out of a skill's reach,
+-- Reach.Within whether it may be within it, Reach.Leaves keeps count for the
+-- saved report, and Reach.nobody holds, by name, the area skills that have
+-- nobody they could hit in this pass.
 local Reach = { nobody = {} }
 
 do
@@ -2431,7 +2439,7 @@ do
     local proven = {} -- range name -> true once it gave two enemies different answers at once: the game heeds whom it is asked about
     local liars = {} -- spell id -> true for a skill that said "out of range" of an enemy inside its range
     local heard = {} -- spell id -> true for a skill the game has answered about: asked before the others of its range
-    local voices = {} -- spell id -> "yes", "no" or "both": what the game has answered for a skill it does not call an attack
+    local voices = {} -- spell id -> "yes", "no" or "both": what the game has answered for a skill it does not call an attack (both: kept in ns.db.voices)
     local reachLo = {} -- unit key -> how many yards off it is at the least, this pass; false when not known
     local reachHi = {} -- unit key -> how many yards off it is at the most, this pass, where that is known
     local reachTell = {} -- unit key -> the shortest range that gave an answer about it that is believed, this pass
@@ -2609,8 +2617,15 @@ do
                 local doubted = false
                 if probe.unsure then
                     local id, word = asked.info.id, answer and "yes" or "no"
+                    local kept = Kept("voices")
+                    if voices[id] == nil and kept[id] == BuildKey() then
+                        voices[id] = "both" -- heard both ways before, on this version of the game
+                    end
                     if voices[id] ~= word then
                         voices[id] = voices[id] and "both" or word
+                        if voices[id] == "both" then
+                            kept[id] = BuildKey()
+                        end
                     end
                     doubted = voices[id] ~= "both"
                 end
@@ -2693,6 +2708,34 @@ do
     function Reach.Beyond(unit, key, reach)
         local lo = FarAtLeast(unit, key)
         return lo and lo >= reach and lo or nil
+    end
+
+    --- Whether a skill that reaches `reach` yards would get to an enemy, as
+    --- far as can be told. True where the ranges of your skills put it that
+    --- near, false where they prove it further off. Where they only narrow it
+    --- down to so many yards either side of that reach, it is true when the
+    --- reach covers at least half of what is left open: 5 to 10 yards off is
+    --- within 8 yards, 5 to 30 yards off is not within 10, and more than 5
+    --- yards off is within nothing. Where none of them that reaches no
+    --- further than the skill says anything of it, it is true: it counts as
+    --- it always did.
+    function Reach.Within(unit, key, reach)
+        local lo = FarAtLeast(unit, key)
+        local hi = reachHi[key] or math.huge
+        if hi <= reach then
+            return true
+        end
+        if not lo then
+            return true -- nothing believed of it
+        end
+        if lo >= reach then
+            return false
+        end
+        local tell = reachTell[key]
+        if not tell or tell > reach then
+            return true -- nothing that reaches no further has spoken of it
+        end
+        return reach * 2 >= lo + hi
     end
 
     --- Keeps in the saved report how often a skill began leaving an enemy out
@@ -3273,7 +3316,9 @@ end
 --- show on skills that cannot do anything right now.
 local function AreaState(info, name, now, calm, most, anyone)
     if fightSize == 0 then
-        return false
+        -- No enemy anywhere near: there is nothing it could hit. Without
+        -- nameplates to go by, the ones next to you cannot be seen.
+        return false, Reach.blind ~= true
     end
     local reach = Spells:Reach(info)
     local full, bare, near = 0, 0, 0 -- of the ones it may get to
@@ -3282,7 +3327,7 @@ local function AreaState(info, name, now, calm, most, anyone)
         local enemy = fight[i]
         local carries = Carries(enemy.unit, enemy.key, name, now, calm, "debuff", most, anyone)
         local wants = carries ~= "all" and not ImmuneTo(enemy.key, name, now)
-        if reach and (Reach.Beyond(enemy.unit, enemy.key, reach) or Reach.Passed(enemy.unit, enemy.key, reach)) then
+        if reach and (not Reach.Within(enemy.unit, enemy.key, reach) or Reach.Passed(enemy.unit, enemy.key, reach)) then
             if carries == "all" then
                 farFull = farFull + 1
             elseif wants then
@@ -3547,9 +3592,9 @@ local function Refresh(now)
                 end
                 game = ns.Game.judged[name]
                 if usableOnly and Reach.nobody[name] then
-                    -- Every enemy stands further off than it reaches: it can
-                    -- do nothing right now, like a skill whose target is out
-                    -- of range.
+                    -- No enemy it could hit: none near enough, or none at
+                    -- all. It can do nothing right now, like a skill whose
+                    -- target is out of range.
                     state = nil
                 end
                 if kind == "buff" then

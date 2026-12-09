@@ -5243,7 +5243,8 @@ test("fight: with nobody to go to, a skill's reach is asked of no one", function
     Clean(w)
 end)
 
-test("fight: set to always, a debuff with nobody to judge it on shows the green check only during a fight", function()
+test("fight: set to always, a skill for one enemy with nobody to judge it on shows the green check only during a "
+    .. "fight, and one that hits all around you shows nothing", function()
     local w = World()
     w:addButton("ActionButton1", 1, REND)
     w:addButton("ActionButton4", 4, CLAP)
@@ -5261,7 +5262,7 @@ test("fight: set to always, a debuff with nobody to judge it on shows the green 
     w:kill(boar)
     w:advance(0.3)
     eq(w:icon("ActionButton1"), "check", "in the middle of a fight")
-    eq(w:icon("ActionButton4"), "check", "and an area debuff with no enemy in sight likewise")
+    eq(w:icon("ActionButton4"), nil, "an area debuff with no enemy in sight has nothing it could hit (0.5.39)")
 
     w:leaveCombat()
     w:advance(0.3)
@@ -16043,7 +16044,7 @@ end)
 -- range of each skill on the bars is, and that is put together.
 --------------------------------------------------------------------------------
 
-local CHARGE, INTIMIDATE, HEX, DUST, SLAM, MAUL = 6178, 5246, 150, 151, 152, 153
+local CHARGE, INTIMIDATE, HEX, DUST, SLAM, MAUL, DART = 6178, 5246, 150, 151, 152, 153, 154
 
 --- A warrior's bars: Thunder Clap (reaches 8 yards around you) and
 --- Demoralizing Shout (10) on the first two buttons, then the skills whose
@@ -16088,6 +16089,11 @@ local function Warband(options)
         -- does not call it a skill for enemies.
         name = "Maul", harmful = false, helpful = false, melee = true,
         description = "Increases the damage of your next melee attack by 18.",
+    })
+    w:addSpell(DART, {
+        -- An attack that reaches fifteen yards and leaves nothing.
+        name = "Throwing Dart", harmful = true, range = 15,
+        description = "Throws a dart at the enemy for 12 damage.",
     })
     local bar = options.bar or { CLAP, DEMO, REND, CHARGE, INTIMIDATE }
     for i = 1, #bar do
@@ -16163,25 +16169,32 @@ test("reach: an enemy that stands further off than a skill reaches is left out w
     Clean(w)
 end)
 
-test("reach: an enemy too far for Rend and too close for Charge is still within Thunder Clap's reach", function()
-    -- With no skill of ten yards on the bars, two skills say "out of range" of an enemy six yards off.
+test("reach: an enemy too far for Rend, with nothing on the bars to say how much further off it is, is left out of "
+    .. "Thunder Clap", function()
+    -- With no skill of ten yards on the bars, two skills say "out of range" of an enemy six yards off: it is too far
+    -- for Rend, and too close for Charge or further off than Charge goes. Nothing tells which (0.5.39).
     local w, ns = Warband({ bar = { CLAP, DEMO, REND, CHARGE } })
     local bandit = Foe(w, "Bandit", 6)
-    local mage = Foe(w, "Bandit Mage", 30) -- too far for both as well, and told apart by nothing
     w:target(bandit)
     w:enterCombat()
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "check", "the bandit is taken to be at least five yards off, which Thunder Clap reaches")
+    eq(w:icon("ActionButton1"), nil, "nothing says the bandit is within eight yards: it could as well be thirty off")
+    eq(w:icon("ActionButton2"), nil, "nor within ten")
+    eq(ns.db.report.reach.left["Thunder Clap"], 1)
+    bandit.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "Rend reaches it now")
     w:cast(CLAP)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "partial", "the mage could be as near as the bandit for all that is known")
-    eq(#mage.auras, 0)
-    eq(ns.db.report.reach.left["Thunder Clap"], nil, "nobody was left out")
+    eq(w:icon("ActionButton1"), "cross")
 
-    -- Charge reaching the mage tells the two apart.
-    mage.distance = 20
+    -- A second enemy, thirty yards off: Rend tells the two apart, and nothing puts the mage within reach.
+    local mage = Foe(w, "Bandit Mage", 30)
     w:advance(0.5)
-    eq(w:icon("ActionButton1"), "cross", "now the mage is known to be out of reach")
+    eq(w:icon("ActionButton1"), "cross", "the mage is left out")
+    eq(#mage.auras, 0)
+    eq(ns.db.report.reach.left["Thunder Clap"], 2)
+    eq(ns.db.report.reach.proven["0-5"], true)
     Clean(w)
 end)
 
@@ -16259,6 +16272,124 @@ test("reach: with every enemy out of reach the icon is hidden, or judged on all 
     w:advance(31)
     eq(w:icon("ActionButton1"), "check", "it ran out")
     eq(ns.db.report.reach.left["Thunder Clap"], 2)
+    Clean(w)
+end)
+
+test("reach: a roar has no icon while its only enemy is beyond your paws, though a spell of thirty yards reaches "
+    .. "it (0.5.39)", function()
+    -- Sloan's bear: Maul says whether an enemy is within reach of your paws, Hex (in Moonfire's place) whether it
+    -- is within thirty yards. An enemy between the two could be anywhere from five to thirty yards off.
+    local w, ns = Warband({ bar = { DEMO, MAUL, HEX } })
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "your paws reach the boar: so does the roar")
+    boar.distance = 20
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "Maul cannot reach it, and nothing puts it within ten yards")
+    eq(ns.db.voices[MAUL], BUILD, "Maul has said yes and no: it is believed from now on, on this version of the game")
+    boar.distance = 4
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "back within reach")
+    w:cast(DEMO)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    boar.distance = 20
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "however the roar went")
+    Clean(w)
+
+    -- The next session believes Maul from its first answer.
+    local w2, ns2 = Warband({ bar = { DEMO, MAUL, HEX }, saved = w.env.StatusEfficiencyDB })
+    local wolf = Foe(w2, "Wolf", 20)
+    w2:target(wolf)
+    w2:enterCombat()
+    w2:advance(0.5)
+    eq(w2:icon("ActionButton1"), nil, "beyond your paws from the start")
+    check(ns2 ~= nil)
+    Clean(w2)
+
+    -- A Maul never heard to say yes is not believed: the wolf counts as it always did.
+    local w3 = Warband({ bar = { DEMO, MAUL, HEX } })
+    local wolf3 = Foe(w3, "Wolf", 20)
+    w3:target(wolf3)
+    w3:enterCombat()
+    w3:advance(0.5)
+    eq(w3:icon("ActionButton1"), "check", "nothing believed puts it further off than ten yards")
+    Clean(w3)
+end)
+
+test("reach: Maul heard both ways on another version of the game is not believed at once (0.5.39)", function()
+    local saved = Seasoned()
+    saved.voices = { [MAUL] = "1.60.1.70999" }
+    local w = Warband({ bar = { DEMO, MAUL, HEX }, saved = saved })
+    local wolf = Foe(w, "Wolf", 20)
+    w:target(wolf)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "an older version's answers say nothing about this one")
+    Clean(w)
+end)
+
+test("reach: in a fight with no enemy in sight, a skill that hits all around you has no icon (0.5.39)", function()
+    local w, ns = Warband()
+    local bandit = Foe(w, "Bandit", 3)
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "Thunder Clap")
+    w:kill(bandit)
+    w:advance(0.5)
+    eq(w.combat, true, "still in the fight")
+    eq(w:icon("ActionButton1"), nil, "nobody left that Thunder Clap could hit")
+    eq(w:icon("ActionButton2"), nil, "nor Demoralizing Shout")
+    eq(w:icon("ActionButton3"), "check", "Rend keeps its icon until the next enemy is picked, as before")
+    w:slash("usable off")
+    w:drain()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "shown on every skill: the green check, as before")
+    check(ns ~= nil)
+    Clean(w)
+end)
+
+test("reach: without nameplates to go by, a skill that hits all around you keeps its icon in a fight with no "
+    .. "enemy in sight", function()
+    local saved = Seasoned()
+    saved.nameplates = "off"
+    local w = Warband({ plates = false, saved = saved })
+    local bandit = w:addMob("Bandit", { distance = 3, engaged = true })
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    w:kill(bandit)
+    w:advance(0.5)
+    eq(w.combat, true)
+    eq(w:icon("ActionButton1"), "check", "the enemies next to you cannot be seen: it shows as before")
+    Clean(w)
+end)
+
+test("reach: a skill for one enemy has no icon while your target is out of its range, in a fight or not", function()
+    local w = Warband()
+    local bandit = w:addMob("Bandit", { distance = 20 })
+    w:showPlate(bandit)
+    w:target(bandit)
+    w:slash("when always")
+    w:drain()
+    w:advance(0.5)
+    eq(w:icon("ActionButton3"), nil, "Rend: the bandit is out of its range")
+    eq(w:icon("ActionButton1"), nil, "Thunder Clap: nobody within eight yards")
+    bandit.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton3"), "check", "within range now")
+    eq(w:icon("ActionButton1"), "check")
+    bandit.distance = 20
+    bandit.engaged = true
+    w:enterCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton3"), nil, "in a fight as well")
+    eq(w:icon("ActionButton1"), nil)
     Clean(w)
 end)
 
@@ -22415,12 +22546,15 @@ end)
 --------------------------------------------------------------------------------
 
 do
-    --- A bear's bars: Demoralizing Shout, which reaches ten yards around you,
-    --- and one skill that reaches as far as your paws. Nothing on them can
-    --- tell that an enemy stands further off than ten yards.
-    local function Bear(options)
+    --- Bars on which nothing tells whether an enemy is within ten yards:
+    --- Demoralizing Shout, which reaches ten yards around you, and Hex, which
+    --- reaches thirty. (A bear's bars used to be the example: Maul, or Rend,
+    --- that reaches as far as your paws. Since 0.5.39 an enemy such a skill
+    --- cannot reach is no longer counted for a shout of ten yards, since
+    --- nothing puts it that near.)
+    local function Untold(options)
         options = options or {}
-        options.bar = options.bar or { DEMO, REND }
+        options.bar = options.bar or { DEMO, HEX }
         return Warband(options)
     end
 
@@ -22428,7 +22562,7 @@ do
     --- its nameplate showing that is fighting somebody else (`busy`: true for
     --- a stranger), so many yards off.
     local function Crowded(options, busy, distance)
-        local w, ns = Bear(options)
+        local w, ns = Untold(options)
         local bandit = Foe(w, "Bandit", 3)
         local wolf = w:addMob("Wolf", { distance = distance or 15, busy = busy == nil and true or busy })
         w:showPlate(wolf)
@@ -22505,7 +22639,7 @@ do
 
     test("your fight: a \"no\" is only believed once the game has said \"yes\" through that kind of unit", function()
         -- The bandit has no nameplate: the only "yes" comes through your target.
-        local w, ns = Bear()
+        local w, ns = Untold()
         local bandit = w:addMob("Bandit", { distance = 3, engaged = true })
         local wolf = w:addMob("Wolf", { distance = 15, busy = true })
         w:showPlate(wolf)
@@ -22524,7 +22658,7 @@ do
     end)
 
     test("your fight: an enemy that someone in your party is fighting is in your fight", function()
-        local w, ns = Bear()
+        local w, ns = Untold()
         local ally = w:addPartyMember("Ally", { engaged = true, distance = 5 })
         local bandit = Foe(w, "Bandit", 3)
         local wolf = w:addMob("Wolf", { distance = 15, busy = ally })
@@ -22557,7 +22691,7 @@ do
     end)
 
     test("your fight: in a raid every enemy in a fight counts, as before", function()
-        local w, ns = Bear({ raid = true })
+        local w, ns = Untold({ raid = true })
         w:addPartyMember("Ally", { engaged = true, distance = 5 })
         local bandit = Foe(w, "Bandit", 3)
         local wolf = w:addMob("Wolf", { distance = 15, busy = true })
@@ -22573,7 +22707,7 @@ do
     end)
 
     test("your fight: another player you are fighting has no such list, and counts", function()
-        local w = Bear()
+        local w = Untold()
         local bandit = Foe(w, "Bandit", 3)
         local rogue = w:addMob("Rogue", { distance = 3, npc = false, busy = true }) -- in a fight: the game says no more
         w:showPlate(rogue)
@@ -22587,7 +22721,7 @@ do
     end)
 
     test("your fight: a creature that keeps no list and has turned on you counts", function()
-        local w = Bear()
+        local w = Untold()
         local bandit = Foe(w, "Bandit", 3)
         local turret = w:addMob("Turret", { distance = 3, busy = true, listless = true })
         turret.target = w.player
@@ -22638,7 +22772,7 @@ do
 
     test("your fight: where the game will not say whether someone in your party is on an enemy's list, the enemy "
         .. "counts", function()
-        local w, ns = Bear({ threat = "group" })
+        local w, ns = Untold({ threat = "group" })
         w:addPartyMember("Ally", { engaged = true, distance = 5 })
         local bandit = Foe(w, "Bandit", 3)
         local wolf = w:addMob("Wolf", { distance = 15, busy = true })
@@ -22654,7 +22788,7 @@ do
     end)
 
     test("your fight: an enemy that the pet of someone in your party is fighting is in your fight", function()
-        local w = Bear()
+        local w = Untold()
         w:addPartyMember("Ally", { engaged = true, distance = 5 })
         local bandit = Foe(w, "Bandit", 3)
         local imp = { guid = "Pet-0-1-2-3-416-0000000002", name = "Imp", hostile = false, npc = true, owned = true,
@@ -22672,7 +22806,7 @@ do
     end)
 
     test("your fight: a creature that keeps no list and has turned on someone in your party counts", function()
-        local w = Bear()
+        local w = Untold()
         local ally = w:addPartyMember("Ally", { engaged = true, distance = 5 })
         local bandit = Foe(w, "Bandit", 3)
         local turret = w:addMob("Turret", { distance = 15, busy = true, listless = true })
@@ -22770,20 +22904,29 @@ end
 --------------------------------------------------------------------------------
 
 do
-    --- A bear's bars (Demoralizing Shout, ten yards around you, and one skill
-    --- that reaches as far as your paws), a bandit three yards off, targeted,
-    --- and a mage twenty yards off, both in your fight. You have hit the
-    --- bandit: the game has been heard to say what attacks do. Not with
-    --- options.wordless.
+    --- Bars that only narrow down how far off an enemy is (Demoralizing
+    --- Shout, ten yards around you, Rend, as far as your paws, and a dart
+    --- that reaches fifteen yards), a bandit three yards off, targeted, and a
+    --- mage twelve yards off, both in your fight, and with the dart on the
+    --- bars an archer forty yards off. Five to fifteen yards off, the mage
+    --- counts for the shout until a cast shows otherwise (half of that is
+    --- within its reach). You have hit the bandit: the game has been heard to
+    --- say what attacks do. Not with options.wordless.
     local function Standoff(options)
         options = options or {}
-        options.bar = options.bar or { DEMO, REND }
+        options.bar = options.bar or { DEMO, REND, DART }
         local w, ns = Warband(options)
         if options.ally then
             w:addPartyMember("Ally", { engaged = true, distance = 5 })
         end
         local bandit = Foe(w, "Bandit", 3)
-        local mage = Foe(w, "Bandit Mage", 20)
+        local mage = Foe(w, "Bandit Mage", 12)
+        for i = 1, #options.bar do
+            if options.bar[i] == DART then
+                -- Too far for the dart: it tells enemies apart, and is believed of them all.
+                Foe(w, "Bandit Archer", 40)
+            end
+        end
         w:target(bandit)
         w:enterCombat()
         w:advance(0.5)
@@ -22832,7 +22975,7 @@ do
         local report = ns.db.report
         eq(report.reach.passed, 1, "marked once")
         eq(report.verdicts["passed over"], 1)
-        eq(report.verdicts["out of reach"], 3, "and found out of reach three more times")
+        eq(report.verdicts["out of reach"], 7, "and found out of reach three more times, and the archer every time")
         check(Last(report.casts):find("changed, out of reach", 1, true), Last(report.casts))
         Clean(w)
     end)
@@ -22884,13 +23027,13 @@ do
         w:cast(DEMO) -- on both: the game is heard to report what changes on them
         w:advance(46)
         eq(ns.db.report.reach.passed, nil)
-        mage.distance = 20
+        mage.distance = 12
         w:advance(0.5)
         eq(w:icon("ActionButton1"), "check", "it ran out on both")
         w:cast(DEMO, { miss = true })
         w:advance(3)
         eq(#bandit.auras, 0)
-        check(Last(ns.db.report.casts):find("missed, passed over; the game said MISS", 1, true),
+        check(Last(ns.db.report.casts):find("missed, passed over, out of reach; the game said MISS", 1, true),
             Last(ns.db.report.casts))
         eq(ns.db.report.reach.passed, 1, "the mage")
         eq(w:icon("ActionButton1"), "check", "the bandit lacks it")
@@ -22940,7 +23083,7 @@ do
         w:advance(0.5)
         w:cast(DEMO) -- on both: the game is heard to report what changes on them
         w:advance(46)
-        mage.distance = 20
+        mage.distance = 12
         w:advance(0.5)
         w:cast(DEMO, SILENT_MISS)
         w:advance(3)
@@ -22983,15 +23126,18 @@ do
 
     test("passed over: a skill that reaches further still counts the enemy a shorter one went past", function()
         -- Thunder Clap reaches eight yards and Demoralizing Shout ten: a mage nine yards off.
-        local w, ns, bandit, mage = Standoff({ bar = { DEMO, REND, CLAP } })
+        local w, ns, bandit, mage = Standoff({ bar = { DEMO, REND, CLAP, DART } })
         mage.distance = 9
         w:advance(0.5)
+        w:cast(DEMO, { hits = { bandit } })
+        w:said(mage, "MISS")
+        w:advance(3)
+        eq(w:icon("ActionButton1"), "partial", "the shout missed the mage")
         w:cast(CLAP)
         w:advance(3)
         eq(#mage.auras, 0)
         eq(w:icon("ActionButton3"), "cross", "Thunder Clap went past the mage")
-        eq(w:icon("ActionButton1"), "check", "that says nothing of Demoralizing Shout, which reaches further")
-        eq(ns.db.report.reach.left["Demoralizing Shout"], nil, "the mage is not left out of that one")
+        eq(w:icon("ActionButton1"), "partial", "that says nothing of Demoralizing Shout, which reaches further")
         w:cast(DEMO)
         w:advance(3)
         eq(#mage.auras, 1)
@@ -23016,7 +23162,7 @@ do
         eq(#bandit.auras, 1)
         eq(#mage.auras, 0)
         eq(report.reach.passed, 1, "not marked a second time")
-        eq(report.verdicts["out of reach"], 1)
+        eq(report.verdicts["out of reach"], 3, "the mage this time, and the archer both times")
         eq(w:icon("ActionButton1"), "cross")
         Clean(w)
     end)
@@ -23041,7 +23187,7 @@ do
     test("passed over: an enemy known as the one the game picks for you, where no nameplates are shown", function()
         local saved = Seasoned()
         saved.nameplates = "off"
-        local w, ns = Warband({ bar = { DEMO, REND }, plates = false, saved = saved })
+        local w, ns = Warband({ bar = { DEMO, REND, DART }, plates = false, saved = saved })
         local bandit = Foe(w, "Bandit", 3)
         local mage = Foe(w, "Bandit Mage", 4)
         w:target(bandit)
@@ -23056,7 +23202,7 @@ do
         eq(#mage.auras, 0)
 
         -- Twenty yards off: passed over.
-        mage.distance = 20
+        mage.distance = 12
         w:advance(0.5)
         w:cast(DEMO)
         w:advance(3)
@@ -23087,7 +23233,7 @@ do
     test("passed over: a skill whose reach is not known goes past nobody", function()
         local saved = Proven()
         saved.learned = { ["Dust Cloud"] = { casts = 12, hits = 12 } }
-        local w, ns, bandit = Standoff({ bar = { DUST, REND }, saved = saved })
+        local w, ns, bandit = Standoff({ bar = { DUST, REND, DART }, saved = saved })
         w:cast(DUST, { hits = { bandit } })
         w:advance(3)
         eq((ns.db.report.reach or {}).passed, nil)
@@ -23099,7 +23245,7 @@ do
         function()
         local saved = Proven()
         saved.learned = { ["Dust Cloud"] = { casts = 12, hits = 12 } }
-        local w, ns, bandit, mage = Standoff({ bar = { DEMO, REND, DUST }, saved = saved })
+        local w, ns, bandit, mage = Standoff({ bar = { DEMO, REND, DUST, DART }, saved = saved })
         w:cast(DEMO)
         w:advance(3)
         eq(ns.db.report.reach.passed, 1)
@@ -23113,7 +23259,7 @@ do
 
     test("passed over: a skill that has no icon yet goes past nobody", function()
         -- Nothing says yet that Ground Slam leaves an effect on every enemy it reaches.
-        local w, ns = Warband({ bar = { DEMO, REND, SLAM }, saved = Proven() })
+        local w, ns = Warband({ bar = { DEMO, REND, SLAM, DART }, saved = Proven() })
         local bandit = Foe(w, "Bandit", 3)
         local mage = Foe(w, "Bandit Mage", 4)
         w:target(bandit)
@@ -23123,7 +23269,7 @@ do
         w:advance(0.5)
         w:cast(DEMO) -- on both: the game is heard to report what changes on them
         w:advance(3)
-        mage.distance = 20
+        mage.distance = 12
         w:advance(0.5)
         eq(w:icon("ActionButton3"), nil, "no icon yet")
         w:cast(SLAM)
@@ -23142,7 +23288,7 @@ do
         w:advance(0.5)
         w:cast(DEMO) -- on both: the game is heard to report what changes on them
         w:advance(46)
-        mage.distance = 20
+        mage.distance = 12
         bandit.immune = { ["Demoralizing Shout"] = true }
         w:advance(0.5)
         w:cast(DEMO)
@@ -23174,7 +23320,7 @@ do
         w:advance(0.5)
         w:cast(DEMO) -- on both: the game is heard to report what changes on them
         w:advance(46)
-        bandit.distance, mage.distance = 7, 20 -- both further off than your paws reach
+        bandit.distance, mage.distance = 7, 12 -- both further off than your paws reach
         w:advance(0.5)
         w:cast(DEMO, SILENT_MISS)
         w:advance(3)
@@ -23239,7 +23385,7 @@ do
         w:advance(0.5)
         w:cast(DEMO) -- on both: the game is heard to report what changes on them
         w:advance(46)
-        mage.distance = 20
+        mage.distance = 12
         w:advance(0.5)
         w:cast(DEMO)
         w:advance(3)
@@ -23296,7 +23442,7 @@ do
         w:advance(0.5)
         w:cast(DEMO)
         w:advance(46)
-        mage.distance = 20
+        mage.distance = 12
         w:setRange(2, false, bandit.plate) -- (the answer about your target, given for the bandit)
         w:advance(0.5)
         eq(ns.db.report.reach.proven["0-5"], nil, "the skill has not told two enemies apart")
@@ -23387,7 +23533,7 @@ do
         w:advance(0.5)
         w:cast(DEMO)
         w:advance(46)
-        mage.distance = 20
+        mage.distance = 12
         w:advance(0.5)
         w:cast(DEMO)
         w:advance(3)
