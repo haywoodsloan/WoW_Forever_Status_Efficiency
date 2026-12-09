@@ -831,7 +831,7 @@ local function Journal()
         verdicts = {}, -- how casts made with details hidden came out, by verdict
         spells = {}, -- what the client says about the spells that were cast, with or without an icon
         casts = {}, -- the last casts of spells with an icon, one line each
-        learning = {}, -- casts of spells without one, by name: { casts, changed, crowded }
+        learning = {}, -- casts of spells without one, by name: { casts, changed, crowded, framed }
         -- Changes that came too late for a cast that is held to the moment it
         -- was announced in, and that had shown nothing: one line each.
         late = {},
@@ -1248,6 +1248,9 @@ function ns.Note(cast, tally, delay, unheard, said)
         if cast.crowded then
             -- Taught nothing: someone in your group was fighting near you.
             line.crowded = (line.crowded or 0) + 1
+        elseif cast.framed then
+            -- Judged by the frame of its cast, for the same reason.
+            line.framed = (line.framed or 0) + 1
         end
         return
     end
@@ -3738,6 +3741,22 @@ local function Landed(unit, castID, spellID, mustBeSent)
     end
     snapshot.hidden = ns.AurasSecret()
     local wait, sharp = Spells:Wait(info)
+    local atOnce = Spells:AtOnce(info)
+    -- Whether what is counted of its casts is all that decides its icon: it
+    -- has none, or it earned one that way. And whether someone in your group
+    -- was fighting near you as it went off. Then a change on the enemy after
+    -- the cast may well be theirs, so a skill that shows the moment it lands
+    -- is judged by the frame of its cast alone, and any other learns nothing
+    -- from the cast (see "Someone else's effects" in Tracker.lua).
+    local counted = (not tracked or source == "learned") or nil
+    local crowded = ns.Crowded() or nil
+    local framed
+    if counted and crowded and atOnce then
+        framed = true
+        if wait > Spells.WAIT_PROMPT then
+            wait = Spells.WAIT_INSTANT -- not timed yet: where every such skill was seen to show
+        end
+    end
     Tracker:Succeeded(snapshot, {
         name = info.name,
         info = info,
@@ -3749,7 +3768,7 @@ local function Landed(unit, castID, spellID, mustBeSent)
         wait = wait,
         sharp = sharp,
         loose = Spells:ShowsLate(info.name),
-        atOnce = Spells:AtOnce(info),
+        atOnce = atOnce,
         -- A cast the game neither shows nor says anything of in its frame
         -- may still land a little later: one at a single enemy, which went
         -- off within reach of it, and one at every enemy near you while
@@ -3758,12 +3777,9 @@ local function Landed(unit, castID, spellID, mustBeSent)
         -- A spell with no icon is listened for all the same. Only a debuff:
         -- reports say too little about your own effects to learn a buff from.
         learning = not tracked and kind == "debuff",
-        -- Whether what is counted of its casts is all that decides its icon:
-        -- it has none, or it earned one that way. And whether someone in
-        -- your group was fighting near you as it went off. Reports then teach
-        -- nothing about it (see "Someone else's effects" in Tracker.lua).
-        counted = (not tracked or source == "learned") or nil,
-        crowded = ns.Crowded() or nil,
+        counted = counted,
+        crowded = crowded,
+        framed = framed,
     }, now)
     -- A change reported just before the cast was announced is the cast's doing.
     PassOnChanges(now)

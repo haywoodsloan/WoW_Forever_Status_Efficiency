@@ -1228,7 +1228,7 @@ end
 
 --- A cast went off.
 --- spell = { name, info, tracked, area, duration, forced, wait, sharp, loose, atOnce, learning, most, patient,
----           counted, crowded }
+---           counted, crowded, framed }
 ---   info      what Spells:Get gave for the spell
 ---   most      how many times over its effect can be on one unit, for one
 ---             that stacks
@@ -1251,6 +1251,8 @@ end
 ---             has none, or it earned one that way
 ---   crowded   someone in your group was fighting near you as it went off
 ---             (see "Someone else's effects")
+---   framed    for that reason it is judged by the frame of its cast alone:
+---             `wait` is that short
 function Tracker:Succeeded(snapshot, spell, now)
     local name = spell.name
     local cast = {
@@ -1334,12 +1336,13 @@ function Tracker:Succeeded(snapshot, spell, now)
     if cast.trusted and spell.wait then
         -- Judged by reports alone: wait as long as this spell is known to take.
         cast.ends = now + spell.wait
-        if spell.sharp then
+        if spell.sharp or spell.framed then
             -- And one that shows in the frame of its cast is not looked for
             -- any longer before the cast was announced than after it (and a
             -- hair, so that a time that was added up does not fall outside).
             cast.from = max(cast.from, now - spell.wait - SLACK)
-            if spell.tracked then
+            cast.framed = spell.framed or nil
+            if spell.sharp and spell.tracked and not spell.framed then
                 echoes[#echoes + 1] = { cast = cast, till = now + ECHO }
                 if spell.patient then
                     cast.till = now + ECHO -- see "Landing late"
@@ -2304,17 +2307,31 @@ local function Finish(cast, now, engaged)
     -- fight, and a report does not say whose effect changed. In play, two
     -- casts in three of a nuke that leaves nothing (a druid's Wrath, in a
     -- party) were followed by such a change within its wait, and in a good
-    -- stretch that was enough to earn it an icon. So for a spell whose icon
-    -- rests on what is counted of its casts alone, reports teach nothing
-    -- while that is so, from the cast to the end of its wait. Silence is not
-    -- counted either: counted alone, it would talk a spell that does leave
-    -- something down, as above. What counting your own effects shows still
-    -- counts, whoever else is there. A spell that has its icon for another
-    -- reason goes on being judged as before: reports in its favour only keep
-    -- it from losing an icon it has good grounds for.
+    -- stretch that was enough to earn it an icon. But an effect of yours
+    -- shows in the very frame the cast is announced, for every skill used at
+    -- arm's length and for a spell that does not fly, and theirs fall in
+    -- that one frame only now and then: about three times in a hundred in
+    -- that party. So for a spell whose icon rests on what is counted of its
+    -- casts alone, from the cast to the end of its wait:
+    --
+    --   * one that shows the moment it lands (Spells:AtOnce) is waited for
+    --     that frame and no longer (`framed`, see Core.lua), and judged by
+    --     it like any other cast: a change there counts for it, and none
+    --     counts against it;
+    --   * any other, such as one that flies, learns nothing from reports.
+    --     Silence is not counted either: counted alone, it would talk a
+    --     spell that does leave something down, as above. How soon its
+    --     first change came is still kept, which is how a spell cast from
+    --     afar is found to show at once.
+    --
+    -- What counting your own effects shows still counts, whoever else is
+    -- there. A spell that has its icon for another reason goes on being
+    -- judged as before: reports in its favour only keep it from losing an
+    -- icon it has good grounds for.
     local crowded = cast.counted and (cast.crowded or ns.Crowded()) or false
-    cast.crowded = crowded or nil -- for the saved report
-    local reports = cast.kind == "debuff" and not crowded
+    local blinded = crowded and not cast.framed
+    cast.crowded = blinded or nil -- for the saved report
+    local reports = cast.kind == "debuff" and not blinded
     if cast.hit or (reports and signalled) then
         ns.Spells:Evidence(name, true, cast.kind)
         if not cast.tracked and cast.info and ns.Spells:Tracking(cast.info) then

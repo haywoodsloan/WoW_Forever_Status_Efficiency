@@ -1928,30 +1928,32 @@ test("reports: other players' effects do not earn a skill that leaves nothing an
     -- were followed by one within its wait, and in a good stretch that was
     -- enough to earn it an icon. A report does not say whose effect changed.
     -- So while someone in your group fights near you, reports teach nothing
-    -- about a skill whose icon rests on what was counted of its casts alone:
-    -- neither a change nor silence.
+    -- about a skill whose icon rests on what was counted of its casts alone,
+    -- unless it shows the moment it lands (the next scenario): neither a
+    -- change nor silence. Wrath flies to its target, and is not known to
+    -- show at once.
     local w = World()
     w:addSpell(905, {
         name = "Starbolt", harmful = true, range = 30,
         description = "Hurls a bolt of starlight at the enemy, causing 40 Nature damage.",
     })
     w:addSpell(902, {
-        -- Castable on enemies, its tooltip mentions no duration, and it
-        -- earned its icon by what its casts left.
-        name = "Gouge Armor", harmful = true,
-        description = "Tears at the target's armor until it gives way.",
+        -- Cast from afar, its tooltip mentions no duration, and it earned its
+        -- icon by what its casts left. It is not known to show at once.
+        name = "Searing Bolt", harmful = true, range = 30,
+        description = "Hurls a searing bolt at the enemy.",
         effect = { duration = 12 },
     })
     w:addSpell(906, {
-        -- Its tooltip names a length, but it leaves nothing.
-        name = "Hollow Strike", harmful = true,
+        -- Cast from afar, its tooltip names a length, but it leaves nothing.
+        name = "Hollow Strike", harmful = true, range = 30,
         description = "Strikes at the enemy's guard. Lasts 10 sec.",
     })
     w:addButton("ActionButton1", 1, 905)
     w:addButton("ActionButton2", 2, 902)
     w:addButton("ActionButton3", 3, 906)
     local saved = Proven()
-    saved.learned = { ["Gouge Armor"] = { casts = 8, hits = 8 } }
+    saved.learned = { ["Searing Bolt"] = { casts = 8, hits = 8 } }
     local ns = w:load(saved)
     local ally = w:addPartyMember("Ally", { engaged = true })
     local boar = w:addMob("Boar")
@@ -1962,7 +1964,7 @@ test("reports: other players' effects do not earn a skill that leaves nothing an
     w:advance(0.3)
     eq(ns.GroupState(), "fighting", "the ally fights near you")
     eq(w:icon("ActionButton1"), nil, "no icon to begin with")
-    eq(w:icon("ActionButton2"), "check", "Gouge Armor earned its icon before")
+    eq(w:icon("ActionButton2"), "check", "Searing Bolt earned its icon before")
 
     for cast = 1, 8 do
         w:cast(905)
@@ -1981,14 +1983,15 @@ test("reports: other players' effects do not earn a skill that leaves nothing an
     eq(line.changed, 8, "and what the boar did after them")
     eq(line.crowded, 9, "and how many went off while someone in your group was fighting near you")
 
-    -- The same holds for the skill that earned its icon that way: its misses
-    -- are not counted against it while its landings cannot be told apart.
+    -- The same holds for a skill that earned its icon that way and is not
+    -- known to show at once: its misses are not counted against it while its
+    -- landings cannot be told apart.
     for _ = 1, 6 do
         w:cast(902, { miss = true, word = false })
         w:advance(4)
     end
-    eq(ns.db.learned["Gouge Armor"].casts, 8, "six misses in the fight are not counted")
-    eq(ns.db.learned["Gouge Armor"].hits, 8)
+    eq(ns.db.learned["Searing Bolt"].casts, 8, "six misses in the fight are not counted")
+    eq(ns.db.learned["Searing Bolt"].hits, 8)
     eq(w:icon("ActionButton2"), "check", "and it keeps its icon")
 
     -- A skill with an icon from its tooltip is judged as it always was.
@@ -2041,6 +2044,141 @@ test("reports: other players' effects do not earn a skill that leaves nothing an
     w:advance(0.3)
     eq(ns.GroupState(), "unsaid")
     eq(ns.Crowded(), true, "reports may be about effects of theirs")
+    Clean(w)
+end)
+
+test("reports: while your group fights, a skill that lands the moment it is used is judged by that moment", function()
+    -- Sloan, 2026-12-09, of the rule above: "Surely we can do better than
+    -- this?" An effect of yours shows on the enemy in the very frame your
+    -- cast is announced, for every skill used at arm's length and for a
+    -- spell that does not fly. The others' effects fall in that one frame
+    -- only now and then (about three times in a hundred in the party Wrath
+    -- was used in). So while they fight alongside you, such a skill is
+    -- judged by that frame alone: a change there counts for it, none counts
+    -- against it, and what comes after the frame says nothing.
+    local w = World()
+    w:addSpell(902, {
+        name = "Gouge Armor", harmful = true, range = 5,
+        description = "Tears at the target's armor until it gives way.",
+        effect = { duration = 12 },
+    })
+    w:addSpell(907, {
+        name = "Pommel Strike", harmful = true, range = 5,
+        description = "Strikes the enemy with the pommel of your weapon for 30 damage.",
+    })
+    w:addSpell(908, {
+        -- Cast from afar, and it does not fly: it shows at once.
+        name = "Starbrand", harmful = true, range = 30,
+        description = "Brands the enemy with starlight.",
+        effect = { duration = 12 },
+    })
+    w:addButton("ActionButton1", 1, 902)
+    w:addButton("ActionButton2", 2, 907)
+    w:addButton("ActionButton3", 3, 908)
+    local ns = w:load(Proven())
+    w:addPartyMember("Ally", { engaged = true })
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:enterCombat()
+    w:advance(0.3)
+    eq(ns.Crowded(), true, "the ally fights near you")
+    w:applyAura(boar, "Curse of the Ally", 10, false) -- the game is heard reporting on the boar
+    w:advance(1)
+
+    for cast = 1, 6 do
+        eq(w:icon("ActionButton1"), nil, "Gouge Armor has no icon before cast " .. cast)
+        w:cast(907)
+        w:advance(0.5)
+        w:applyAura(boar, "Curse of the Ally", 10, false) -- the ally's, in the wait
+        w:advance(2)
+        w:cast(902)
+        w:advance(0.5)
+        w:applyAura(boar, "Curse of the Ally", 10, false)
+        w:advance(2)
+    end
+    eq(ns.db.learned["Gouge Armor"].casts, 6, "Gouge Armor's casts are counted in the group's fight")
+    eq(ns.db.learned["Gouge Armor"].hits, 6, "each showed in the frame of its cast")
+    eq(w:icon("ActionButton1"), "cross", "and it has earned its icon there")
+
+    -- Now that it has its icon, a miss the game says nothing of is not
+    -- given a moment longer to land late: the change that comes a moment
+    -- after its frame is the ally's.
+    w:cast(902, { miss = true }) -- the game says "Miss": that is not counted, and it is heard to say such words
+    w:advance(2.5)
+    eq(ns.db.learned["Gouge Armor"].casts, 6, "a miss the game named is the cast's story, not the skill's")
+    w:cast(902, { miss = true, word = false })
+    w:advance(0.3)
+    w:applyAura(boar, "Curse of the Ally", 10, false)
+    w:advance(2.5)
+    eq(ns.db.learned["Gouge Armor"].casts, 7, "the miss is counted")
+    eq(ns.db.learned["Gouge Armor"].hits, 6, "as a miss")
+    eq(ns.db.learned["Pommel Strike"].casts, 6, "Pommel Strike's are counted too")
+    eq(ns.db.learned["Pommel Strike"].hits, 0, "the ally's effects came after the frame: they say nothing")
+    eq(w:icon("ActionButton2"), nil, "so it has no icon")
+
+    -- Now and then the ally's effect falls in the very frame. That costs
+    -- little: one cast in seven.
+    w:cast(907)
+    w:applyAura(boar, "Curse of the Ally", 10, false)
+    w:advance(2.5)
+    eq(ns.db.learned["Pommel Strike"].casts, 7)
+    eq(ns.db.learned["Pommel Strike"].hits, 1, "taken for the strike landing")
+    eq(w:icon("ActionButton2"), nil, "and far short of an icon")
+    local line = ns.db.report.learning["Pommel Strike"]
+    eq(line.framed, 7, "the report counts the casts judged by their frame")
+    eq(line.crowded, nil, "and none taught nothing")
+
+    -- A spell from afar is not known to show at once until it has: its first
+    -- casts teach only how soon it shows, and from then on it is judged by
+    -- its frame like the others.
+    for cast = 1, 9 do
+        eq(w:icon("ActionButton3"), nil, "Starbrand has no icon before cast " .. cast)
+        w:cast(908)
+        w:advance(0.5)
+        w:applyAura(boar, "Curse of the Ally", 10, false)
+        w:advance(2.6)
+        local counted = ns.db.learned.Starbrand and ns.db.learned.Starbrand.casts or 0
+        eq(counted, math.max(0, cast - 3), "casts of Starbrand counted after cast " .. cast)
+    end
+    eq(ns.db.learned.Starbrand.hits, 6)
+    eq(w:icon("ActionButton3"), "cross", "six in six, each in its frame: it has its icon")
+    line = ns.db.report.learning.Starbrand
+    eq(line.crowded, 3, "three casts taught nothing but how soon it shows")
+    eq(line.framed, 6)
+    Clean(w)
+
+    -- One that has shown a moment after its cast about as often as in the
+    -- very frame is given that moment.
+    w = World()
+    w:addSpell(909, {
+        name = "Crushing Grip", harmful = true, range = 5,
+        description = "Grips the enemy's arm.",
+        effect = { duration = 12 },
+    })
+    w:addButton("ActionButton1", 1, 909)
+    local saved = Proven()
+    saved.learned = { ["Crushing Grip"] = { casts = 0, hits = 0, prompt = 6, tardy = 0, instant = 4, lag = 0.1, timed = 3 } }
+    ns = w:load(saved)
+    w:addPartyMember("Ally", { engaged = true })
+    boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    w:enterCombat()
+    w:applyAura(boar, "Curse of the Ally", 10, false)
+    w:advance(1)
+    eq(Wait(ns, 909), 0.25, "a quarter of a second")
+    for cast = 1, 6 do
+        w:cast(909, { travel = cast % 2 == 1 and 0.1 or 0 })
+        w:advance(0.5)
+        w:applyAura(boar, "Curse of the Ally", 10, false)
+        w:advance(2)
+    end
+    eq(ns.db.learned["Crushing Grip"].casts, 6)
+    eq(ns.db.learned["Crushing Grip"].hits, 6, "each showed in its frame or a tenth of a second after it")
+    eq(w:icon("ActionButton1"), "cross")
     Clean(w)
 end)
 

@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.36 is an early draft. It loads and draws its icons in the real
+Version 0.5.37 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.36."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.37."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -433,15 +433,25 @@ A spell on your bars is treated as a status effect when, strongest first:
    tooltip, no effect read by name) has to be seen leaving something a few
    more times before it gets an icon.
 
-   While someone in your party or raid is fighting near you, such reports
-   count for nothing here (since 0.5.36): their effects come and go on your
-   enemies all through the fight, and a report does not say whose effect it
-   was. In a party a druid's Wrath, which leaves no effect, was followed by
-   one of theirs in two casts of three, and that once earned it an icon. So
-   from the cast to the end of its wait, a cast of a skill that has no icon,
-   or earned its icon this way, is counted neither for nor against it. A
-   skill with an icon for any other reason is judged as before. What 0.5.35
-   and earlier counted is taken down once, the same way as above.
+   While someone in your party or raid is fighting near you, their effects
+   come and go on your enemies all through the fight, and a report does not
+   say whose effect it was. In a party a druid's Wrath, which leaves no
+   effect, was followed by one of theirs in two casts of three, and that
+   once earned it an icon (0.5.35). But your own effect shows in the very
+   frame your cast is announced, for every skill used at arm's length and
+   for a spell that does not fly, and theirs fall in that one frame only now
+   and then (about three times in a hundred in that party). So for a skill
+   that has no icon, or earned its icon this way (since 0.5.37):
+
+   - one that shows the moment it lands is judged in a group's fight by that
+     frame alone: a change there counts for it, none counts against it, and
+     what comes after says nothing. A spell cast from afar is taken for one
+     once its first casts have shown in their frame;
+   - any other, such as one that flies to its target, is counted neither for
+     nor against in such a fight (0.5.36 did this for every skill).
+
+   A skill with an icon for any other reason is judged as before. What
+   0.5.35 and earlier counted is taken down once, the same way as above.
 
 Whether a spell is a debuff or a buff follows from the same facts. Seeing wins:
 a spell whose buff has been read off you is a buff, even an attack that leaves

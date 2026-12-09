@@ -1881,6 +1881,8 @@ local LATE_SEEN, LATE_SHARE = 3, 0.5 -- how many landings, and how few of them i
 local PROMPT_CAP = 20 -- halve the counts past this so old results fade
 
 Spells.WAIT_MAX = WAIT_MAX
+Spells.WAIT_PROMPT = WAIT_PROMPT
+Spells.WAIT_INSTANT = WAIT_INSTANT
 
 --- How long to wait for a cast of this spell to change the effects on its
 --- target before deciding that it left nothing there. The second value is
