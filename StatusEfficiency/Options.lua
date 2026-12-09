@@ -2023,6 +2023,11 @@ local WHY = {
         debuff = "It has an icon because the addon has seen its debuff on an enemy.",
         buff = "It has an icon because the addon has seen its buff on you.",
     },
+    data = {
+        debuff = "It has an icon because the game's spell data says it leaves a debuff on enemies.",
+        buff = "It has an icon because the game's spell data says it leaves a buff.",
+    },
+    nothing = "It has no icon because the game's spell data says it leaves no buff or debuff behind.",
     ["built-in"] = "It has an icon because it is a well-known debuff that hits every enemy around you.",
     tooltip = {
         debuff = "It has an icon because its tooltip describes a debuff that lasts for a while.",
@@ -2040,6 +2045,7 @@ local DURATION_WHY = {
     you = "You set this yourself.",
     seen = "The addon saw the effect last this long.",
     tooltip = "The addon read this from the skill's tooltip.",
+    data = "The addon read this from the game's spell data.",
     guess = "The addon is guessing until it sees the effect.",
 }
 

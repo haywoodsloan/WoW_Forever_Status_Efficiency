@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.37 is an early draft. It loads and draws its icons in the real
+Version 0.5.38 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.37."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.38."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -405,21 +405,28 @@ line saying so (since 0.5.17; it used to print the whole list of commands).
 
 ### Which spells get an icon
 
-WoW Forever has its own class design, so the addon carries no table of spells.
 A spell on your bars is treated as a status effect when, strongest first:
 
 1. you said so with `/se track`, `/se buff` or `/se debuff` (or said the
    opposite with `/se ignore`);
 2. the addon has read an effect of yours with the spell's own name: a debuff
    off an enemy, or a buff off you;
-3. its tooltip says how long an effect lasts and the game says where it can
+3. WoW Forever's own spell data says it leaves an effect behind (since
+   0.5.38, see [The game's own spell data](#the-games-own-spell-data)). Such a
+   skill has its icon from the start, before its first cast. Where the data
+   says a skill leaves nothing behind (Wrath, Heroic Strike, Cleave, Overpower,
+   Maul), it gets no icon, whatever its tooltip says or its casts seem to do.
+   Casting a skill the data gives an icon must not have kept leaving nothing
+   behind, as in point 4. Skills the data does not know are judged by points
+   4 and 5;
+4. its tooltip says how long an effect lasts and the game says where it can
    land: on enemies (a debuff), or on friends or only on yourself (a buff). A
    time that is something else does not count: how soon the skill has to be
    used ("can only be used within 20 sec after you kill an enemy"), how often
    an effect ticks, a cooldown, how long an interrupted spell stays locked. A
    few well known area debuffs (Thunder Clap, Frost Nova and the like) count
    too. Casting it must not have kept leaving nothing behind;
-4. casting it has repeatedly been followed by a new effect of yours: six
+5. casting it has repeatedly been followed by a new effect of yours: six
    casts or more, and at least four in five of them. In combat, where the
    addon cannot see whose effect it was, a change the enemy reports right
    after the cast counts, as long as the enemy is still there afterwards. One
@@ -453,11 +460,13 @@ A spell on your bars is treated as a status effect when, strongest first:
    A skill with an icon for any other reason is judged as before. What
    0.5.35 and earlier counted is taken down once, the same way as above.
 
-Whether a spell is a debuff or a buff follows from the same facts. Seeing wins:
-a spell whose buff has been read off you is a buff, even an attack that leaves
-its effect on you rather than on its target. Otherwise a spell you can cast on
-enemies is a debuff, and one you cast on friends or only on yourself is a buff.
-`/se buff` and `/se debuff` overrule all of it.
+Whether a spell is a debuff or a buff follows from the same facts. The game's
+spell data comes first where it knows the skill: it says where the effect
+goes, so an attack that leaves its effect on you rather than on its target is
+a buff from the start. Otherwise seeing wins: a spell whose buff has been read
+off you is a buff. Failing that, a spell you can cast on enemies is a debuff,
+and one you cast on friends or only on yourself is a buff. `/se buff` and
+`/se debuff` overrule all of it.
 
 Passive spells never get an icon. `/se list` shows the verdict for every spell
 on your bars.
@@ -466,13 +475,56 @@ A spell whose effect is over at once gets no icon either (since 0.5.17): one
 that lasts 2 seconds or less, such as a stun of one second. You can hardly use
 the skill again before the effect is gone, so its icon would show the green
 check nearly all the time and tell you nothing. How long the effect lasts is
-what was read off a unit, or else what the tooltip says. `/se list` and the
+what was read off a unit, or else what the tooltip says, or else what the
+game's spell data says (Charge's stun, for one). `/se list` and the
 Skills tab say "It has no icon because its effect only lasts 1 second, too
 short for an icon to help." **Always** (`/se track`) gives such a spell its icon
 all the same, and a spell whose effect you gave a length of your own (the
 **Lasts** box, `/se duration`) is never left out for this. The effect itself
 is still followed, as it was before: when it ends, the addon knows that change
 on the enemy for what it is and does not take it for another skill landing.
+
+### The game's own spell data
+
+Since 0.5.38 the addon carries what WoW Forever's own spell tables say about
+each skill a player can learn: `Data.lua`, about 1,600 skills of every class.
+The tables are the game client's own, of build 1.60.1.71346, as
+[wago.tools](https://wago.tools) publishes them for each build of WoW Forever
+(not those of Classic, whose skills differ). So the addon knows from the first
+moment what it used to learn over several casts: that Rend leaves a debuff on
+the enemy for 18 seconds, that Thunder Clap leaves one on every enemy within 8
+yards, that Battle Shout is a buff on you and your party, that Sunder Armor
+stacks up to five times, and that Wrath, Heroic Strike and Maul leave nothing.
+
+For each skill the data says:
+
+- whether a cast leaves an effect behind at all, or everything it does is over
+  at once (damage, healing, rage, an interrupt);
+- where the effect goes: on the enemy you cast it at, on the enemies around
+  you, on you, on a friend, or on you and your group;
+- how long it lasts, or that it lasts until it is taken off (a stance, a form,
+  an aura);
+- how often it stacks, and how far an area effect reaches.
+
+Where the addon has better word, that comes first. A length read off a unit
+wins, and so does the tooltip's, because talents can change a length and the
+tooltip shows the one you have. A stack count the game gives while you play
+wins over the data's, and so does the reach the tooltip gives. `/se list` and
+the Skills tab say when a skill has its icon, or has none, because of the
+data, and the **Lasts** box says when its length came from there.
+
+What the data cannot say for sure is left out, and such a skill is judged in
+play as before: a skill whose effect the game's server works out by itself,
+one that summons something or works through a pet, an area left on the ground,
+a passive skill, and a channelled spell (its effect lasts only while you keep
+casting it). Victory Rush and Execute are among those. Live learning stays for
+all of them, and for every skill the data does know: a skill the data gives an
+icon still loses it if its casts keep leaving nothing behind, and an effect
+read by its own name always counts.
+
+The data is of one build of the game. A skill that a later build changes is
+put right in play as above, and `tools/gen_spell_data.py` makes `Data.lua`
+again from the tables of a newer build (see [Development](#development)).
 
 ### An effect that is about to run out
 
@@ -625,9 +677,9 @@ for as long as it is on the unit, whoever put it there: the same red X, the
 same yellow half circle for a skill that hits every enemy, and for an effect
 that stacks it counts as all of the stacks.
 
-The game gives an addon no list of the effects that do this, and WoW Forever
-has its own class design, so the addon has none built in. It knows of two
-such effects in two ways:
+The game gives an addon no list of the effects that do this, and the game's
+spell data the addon carries does not say it either. It knows of two such
+effects in two ways:
 
 - **You name them.** `/se same Demoralizing Shout = Demoralizing Roar` says
   that an enemy with Demoralizing Roar is as good as one with Demoralizing
@@ -1554,9 +1606,12 @@ Since 0.5.33 the record says what the game was left to decide, and since
   unless the game named the miss.
   The first three landed casts of each skill after updating to 0.4.0 are
   judged that way.
-- **Spell detection is a guess from the tooltip.** A spell whose tooltip
+- **Where the game's spell data does not know a skill, spell detection is a
+  guess from the tooltip.** (See
+  [The game's own spell data](#the-games-own-spell-data) for which skills it
+  leaves out.) A spell whose tooltip
   gives a time gets an icon unless the words around that time say it is
-  something other than an effect's length (see point 3 under
+  something other than an effect's length (see point 4 under
   [Which spells get an icon](#which-spells-get-an-icon)). Those words are read
   in English only, as are the ones that say how often an effect stacks and
   whether it is each caster's own. No list of wordings is complete, so a skill that leaves
@@ -1576,12 +1631,13 @@ Since 0.5.33 the record says what the game was left to decide, and since
   once at least two in five of its casts have left something. `/se track <skill>` gives it back at once. The
   other way round, a real status spell whose tooltip words its length
   unusually is still given its icon, because only the wordings listed in
-  point 3 are ruled out.
-- **Spells with no target** cannot be recognised from the tooltip. An area
+  point 4 are ruled out.
+- **Spells with no target** cannot be recognised from the tooltip. The game's
+  spell data knows most of them. Of the rest, an area
   debuff gets an icon when it is on the small built-in list, when you add it
-  with `/se track <skill>`, or once its casts have been seen to work (point 4
-  under [Which spells get an icon](#which-spells-get-an-icon)). A buff (a shout
-  for the whole party, an aura, a stance) is recognised once its buff has been
+  with `/se track <skill>`, or once its casts have been seen to work (point 5
+  under [Which spells get an icon](#which-spells-get-an-icon)). Such a buff
+  is recognised once its buff has been
   seen on you out of combat, or straight away with `/se buff <skill>`.
 - **In a fight, `/se early` goes by the addon's own count of an effect's
   time.** The game does not tell an addon when an effect on an enemy ends
@@ -1648,6 +1704,7 @@ Since 0.5.33 the record says what the game was left to decide, and since
 StatusEfficiency/     the addon; this folder is what gets installed
   StatusEfficiency.toc
   Compat.lua          every call into the game, guarded against secret values
+  Data.lua            what the game's own spell tables say each skill leaves (made by tools/gen_spell_data.py)
   Icons.lua           the three results and the icons on offer
   Spells.lua          which spells leave a status effect, and for how long
   Tracker.lua         which of your effects are on whom
@@ -1657,6 +1714,7 @@ StatusEfficiency/     the addon; this folder is what gets installed
   Media/              the shipped icons, 64x64 TGA, and Logo.tga, the addon's own icon
 tests/                a pretend game client and the scenarios run against it
 tools/make_icons.py   draws the icons in Media/
+tools/gen_spell_data.py  makes Data.lua from the game's spell tables
 ```
 
 The addon is plain Lua 5.1, the dialect the game embeds, so the tests load it
@@ -1700,7 +1758,7 @@ python3 tools/checks/replay_saved_fights.py <saved file>   # play a few fights f
 python3 tools/checks/show_saved.py <saved file> keys       # look into a saved settings file
 ```
 
-`break_one_at_a_time.py` holds some 1,850 ways of breaking the addon, one line
+`break_one_at_a_time.py` holds some 2,000 ways of breaking the addon, one line
 changed at a time. A mistake that no scenario catches means a rule nothing
 holds the addon to. The whole run plays the scenarios once per mistake, so it
 is the long one: about ten seconds each, shared over as many copies as
@@ -1708,6 +1766,20 @@ is the long one: about ten seconds each, shared over as many copies as
 
 A saved settings file is the player's own data: the last two tools only read
 the copy they are given, and no such copy belongs in the repository.
+
+To make `Data.lua` again from a newer build of the game, save its tables from
+wago.tools as CSV files in one folder (`tools/gen_spell_data.py` says which
+tables and where, at its top) and run:
+
+```
+python3 -I tools/gen_spell_data.py <folder of tables> --report report.txt
+```
+
+It stops with an error when a skill whose answer is certain (Battle Shout,
+Rend, Wrath and others it names) comes out differently, and the report lists
+every skill by name with its code, and those it left out. The scenarios
+starting "data:" check the shipped file against the skills on a warrior's and
+a druid's bars.
 
 To redraw the icons (needs Pillow):
 

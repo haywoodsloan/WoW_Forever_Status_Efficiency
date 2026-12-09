@@ -3,23 +3,27 @@
 -- A status effect is one of two kinds: a "debuff" the spell puts on enemies, or
 -- a "buff" it puts on you (or on the friend you have targeted).
 --
--- WoW Forever has its own class design, so there is no table of spells in here.
--- A spell is treated as applying a status effect when one of these holds,
--- strongest first:
+-- WoW Forever has its own class design, so what the addon knows of its skills
+-- beforehand comes from Forever's own spell tables (Data.lua, see "The game's
+-- own data" below), not from any older game. A spell is treated as applying a
+-- status effect when one of these holds, strongest first:
 --
 --   1. You said so with /se track, /se buff or /se debuff (or said the opposite
 --      with /se ignore).
 --   2. The addon has seen an effect of yours carrying the spell's own name: a
 --      debuff on an enemy, or a buff on you. That also settles which of the two
 --      the spell leaves, whatever it can be cast on.
---   3. Its tooltip says how long an effect lasts and the client says where it
+--   3. The game's own data says it leaves an effect, and where. Where that data
+--      says the spell leaves nothing at all, nothing below can give it an icon:
+--      what other players' effects do while you cast it is no evidence.
+--   4. Its tooltip says how long an effect lasts and the client says where it
 --      can land: on enemies (a debuff), on friends or only on yourself (a
 --      buff). A time that is something else, such as how soon after a kill the
 --      skill has to be used, does not count. A few well known area debuffs
---      count too. Casting it must not have kept failing to leave anything
---      behind; if it has, it gets its icon back once its casts are seen to
---      leave something after all.
---   4. Casting it has repeatedly been followed by a new effect of yours.
+--      count too. Casting it (this goes for 3 as well) must not have kept
+--      failing to leave anything behind; if it has, it gets its icon back once
+--      its casts are seen to leave something after all.
+--   5. Casting it has repeatedly been followed by a new effect of yours.
 --
 -- By itself the addon gives no icon to a spell whose effect is over at once
 -- (BRIEF below): its icon would show the green check all but the whole time.
@@ -71,6 +75,60 @@ local BRIEF = 2
 Spells.DEFAULT_DURATION = DEFAULT_DURATION
 Spells.MAX_DURATION = MAX_DURATION
 Spells.MIN_DURATION = MIN_DURATION
+
+--------------------------------------------------------------------------------
+-- The game's own data
+--
+-- Data.lua holds, by spell id, what WoW Forever's own spell tables say each
+-- player skill leaves behind. tools/gen_spell_data.py makes it from the
+-- tables of one build of the game. A skill that is not in it (one the tables
+-- cannot answer for, or one from a later build) is judged as before. Each
+-- entry is a short code: a letter for what the skill leaves, then how many
+-- seconds that lasts, then what more is known.
+--
+--   N   nothing: every effect is over at once (damage, healing, power, an
+--       interrupt), so it never gets an icon by itself
+--   E   a debuff on the enemy it is cast at
+--   A   a debuff on the enemies around you, or where it lands
+--   S   a buff on you
+--   F   a buff on the friend it is cast at, or on you
+--   P   a buff on you and your group around you
+--
+-- "i" marks an effect that lasts until it is taken off, "x5" one that can
+-- stack five times, "r10" an area effect that reaches 10 yards, and "t" one
+-- that a second spell set off by the skill puts on.
+--------------------------------------------------------------------------------
+
+local DATA_KIND = { E = "debuff", A = "debuff", S = "buff", F = "buff", P = "buff" }
+
+--- What the game's own data says of a spell: { nothing = true } for one that
+--- leaves nothing, or { kind, area, duration, stacks, reach }, or nil when the
+--- data does not have the spell. Whether a buff can go on a friend as well is
+--- left to what the client says of the spell, as before.
+function Spells:Data(info)
+    local data = info.data
+    if data == nil then
+        data = false
+        local code = ns.SpellData and ns.SpellData[info.id]
+        if type(code) == "string" then
+            local letter = code:sub(1, 1)
+            if letter == "N" then
+                data = { nothing = true }
+            elseif DATA_KIND[letter] then
+                local seconds = tonumber(code:match("^%u([%d%.]+)"))
+                data = {
+                    kind = DATA_KIND[letter],
+                    area = letter == "A",
+                    duration = code:find("i", 2, true) and MAX_DURATION or seconds,
+                    stacks = tonumber(code:match("x(%d+)")),
+                    reach = tonumber(code:match("r([%d%.]+)")),
+                }
+            end
+        end
+        info.data = data
+    end
+    return data or nil
+end
 
 --------------------------------------------------------------------------------
 -- Well known area debuffs
@@ -542,9 +600,12 @@ end
 
 --- Where the spell's effect lands: "debuff" (on enemies) or "buff" (on you, or
 --- on the friend you have targeted).
-local function KindOf(info, user, learned, seed)
+local function KindOf(info, user, learned, seed, data)
     if user and (user.kind == "buff" or user.kind == "debuff") then
         return user.kind
+    end
+    if data and data.kind then
+        return data.kind
     end
     if seed then
         return "debuff"
@@ -572,9 +633,11 @@ end
 ---   area      whether a debuff is judged against every enemy in the fight
 ---             (true) or only your target (false); always false for a buff
 ---   duration  how long the effect is assumed to last when it cannot be watched
----   source    why: "you", "ignored", "seen", "built-in", "tooltip", "learned",
----             "demoted", "brief" (its effect is over at once, so it has no
----             icon), or nil when it simply does not look like a status effect
+---   source    why: "you", "ignored", "seen", "data" (the game's own data),
+---             "built-in", "tooltip", "learned", "demoted", "brief" (its effect
+---             is over at once, so it has no icon), "nothing" (the game's own
+---             data says it leaves nothing), or nil when it simply does not
+---             look like a status effect
 ---   kind      "debuff" or "buff"
 ---   followed  whether its casts are entered in the books. The same as
 ---             tracked, but for a spell that only goes without an icon
@@ -586,7 +649,11 @@ function Spells:Tracking(info)
     local user = ns.db.spells[name]
     local learned = ns.db.learned[name]
     local seed = IsSeed(name)
-    local kind = KindOf(info, user, learned, seed)
+    local data = self:Data(info)
+    local kind = KindOf(info, user, learned, seed, data)
+    -- What the game's data says, where it speaks of the kind of effect that
+    -- will be looked for.
+    local known = data and data.kind == kind
 
     local tracked, source = false, nil
     if user and user.track ~= nil then
@@ -596,11 +663,17 @@ function Spells:Tracking(info)
         tracked = false
     elseif learned and learned[SEEN_FIELD[kind]] then
         tracked, source = true, "seen"
+    elseif data and data.nothing then
+        -- Its effects are all over at once. Whatever changed on the enemy
+        -- while it was cast was someone else's doing.
+        source = "nothing"
     else
         local casts = learned and learned[CASTS_FIELD[kind]] or 0
         local hits = learned and learned[HITS_FIELD[kind]] or 0
         local likely
-        if kind == "buff" then
+        if known then
+            likely = true
+        elseif kind == "buff" then
             likely = (info.helpful == true or info.selfOnly == true) and info.tooltipDuration ~= nil
         else
             likely = seed or (info.harmful == true and info.tooltipDuration ~= nil)
@@ -610,6 +683,8 @@ function Spells:Tracking(info)
             if LeavesNothing(casts, hits)
                 or (learned and learned[DROPPED_FIELD[kind]] and share < RESTORE_RATIO) then
                 source = "demoted"
+            elseif known then
+                tracked, source = true, "data"
             else
                 tracked, source = true, (seed and kind == "debuff") and "built-in" or "tooltip"
             end
@@ -623,6 +698,8 @@ function Spells:Tracking(info)
         area = false
     elseif user and user.aoe ~= nil then
         area = user.aoe
+    elseif known then
+        area = data.area
     elseif seed then
         area = true
     else
@@ -630,9 +707,13 @@ function Spells:Tracking(info)
         area = info.harmful == false and info.helpful ~= true
     end
 
+    -- A tooltip shows the length as your talents make it; the game's data
+    -- only the length the skill starts with.
+    local dataDuration = known and data.duration or nil
     local duration = (user and user.duration)
         or (learned and learned.duration)
         or info.tooltipDuration
+        or dataDuration
         or DEFAULT_DURATION
 
     -- An effect that is over at once earns no icon by itself. Always is your
@@ -642,8 +723,8 @@ function Spells:Tracking(info)
     -- for this reason first: it had none to lose.
     local followed = tracked
     if (tracked or source == "demoted") and source ~= "you" and not (user and user.duration) then
-        local known = (learned and learned.duration) or info.tooltipDuration
-        if type(known) == "number" and known <= BRIEF then
+        local lasts = (learned and learned.duration) or info.tooltipDuration or dataDuration
+        if type(lasts) == "number" and lasts <= BRIEF then
             tracked, source = false, "brief"
         end
     end
@@ -681,7 +762,8 @@ end
 
 --- The most times a spell's effect can be on one unit, when that is more than
 --- once: what you said with /se stacks, or else the largest of what the game
---- says of the spell, what its tooltip says, and what has been read off a
+--- says of the spell (or its data says, where the game cannot be asked or
+--- keeps that back), what its tooltip says, and what has been read off a
 --- unit. Nil for an effect that does not stack.
 ---
 --- A number read off a unit is not always a number of stacks. An effect with
@@ -696,6 +778,11 @@ function Spells:Stacking(info)
     local most = user and user.stacks
     if type(most) ~= "number" then
         local game = self:GameStacks(info)
+        if not game and not info.gameOnce then
+            -- The game would not say, or cannot be asked: its data can.
+            local data = self:Data(info)
+            game = data and data.stacks
+        end
         local learned = ns.db.learned[info.name]
         local seen = learned and (learned.stacked or not info.gameOnce) and learned.stacks
         most = info.tooltipStacks
@@ -727,7 +814,11 @@ function Spells:StackingSource(info)
     if info.tooltipStacks == most then
         return "tooltip"
     end
-    return info.gameStacks == most and "game" or "seen"
+    if info.gameStacks == most then
+        return "game"
+    end
+    local data = not info.gameStacks and not info.gameOnce and self:Data(info)
+    return data and data.stacks == most and "game" or "seen"
 end
 
 --- True when a unit carries the spell's effect only once, whoever put it
@@ -764,7 +855,8 @@ function Spells:Tidy(name)
 end
 
 --- Where a spell's assumed duration comes from: "you", "seen" (read off a unit
---- in play), "tooltip", or "guess" when nothing better is known.
+--- in play), "tooltip", "data" (the game's own data for the skill), or
+--- "guess" when nothing better is known.
 function Spells:DurationSource(info)
     local user = ns.db.spells[info.name]
     local learned = ns.db.learned[info.name]
@@ -774,6 +866,13 @@ function Spells:DurationSource(info)
         return "seen"
     elseif info.tooltipDuration then
         return "tooltip"
+    end
+    local data = self:Data(info)
+    if data and data.duration then
+        local _, _, _, _, kind = self:Tracking(info)
+        if data.kind == kind then
+            return "data"
+        end
     end
     return "guess"
 end
@@ -1058,9 +1157,9 @@ end
 -- A skill that hits every enemy around you does nothing for one that stands
 -- further off than it reaches (see "Enemies out of reach" in Core.lua). How
 -- far that is comes from the skill's description where it says ("all
--- enemies within 10 yards"), and from the list of well known area debuffs
--- for one of those. For any other skill it is not known, and no enemy is
--- ever left out of its count.
+-- enemies within 10 yards"), else from the game's own data, and from the list
+-- of well known area debuffs for one of those. For any other skill it is not
+-- known, and no enemy is ever left out of its count.
 --
 -- That figure can be too small: a talent, another version of the game. A
 -- cast that shows on an enemy taken to be out of reach says so. One such
@@ -1076,6 +1175,10 @@ local REACH_PAST = 1 -- yards past where that enemy stood
 --- not known.
 function Spells:Reach(info)
     local reach = info.tooltipReach
+    if not reach then
+        local data = self:Data(info)
+        reach = data and data.area and data.reach
+    end
     if not reach then
         IsSeed(info.name)
         reach = seedReach[info.name]

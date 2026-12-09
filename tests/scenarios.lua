@@ -23405,4 +23405,254 @@ do
     end)
 end
 
+-- The game's own data (Data.lua, made from WoW Forever's spell tables by
+-- tools/gen_spell_data.py): what each player skill leaves, known before the
+-- skill is ever cast. Scenarios bring the entries they need (`spellData`).
+local DATA_NOTHING = "It has no icon because the game's spell data says it leaves no buff or debuff behind."
+
+test("data: a skill the game's data says leaves nothing never earns an icon, whatever its casts seem to do", function()
+    -- Wrath in a party (2026-12-08): others' effects came and went on the
+    -- enemy all through the fight and earned the nuke an icon by counts. The
+    -- game's data says its one effect is damage.
+    local w = World({ spellData = { [921] = "N", [922] = "N" } })
+    w:addSpell(921, {
+        name = "Starbolt", harmful = true, range = 30,
+        description = "Hurls a bolt of starlight at the enemy, causing 40 Nature damage.",
+    })
+    w:addSpell(922, {
+        -- Its tooltip names a time, which is not the length of any effect.
+        name = "Hollow Strike", harmful = true,
+        description = "Strikes at the enemy's guard. Usable for 10 sec after a dodge.",
+    })
+    w:addButton("ActionButton1", 1, 921)
+    w:addButton("ActionButton2", 2, 922)
+    local saved = Proven()
+    saved.learned = { Starbolt = { casts = 22, hits = 18.3 } }
+    local ns = w:load(saved)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    local _, _, _, source = ns.Spells:Tracking(ns.Spells:Get(921, ns.Now()))
+    eq(source, "nothing", "the game's data settles it")
+    eq(w:icon("ActionButton1"), nil, "counts of 18 in 22 earn it no icon")
+    eq(w:icon("ActionButton2"), nil, "nor does a time in its tooltip")
+    for cast = 1, 6 do
+        w:cast(921)
+        w:advance(0.5)
+        w:applyAura(boar, "Curse of the Ally", 10, false)
+        w:advance(4)
+        eq(w:icon("ActionButton1"), nil, "no icon after cast " .. cast .. ", though the boar's effects changed")
+    end
+
+    w:slash("list")
+    local list = w:drain()
+    check(list:find("2 other skills have no icon because the game's spell data says they leave no buff or debuff "
+        .. "behind.", 1, true), list)
+    check(not list:find("Starbolt", 1, true), "neither is named: " .. list)
+    local view = w:openSettings().view
+    eq(Pane(w, view, "Starbolt").why:GetText(), DATA_NOTHING)
+    w:closeSettings()
+
+    -- Your word still counts for more than the game's data.
+    w:slash("track starbolt")
+    w:drain()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "Always gives it an icon")
+    Clean(w)
+end)
+
+test("data: a skill the game's data says leaves a debuff has its icon before its first cast", function()
+    local w = World({ spellData = { [923] = "E12", [924] = "E6", [925] = "E1t" } })
+    w:addSpell(923, {
+        -- Flies to its target, and its tooltip names no length.
+        name = "Searing Bolt", harmful = true, range = 30,
+        description = "Hurls a searing bolt at the enemy.",
+        effect = { duration = 12 },
+    })
+    w:addSpell(924, {
+        -- The tooltip shows the length as talents make it.
+        name = "Crippling Shot", harmful = true, range = 30,
+        description = "Cripples the target, slowing it for 8 sec.",
+        effect = { duration = 8 },
+    })
+    w:addSpell(925, {
+        name = "Rushing Charge", harmful = true, range = 25,
+        description = "Charges an enemy.",
+        effect = { duration = 1 },
+    })
+    w:addButton("ActionButton1", 1, 923)
+    w:addButton("ActionButton2", 2, 924)
+    w:addButton("ActionButton3", 3, 925)
+    local ns = w:load(Proven())
+    local ally = w:addPartyMember("Ally", { engaged = true })
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    local bolt = ns.Spells:Get(923, ns.Now())
+    local tracked, area, duration, source, kind = ns.Spells:Tracking(bolt)
+    eq(tracked, true)
+    eq(area, false, "on the enemy it is cast at")
+    eq(duration, 12, "for as long as the data says")
+    eq(source, "data")
+    eq(kind, "debuff")
+    eq(ns.Spells:DurationSource(bolt), "data")
+    eq(w:icon("ActionButton1"), "check", "an icon before the skill was ever cast")
+    local _, _, shot = ns.Spells:Tracking(ns.Spells:Get(924, ns.Now()))
+    eq(shot, 8, "a length in the tooltip counts for more than the data's")
+    eq(w:icon("ActionButton3"), nil, "an effect of one second is too short for an icon")
+    local _, _, _, chargeSource = ns.Spells:Tracking(ns.Spells:Get(925, ns.Now()))
+    eq(chargeSource, "brief")
+    local view = w:openSettings().view
+    local pane = Pane(w, view, "Searing Bolt")
+    eq(pane.why:GetText(), "It has an icon because the game's spell data says it leaves a debuff on enemies.")
+    eq(pane.lastsNote:GetText(), "The addon read this from the game's spell data.")
+    w:closeSettings()
+
+    -- In a group fight it is judged like any skill with an icon on other grounds.
+    w:enterCombat()
+    w:advance(0.3)
+    eq(ns.GroupState(), "fighting")
+    w:cast(923)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "its debuff is on the boar")
+
+    w:slash("list")
+    local list = w:drain()
+    check(list:find("Searing Bolt|r puts a debuff that lasts 12 seconds on your target. It has an icon because the "
+        .. "game's spell data says it leaves a debuff on enemies.", 1, true), list)
+    w:leaveCombat()
+    ally.engaged = false
+    w:advance(30)
+    local _, _, _, after = ns.Spells:Tracking(bolt)
+    eq(after, "seen", "once its debuff was read off the boar by name, that is what it rests on")
+    Clean(w)
+end)
+
+test("data: area debuffs, buffs, stacks and effects that last until taken off, as the game's data has them", function()
+    local w = World({
+        maxStacks = "none",
+        spellData = {
+            [926] = "A30r10", [927] = "S600", [928] = "E30x5", [929] = "Si", [930] = "F1800", [931] = "E10",
+            [932] = "S20", [933] = "E10",
+        },
+    })
+    w:addSpell(926, {
+        name = "War Cry", harmful = false, helpful = false,
+        description = "Lets out a terrible cry.",
+        effect = { area = true, duration = 30 },
+    })
+    w:addSpell(927, { name = "Inner Fury", selfOnly = true, description = "Fires you up." })
+    w:addSpell(928, {
+        name = "Rending Strike", harmful = true,
+        description = "Tears at the target's armor.",
+        effect = { duration = 30 },
+    })
+    w:addSpell(929, { name = "Mountain Stance", selfOnly = true, description = "A steady stance." })
+    w:addSpell(930, { name = "Gift of Iron", helpful = true, description = "Toughens the target." })
+    -- The data says it leaves a debuff, and it never does.
+    w:addSpell(931, { name = "Hollow Bolt", harmful = true, range = 30, description = "Hurls a hollow bolt." })
+    -- An attack whose effect goes on you, not on the enemy it hits.
+    w:addSpell(932, { name = "Blood Rush", harmful = true, description = "A furious strike." })
+    -- Counted by an earlier version: four casts that left nothing.
+    w:addSpell(933, { name = "Dull Blade", harmful = true, description = "A dull cut." })
+    for i, id in ipairs({ 926, 927, 928, 929, 930, 931 }) do
+        w:addButton("ActionButton" .. i, i, id)
+    end
+    local saved = Proven()
+    saved.learned = { ["Dull Blade"] = { casts = 4, hits = 0 } }
+    local ns = w:load(saved)
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    local function Get(id)
+        return ns.Spells:Get(id, ns.Now())
+    end
+    local function Says(id)
+        return table.concat({ tostring(select(1, ns.Spells:Tracking(Get(id)))), tostring(select(2,
+            ns.Spells:Tracking(Get(id)))), tostring(select(3, ns.Spells:Tracking(Get(id)))), tostring(select(4,
+            ns.Spells:Tracking(Get(id)))), tostring(select(5, ns.Spells:Tracking(Get(id)))) }, " ")
+    end
+    eq(Says(926), "true true 30 data debuff", "War Cry, on every enemy around you")
+    eq(ns.Spells:Reach(Get(926)), 10, "and how far it reaches")
+    eq(Says(927), "true false 600 data buff", "Inner Fury")
+    eq(ns.Spells:Stacking(Get(928)), 5, "the data says how often it stacks, where the game cannot be asked")
+    eq(ns.Spells:StackingSource(Get(928)), "game")
+    local _, _, stance = ns.Spells:Tracking(Get(929))
+    eq(stance, ns.Spells.MAX_DURATION, "a stance lasts until it is taken off")
+    eq(Says(930), "true false 1800 data buff", "Gift of Iron")
+    eq(Says(932), "true false 20 data buff", "the data says where an attack's effect goes")
+    eq(Says(933), "false false 10 demoted debuff", "counts that showed it leaving nothing still count")
+    eq(w:icon("ActionButton1"), "check")
+    eq(w:icon("ActionButton2"), "check")
+    eq(w:icon("ActionButton3"), "check")
+
+    -- Casts that keep leaving nothing cost a skill the icon the data gave it,
+    -- as they would one from its tooltip: the data may not be the game's
+    -- last word.
+    eq(w:icon("ActionButton6"), "check")
+    -- In a fight in which the boar has been heard reporting a change, and
+    -- known to be within the skill's reach.
+    w:setRange(6, true)
+    w:enterCombat()
+    w:advance(0.5)
+    w:applyAura(boar, "Curse of the Ally", 60, false)
+    w:advance(4)
+    for _ = 1, 3 do
+        w:cast(931)
+        w:advance(4)
+    end
+    local _, _, _, after = ns.Spells:Tracking(Get(931))
+    eq(after, "demoted", "three casts that left nothing")
+    eq(w:icon("ActionButton6"), nil)
+    Clean(w)
+end)
+
+test("data: Data.lua, made from WoW Forever's own spell tables, knows the skills on Sloan's bars", function()
+    -- What the game's tables say of the skills seen on a warrior's and a
+    -- druid's bars (2026-11-26 to 2026-12-09), and what play showed of them.
+    local w = World({ spellData = "real" })
+    local ns = w:load(Proven())
+    check(ns.SPELL_DATA_BUILD:match("^1%.60%.%d+%.%d+$"), "made from a build of WoW Forever: " .. ns.SPELL_DATA_BUILD)
+    local function Letter(id)
+        local code = ns.SpellData[id]
+        return code and code:sub(1, 1)
+    end
+    local leaveNothing = { [5178] = "Wrath", [285] = "Heroic Strike", [845] = "Cleave", [7384] = "Overpower",
+        [6807] = "Maul" }
+    for id, name in pairs(leaveNothing) do
+        eq(Letter(id), "N", name .. " leaves nothing")
+    end
+    local onTarget = { [6548] = "Rend", [1715] = "Hamstring", [7405] = "Sunder Armor", [694] = "Mocking Blow",
+        [8925] = "Moonfire", [339] = "Entangling Roots", [6178] = "Charge" }
+    for id, name in pairs(onTarget) do
+        eq(Letter(id), "E", name .. " leaves a debuff on its target")
+    end
+    local around = { [6190] = "Demoralizing Shout", [8204] = "Thunder Clap", [5246] = "Intimidating Shout",
+        [1161] = "Challenging Shout", [99] = "Demoralizing Roar" }
+    for id, name in pairs(around) do
+        eq(Letter(id), "A", name .. " leaves a debuff on the enemies around you")
+    end
+    eq(Letter(6192), "P", "Battle Shout, a buff on you and your group")
+    for id, name in pairs({ [2687] = "Bloodrage", [20230] = "Retaliation", [12328] = "Death Wish" }) do
+        eq(Letter(id), "S", name .. " leaves a buff on you")
+    end
+    eq(ns.SpellData[7405]:match("x(%d+)"), "5", "Sunder Armor stacks five times")
+    -- Skills the tables cannot answer for are left out, to be judged as before:
+    -- Execute and Victory Rush have effects the server works out itself.
+    eq(ns.SpellData[5308], nil, "Execute")
+    eq(ns.SpellData[402927], nil, "Victory Rush")
+
+    -- Wrath on a druid's bar has no icon from the start.
+    w:addSpell(5178, {
+        name = "Wrath", harmful = true, range = 30,
+        description = "Causes 40 to 49 Nature damage to the target.",
+    })
+    local _, _, _, source = ns.Spells:Tracking(ns.Spells:Get(5178, ns.Now()))
+    eq(source, "nothing")
+    Clean(w)
+end)
+
 return tests

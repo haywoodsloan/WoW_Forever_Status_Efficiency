@@ -226,6 +226,10 @@
 --                  "secret": the colours come back secret. "dim": every picture
 --                  is drawn grey whatever the skill. "red icon": out of reach
 --                  turns the picture red, as some bar addons have it.
+--   spellData      the game's own data the addon is given (ns.SpellData, from
+--                  Data.lua): spell id -> code. Nil: none, so that made-up
+--                  skills with real ids are judged as before. "real": the
+--                  addon's own Data.lua as it is.
 
 local Mock = {}
 
@@ -3967,6 +3971,12 @@ function Mock.new(options)
                 local chunk = assert(loadfile(folder .. line))
                 setfenv(chunk, env)
                 chunk("StatusEfficiency", ns)
+                if line == "Data.lua" and options.spellData ~= "real" then
+                    -- The game's own data knows real skills by their ids,
+                    -- which scenarios give their own made-up skills too: a
+                    -- scenario has the data it brings (`spellData`), or none.
+                    ns.SpellData = options.spellData or {}
+                end
                 if line == "Compat.lua" then
                     -- Nothing secret may leave the guarded layer.
                     for name, value in pairs(ns) do

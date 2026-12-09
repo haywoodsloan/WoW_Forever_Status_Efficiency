@@ -34,8 +34,9 @@ are defined as well because the addon's built-in list of area debuffs looks
 names up by those ids. SE_REPO=/path/to/clone plays another checkout than
 the one this file is in, and
 SE_PAYLOAD=sealed plays a client whose change reports say nothing about what
-changed (the default is "lists", what build 71139 sends). Needs
-`pip install lupa`.
+changed (the default is "lists", what build 71139 sends). The addon has the
+game's own spell data (Data.lua) as it ships; SE_DATA=none plays it without,
+as versions before 0.5.38 were. Needs `pip install lupa`.
 """
 import locale
 import os
@@ -58,6 +59,7 @@ lua.globals().REPO_ROOT = os.environ.get("SE_REPO") or str(Path(__file__).resolv
 lua.globals().VARIANT = variant
 lua.globals().DEFAULT_AURA_PAYLOAD = os.environ.get("SE_PAYLOAD", "lists")
 lua.globals().GROUP_CASTS = os.environ.get("SE_GROUPCASTS", "")
+lua.globals().SPELL_DATA = os.environ.get("SE_DATA", "real")
 lua.globals().SAVED_TEXT = open(saved, encoding="utf-8").read().replace("\r", "")
 lua.execute(r'''
 local Mock = dofile(REPO_ROOT .. "/tests/wow_mock.lua")
@@ -73,7 +75,8 @@ local VICTORY_TEXT = {
     window = "Instantly attack the target causing 180 damage and healing you for 10% of your maximum health. Can only be used within 20 sec after you kill an enemy that yields experience or honor.",
     fooling = "Instantly attack the target causing 180 damage and healing you for 10% of your maximum health. Victory is yours to claim for 20 sec.",
 }
-local w = Mock.new({ clientVersion = "1.60.1", clientBuild = "71139", groupCasts = GROUP_CASTS ~= "" and GROUP_CASTS or nil })
+local w = Mock.new({ clientVersion = "1.60.1", clientBuild = "71139", groupCasts = GROUP_CASTS ~= "" and GROUP_CASTS or nil,
+    spellData = SPELL_DATA == "none" and {} or "real" })
 local bar = {
     { 6548, "Rend", { harmful = true, range = 5, description = "Wounds the target causing them to bleed for 147 damage over 18 sec.", effect = { duration = 18 } } },
     { 6192, "Battle Shout", { harmful = false, helpful = false, description = "The warrior shouts, increasing the melee attack power of all party members within 20 yards by 185. Lasts 3 min.", effect = { buff = true, duration = 180, party = true } } },

@@ -1008,12 +1008,14 @@ local REASONS = {
     debuff = {
         you = "You chose Always, so it has an icon.",
         seen = "It has an icon because the addon has seen its debuff on an enemy.",
+        data = "It has an icon because the game's spell data says it leaves a debuff on enemies.",
         ["built-in"] = "It has an icon because it is a well-known debuff that hits every enemy around you.",
         tooltip = "It has an icon because its tooltip describes a debuff that lasts for a while.",
     },
     buff = {
         you = "You chose Always, so it has an icon.",
         seen = "It has an icon because the addon has seen its buff on you.",
+        data = "It has an icon because the game's spell data says it leaves a buff.",
         tooltip = "It has an icon because its tooltip describes a buff that lasts for a while.",
     },
 }
@@ -1052,7 +1054,7 @@ function commands.list()
         return
     end
     Print("The skills on your action bars:")
-    local quiet = 0
+    local quiet, nothing = 0, 0
     for i = 1, #list do
         local info = list[i]
         local name = info.name
@@ -1086,9 +1088,18 @@ function commands.list()
             -- The sentence the Skills tab gives for it (WhyText in Options.lua).
             print(format("  |cff999999%s|r has no icon because its effect only lasts %s, too short for an icon to "
                 .. "help.", name, Lasting(duration)))
+        elseif source == "nothing" then
+            nothing = nothing + 1
         else
             quiet = quiet + 1
         end
+    end
+    -- What the Skills tab says of each of them (WHY.nothing in Options.lua).
+    if nothing == 1 then
+        print("  1 other skill has no icon because the game's spell data says it leaves no buff or debuff behind.")
+    elseif nothing > 1 then
+        print(format("  %d other skills have no icon because the game's spell data says they leave no buff or debuff "
+            .. "behind.", nothing))
     end
     local ADD = " an icon anyway, type /se track <skill>, or /se buff <skill> if its effect is a buff on you. The "
         .. "Skills tab of /se options does the same with clicks."
