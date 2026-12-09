@@ -3676,7 +3676,11 @@ test("buffs: an attack that leaves its effect on you is judged on you once that 
     w:leaveCombat()
     w:advance(0.5)
     eq(ns.db.learned.Rampage.buff, true, "its buff was read off you once the fight was over")
-    eq(w:icon("ActionButton1"), "cross", "so it is judged on you, with no enemy left to judge")
+    eq(w:icon("ActionButton1"), nil, "an attack with no enemy targeted: nobody to use it on (0.5.40)")
+    local pig = w:addMob("Pig")
+    w:target(pig)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "so it is judged on you, not on the enemy")
     w:advance(10)
     eq(w:icon("ActionButton1"), "check", "and goes green when the buff ends")
 
@@ -3685,8 +3689,6 @@ test("buffs: an attack that leaves its effect on you is judged on you once that 
     w:advance(0.3)
     w:cast(RAMPAGE)
     w:advance(1)
-    w:target(nil)
-    w:advance(0.3)
     eq(w:icon("ActionButton1"), "cross", "in the next fight it is followed as a buff from the cast on")
     Clean(w)
 end)
@@ -4855,8 +4857,7 @@ test("a new install shows the icons only during a fight, yours or your group's",
     local guard = w:addMob("Guard", { hostile = false })
     w:target(guard)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "cross", "a friend is not an enemy: Rend is judged on the boar, the one enemy of "
-        .. "the fight, and the boar has it")
+    eq(w:icon("ActionButton1"), nil, "a friend is not an enemy: no enemy is targeted for Rend (0.5.40)")
     eq(w:icon("ActionButton3"), "check", "and the fight keeps the icons on")
 
     w:kill(boar)
@@ -4947,8 +4948,7 @@ test("/se when combat shows the icons only while you are in combat yourself", fu
 
     w:target(nil)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "cross", "nobody targeted in the middle of a fight: the boar is the one enemy Rend "
-        .. "could go to, and has it")
+    eq(w:icon("ActionButton1"), nil, "nobody targeted in the middle of a fight: nobody to use Rend on (0.5.40)")
     eq(w:icon("ActionButton3"), "check", "the buff does not need an enemy")
 
     w:leaveCombat()
@@ -4995,7 +4995,7 @@ test("fight: the icons stay on when your target dies in the middle of a fight", 
     -- The boar dies. Its corpse stays targeted, and the wolf fights on.
     w:kill(boar)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "check", "Rend: nobody you have picked has it")
+    eq(w:icon("ActionButton1"), nil, "Rend: no living enemy targeted, nobody to use it on (0.5.40)")
     eq(w:icon("ActionButton2"), nil, "Heroic Strike still applies nothing")
     eq(w:icon("ActionButton3"), "check", "Battle Shout stays where it was")
     eq(w:icon("ActionButton4"), "check", "Thunder Clap is judged on the wolf")
@@ -5003,7 +5003,7 @@ test("fight: the icons stay on when your target dies in the middle of a fight", 
     -- Letting go of the corpse changes nothing.
     w:target(nil)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "check")
+    eq(w:icon("ActionButton1"), nil)
     eq(w:icon("ActionButton3"), "check")
 
     -- The next enemy is judged for what it carries.
@@ -5037,7 +5037,7 @@ test("fight: someone in your party fighting close by keeps the icons on", functi
     healer.engaged = true
     w:advance(0.3)
     eq(w.combat, false, "you are not in combat yourself")
-    eq(w:icon("ActionButton1"), "check", "Rend, with nobody to judge it on yet")
+    eq(w:icon("ActionButton1"), nil, "Rend, with no enemy targeted: nobody to use it on (0.5.40)")
     eq(w:icon("ActionButton3"), "check", "Battle Shout, which you do not have")
 
     healer.distance = 300
@@ -5075,7 +5075,7 @@ test("fight: a fight of someone in your group counts where the setting says so, 
     w:showPlate(boar)
     w:advance(0.3)
     eq(w.combat, false, "you are not in combat yourself")
-    eq(w:icon("ActionButton1"), "check", "nobody picked yet")
+    eq(w:icon("ActionButton1"), nil, "nobody picked yet (0.5.40)")
     eq(w:icon("ActionButton3"), "check")
 
     w:target(boar)
@@ -5139,8 +5139,8 @@ test("fight: in a raid, someone fighting close by counts and your own name does 
     mage.engaged = true
     w:advance(0.3)
     eq(ns.GroupState(), "fighting")
-    eq(w:icon("ActionButton1"), "check", "the mage's fight keeps them on")
-    eq(w:icon("ActionButton3"), "check")
+    eq(w:icon("ActionButton1"), nil, "Rend has no enemy targeted (0.5.40)")
+    eq(w:icon("ActionButton3"), "check", "the mage's fight keeps them on")
     eq(ns.db.report.group.fighting, 1, "counted once, for the mage")
     Clean(w)
 end)
@@ -5162,8 +5162,8 @@ test("fight: a client that will not say what your group is doing leaves it at yo
     w:advance(0.5)
     w:kill(boar)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "check", "your own fight still keeps the icons on")
-    eq(w:icon("ActionButton3"), "check")
+    eq(w:icon("ActionButton1"), nil, "Rend has no living enemy targeted (0.5.40)")
+    eq(w:icon("ActionButton3"), "check", "your own fight still keeps the icons on")
     eq(ns.db.report.group.unsaid, 1, "and the saved report says what the client kept back")
     Clean(w)
 
@@ -5214,9 +5214,12 @@ end)
 
 test("fight: with nobody to go to, a skill's reach is asked of no one", function()
     -- A client that calls whatever is targeted out of reach, a corpse included,
-    -- must not take the icon away with it.
+    -- must not take the icon away with it. Since 0.5.40 a skill for one enemy
+    -- has no icon while no living enemy is targeted, whatever the client says,
+    -- so a skill that hits all around you shows it.
     local w = World()
     w:addButton("ActionButton1", 1, REND)
+    w:addButton("ActionButton4", 4, CLAP)
     local ns = w:install()
     eq(ns.db.usableOnly, true, "the default: an icon only on a skill that can be used")
     local boar, wolf = w:addMob("Boar"), w:addMob("Wolf")
@@ -5231,8 +5234,16 @@ test("fight: with nobody to go to, a skill's reach is asked of no one", function
 
     w:kill(boar)
     w:setRange(1, false)
+    w:setRange(4, false)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil, "no living enemy targeted: nobody to use it on (0.5.40)")
+    eq(w:icon("ActionButton4"), "check", "Thunder Clap goes to nobody in particular: the corpse's reach is not asked")
+    w:slash("usable off")
+    w:drain()
     w:advance(0.3)
     eq(w:icon("ActionButton1"), "check", "the corpse is out of reach, and nobody asked")
+    w:slash("usable on")
+    w:drain()
 
     w:target(wolf)
     w:advance(0.3)
@@ -5243,8 +5254,8 @@ test("fight: with nobody to go to, a skill's reach is asked of no one", function
     Clean(w)
 end)
 
-test("fight: set to always, a skill for one enemy with nobody to judge it on shows the green check only during a "
-    .. "fight, and one that hits all around you shows nothing", function()
+test("fight: set to always, a skill with no enemy to use it on shows nothing, and on every skill the green check "
+    .. "only during a fight", function()
     local w = World()
     w:addButton("ActionButton1", 1, REND)
     w:addButton("ActionButton4", 4, CLAP)
@@ -5261,8 +5272,13 @@ test("fight: set to always, a skill for one enemy with nobody to judge it on sho
     eq(w:icon("ActionButton1"), "cross")
     w:kill(boar)
     w:advance(0.3)
-    eq(w:icon("ActionButton1"), "check", "in the middle of a fight")
+    eq(w:icon("ActionButton1"), nil, "in the middle of a fight, with no enemy targeted (0.5.40)")
     eq(w:icon("ActionButton4"), nil, "an area debuff with no enemy in sight has nothing it could hit (0.5.39)")
+    w:slash("usable off")
+    w:drain()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "shown on every skill: the green check in the middle of a fight")
+    eq(w:icon("ActionButton4"), "check")
 
     w:leaveCombat()
     w:advance(0.3)
@@ -15990,8 +16006,11 @@ end)
 -- No enemy targeted in the middle of a fight
 --------------------------------------------------------------------------------
 
-test("with no enemy targeted in a fight, a skill for one enemy is judged on the enemies of the fight", function()
+test("with no enemy targeted in a fight, a skill for one enemy is judged on the enemies of the fight, where icons "
+    .. "show on every skill", function()
+    -- Where they show only on skills you can use, it has none then (0.5.40).
     local saved = Seasoned()
+    saved.usableOnly = false
     saved.immune = { Rend = { ["#77"] = { name = "Fire Elemental", seen = 2 } } }
     local w = Bar({ saved = saved }, REND, SUNDER)
     local first, second = w:addMob("Boar"), w:addMob("Boar")
@@ -16344,11 +16363,12 @@ test("reach: in a fight with no enemy in sight, a skill that hits all around you
     eq(w.combat, true, "still in the fight")
     eq(w:icon("ActionButton1"), nil, "nobody left that Thunder Clap could hit")
     eq(w:icon("ActionButton2"), nil, "nor Demoralizing Shout")
-    eq(w:icon("ActionButton3"), "check", "Rend keeps its icon until the next enemy is picked, as before")
+    eq(w:icon("ActionButton3"), nil, "nor Rend, with no enemy targeted (0.5.40)")
     w:slash("usable off")
     w:drain()
     w:advance(0.5)
     eq(w:icon("ActionButton1"), "check", "shown on every skill: the green check, as before")
+    eq(w:icon("ActionButton3"), "check")
     check(ns ~= nil)
     Clean(w)
 end)
@@ -17378,8 +17398,11 @@ test("no nameplates: a name the game does not tell the moves of is not used", fu
     Clean(w)
 end)
 
-test("no nameplates: with no enemy targeted in a fight, a skill for one enemy is judged on the ones the game names", function()
+test("no nameplates: with no enemy targeted in a fight, a skill for one enemy is judged on the ones the game names, "
+    .. "where icons show on every skill", function()
     local w = Unplated()
+    w:slash("usable off")
+    w:drain()
     local thug = Foe(w, "Thug", 4)
     w:target(thug)
     w:enterCombat()
@@ -17895,9 +17918,12 @@ test("best guess, area: an enemy in doubt counts as the guess has it", function(
     Clean(w)
 end)
 
-test("best guess: with no enemy targeted, an enemy in doubt counts as the guess has it", function()
+test("best guess: with no enemy targeted, an enemy in doubt counts as the guess has it, where icons show on every "
+    .. "skill", function()
     for _, guess in ipairs({ "landed", "missed" }) do
-        local w, ns, boar = Party({ saved = Framed() }, REND, SUNDER)
+        local saved = Framed()
+        saved.usableOnly = false
+        local w, ns, boar = Party({ saved = saved }, REND, SUNDER)
         Doubtful(w, boar, guess)
         w:advance(0.5)
         w:target(nil)
@@ -20619,9 +20645,14 @@ test("totem: a skill for one enemy shows the red X on a totem before the first c
         1, true), Last(report.casts))
     eq(OfTotems(ns, "Sunder Armor"), nil)
 
-    -- With no enemy targeted in the fight, a totem is nobody to use it for.
+    -- With no enemy targeted in the fight, a totem is nobody to use it for. (Rend has no icon at all then, unless
+    -- icons show on every skill: 0.5.40.)
     w:kill(kobold)
     w:target(nil)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil, "no enemy targeted")
+    w:slash("usable off")
+    w:drain()
     w:advance(0.3)
     eq(w:icon("ActionButton1"), "cross", "only the totem is in sight, and Rend does nothing for it")
     local second = w:addMob("Kobold")

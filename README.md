@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.39 is an early draft. It loads and draws its icons in the real
+Version 0.5.40 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.39."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.40."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -103,12 +103,14 @@ stacks as yours. An effect that every caster has one of, like a bleed or a
 heal over time, only counts when it is yours.
 
 The icons appear when a fight starts, buff icons included, and stay on until it
-ends, whatever you have targeted: your target dying does not take them away. A
-fight is your own, or one that someone in your party or raid is in close by.
-While it lasts and you have no enemy targeted, a debuff for one enemy is judged
-on the enemies of the fight whose nameplates show: the green check when one of
-them could do with it or none is in sight, and the red X when every one of
-them carries it or is immune to it. Out of a fight your buttons stay bare. If you
+ends. A fight is your own, or one that someone in your party or raid is in
+close by. A skill for one enemy needs an enemy to use it on: while you have no
+enemy targeted, for instance once your target has died, its icon is hidden, and
+it comes back when you target the next one (since 0.5.40). With **Every skill**
+chosen (see below) it stays, and is judged on the enemies of the fight whose
+nameplates show: the green check when one of them could do with it or none is
+in sight, and the red X when every one of them carries it or is immune to it.
+Out of a fight your buttons stay bare. If you
 would rather see the icons all the time (buffs at any time, debuffs whenever
 there is an enemy to check), or only during fights of your own, change **when
 the icons appear** in the settings or with `/se when`.
@@ -123,9 +125,11 @@ ends. You can have it only tell you, or do nothing, with
 A skill you cannot use right now shows no icon either, whatever the icon would
 have said: the target is too close or too far, you are in the wrong stance, the
 skill cannot be used during a fight, and so on. It is the test the game uses to
-grey a button out or turn its key red. A skill that hits every enemy around you
-shows no icon while no enemy is near enough for it to hit, also during a fight
-and with an enemy targeted (see [Enemies out of reach](#enemies-out-of-reach)).
+grey a button out or turn its key red. A skill for one enemy shows no icon
+while you have no enemy targeted, also during a fight. A skill that hits every
+enemy around you shows no icon while no enemy is near enough for it to hit,
+also during a fight and with an enemy targeted (see
+[Enemies out of reach](#enemies-out-of-reach)).
 
 Two things do not hide an icon. Being short of rage, mana or energy is one:
 rage comes and goes all through a fight, and an icon that left each time a
@@ -192,7 +196,8 @@ The **Display** tab is about whether the icons show, and where:
   an enemy you target before a fight no longer brings the icons up.
 - **On which skills**: **Every skill**, or **Only skills you can use right now**
   (the default), which leaves a skill bare while you cannot use it: too close
-  or too far, in the wrong stance and the like. Being short of rage, mana or
+  or too far, in the wrong stance, no enemy targeted for a skill that goes to
+  one, and the like. Being short of rage, mana or
   energy does not count, and neither does a cooldown.
 - **Recast early**: an effect can count as gone a little before it runs out,
   so that the icon tells you in time to cast the skill again. **Off** (the
@@ -926,10 +931,11 @@ guesses went.
 - A debuff that hits everything around you leaves out the enemies that stand
   further off than it reaches (see
   [Enemies out of reach](#enemies-out-of-reach)).
-- No such enemy: the icon is hidden. During a fight a debuff aimed at one
-  enemy is judged on the enemies of the fight whose nameplates show instead:
-  the red X when every one of them carries the effect or is immune to it, and
-  the green check otherwise, also when none of them is in sight.
+- No such enemy: the icon is hidden. With **Every skill** chosen, during a
+  fight a debuff aimed at one enemy is judged on the enemies of the fight
+  whose nameplates show instead: the red X when every one of them carries the
+  effect or is immune to it, and the green check otherwise, also when none of
+  them is in sight.
 - A buff is judged on you. One that can be cast on other people is judged on
   your target instead while that target is a living friend.
 

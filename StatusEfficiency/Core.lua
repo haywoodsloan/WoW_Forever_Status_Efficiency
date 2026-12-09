@@ -3611,6 +3611,11 @@ local function Refresh(now)
             end
             if not appear then
                 state = nil
+            elseif state and usableOnly and not area and AimOf(info, kind) == nil then
+                -- A skill for one enemy, with no enemy targeted: there is
+                -- nobody to use it on (since 0.5.40; before, it kept its
+                -- icon all through a fight, judged on the enemies around).
+                state = nil
             elseif state and usableOnly and not CanUse(entry, AimOf(info, kind) or NOBODY) then
                 state = nil -- nothing to say about a skill that cannot be used right now
             end
