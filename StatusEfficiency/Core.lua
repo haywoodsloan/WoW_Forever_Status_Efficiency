@@ -114,9 +114,10 @@ local function Defaults()
         -- already, so that the icon tells you in time to renew it: a whole
         -- number up to ns.EARLY_MAX. 0 waits until it has run out.
         early = 0,
-        -- When enemy nameplates are off: "on" turns them back on and says
-        -- so in chat, "tell" only says so, "off" does nothing.
+        -- When enemy nameplates are off: "on" turns them back on, "off"
+        -- leaves them off.
         nameplates = "on",
+        platesQuiet = false, -- true: nothing is said in chat about enemy nameplates
         corner = "TOPLEFT",
         size = 0, -- 0 sizes the icon from the button
         plain = false, -- draw the settings panel without the game's own controls
@@ -151,6 +152,17 @@ local function LoadSettings()
     end
     -- What an earlier version saved. Settings with no version at all are new.
     local version = type(saved.version) == "number" and saved.version or SETTINGS_VERSION
+    -- Up to 0.5.42 one setting said both what is done when enemy nameplates
+    -- are off and whether that is said in chat: "on" (turn them back on and
+    -- say so), "tell" (only say so) or "off" (neither). Since then the two
+    -- are apart.
+    if type(saved.platesQuiet) ~= "boolean" then
+        if saved.nameplates == "tell" then
+            saved.nameplates, saved.platesQuiet = "off", false
+        elseif saved.nameplates == "off" then
+            saved.platesQuiet = true
+        end
+    end
     for key, value in pairs(Defaults()) do
         if type(saved[key]) ~= type(value) then
             saved[key] = value
@@ -2865,16 +2877,17 @@ do
     -- way: your target, the enemy it picks for you, your focus, the one under
     -- the mouse and the targets of the others in your party.
     --
-    --   * What is done about it is one setting (/se nameplates), with three
-    --     choices for when the game's setting for enemy nameplates reads off:
-    --     "on" turns them back on and says so in chat, "tell" only says so,
-    --     "off" does nothing. The game refuses the change during a fight, so
-    --     then it is made when the fight ends. The addon never turns them off.
+    --   * What is done about it is one setting (/se nameplates on or off),
+    --     for when the game's setting for enemy nameplates reads off: "on"
+    --     turns them back on, "off" leaves them off. The game refuses the
+    --     change during a fight, so then it is made when the fight ends. The
+    --     addon never turns them off.
     --   * What is said without being asked is one sentence, each time the
     --     addon has turned them back on (ns.PLATES_BACK), and nothing before
-    --     that. Where they stay off, because the addon is only to tell or
-    --     the game did not let it, the same sentence with that one fact
-    --     changed (ns.PLATES_OFF).
+    --     that. Where they stay off, because the addon is to leave them off
+    --     or the game did not let it, the same sentence with that one fact
+    --     changed (ns.PLATES_OFF). A second setting (ns.db.platesQuiet, /se
+    --     nameplates quiet or announce) has neither said.
     --   * Knowing it. Reach.blind is true while there are no nameplates to go
     --     by: because the setting reads off, or because you have stood in a
     --     fight next to your target for a while and not one enemy had a
@@ -2914,10 +2927,10 @@ do
         return ns.db.nameplates == "on"
     end
 
-    --- A line said in chat about nameplates without being asked, where the
-    --- addon is to say so when they are off.
+    --- A line said in chat about nameplates without being asked, unless the
+    --- addon is to keep quiet about them.
     local function Announce(text)
-        if ns.db.nameplates ~= "off" then
+        if not ns.db.platesQuiet then
             ns.Print(text)
         end
     end
@@ -2930,7 +2943,7 @@ do
 
     ns.ShowPlatesWords = ShowThem
 
-    --- Said where the addon only tells: enemy nameplates are off.
+    --- Said where the addon leaves them off: enemy nameplates are off.
     local function TellOff()
         sighting.owed = nil
         Announce(ns.PLATES_OFF)
@@ -3083,8 +3096,8 @@ do
         return "later"
     end
 
-    --- Sets what the addon does when enemy nameplates are off: "on", "tell"
-    --- or "off" (/se nameplates and the settings), and sees to it at once.
+    --- Sets what the addon does when enemy nameplates are off: "on" or "off"
+    --- (/se nameplates and the settings), and sees to it at once.
     --- Never turns them off. False for any other word; otherwise it answers
     --- like Reach.Keep.
     function ns.SetNameplates(choice)
@@ -3094,6 +3107,14 @@ do
         ns.db.nameplates = choice
         stateDirty = true
         return Reach.Keep(ns.Now(), true)
+    end
+
+    --- Sets whether the addon keeps quiet in chat about enemy nameplates: it
+    --- then says neither that they are off nor that it turned them back on
+    --- (/se nameplates quiet or announce, and the settings).
+    function ns.SetPlatesQuiet(quiet)
+        ns.db.platesQuiet = quiet and true or false
+        stateDirty = true
     end
 
     --- Called in each pass: `walked` says whether the nameplates were gone

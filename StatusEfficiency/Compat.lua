@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.42"
+ns.VERSION = "0.5.43"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -679,8 +679,10 @@ end
 local PLATES_SETTING = "nameplateShowEnemies"
 
 -- What the addon can be told to do when enemy nameplates are off (see "With
--- no nameplates to go by" in Core.lua), in the order they are offered.
-ns.NAMEPLATE_CHOICES = { "on", "tell", "off", on = true, tell = true, off = true }
+-- no nameplates to go by" in Core.lua), in the order they are offered: turn
+-- them back on, or leave them off. Whether it says so in chat is a setting of
+-- its own (ns.db.platesQuiet).
+ns.NAMEPLATE_CHOICES = { "on", "off", on = true, off = true }
 
 --- Whether the game is set to show enemy nameplates: true, false, or nil
 --- when it will not say.

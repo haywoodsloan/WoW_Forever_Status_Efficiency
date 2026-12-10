@@ -165,8 +165,9 @@ local HELP = {
     "  /se usable <on | off> - shows an icon only on a skill you can use right now, or on every skill",
     "  /se early <1 | 2 | 3 | off> - counts an effect as gone that many seconds before it runs out, so that the",
     "    icon tells you in time to renew it, or counts it until it has run out",
-    "  /se nameplates <on | tell | off> - when enemy nameplates are off, turns them back on and says so, only",
-    "    says so, or does nothing. The addon reads the enemies around you from them",
+    "  /se nameplates <on | off> - when enemy nameplates are off, turns them back on, or leaves them off. The",
+    "    addon reads the enemies around you from them",
+    "  /se nameplates <quiet | announce> - says nothing in chat about enemy nameplates, or tells you about them",
     "  /se list - lists the skills on your action bars and what the addon does with each",
     "  /se track <skill> - puts a skill on Always, so it has an icon",
     "  /se ignore <skill> - puts a skill on Never, so it has no icon",
@@ -339,6 +340,12 @@ local function PlatesWords(choice)
     return tostring(choice)
 end
 
+--- What the addon does when enemy nameplates are off, and whether it says so
+--- in chat (`quiet`), as words that follow "the addon".
+local function PlatesDoes(choice, quiet)
+    return PlatesWords(choice) .. (quiet and ", without a word in chat" or " and says so in chat")
+end
+
 --- How things stand with enemy nameplates right now, as a sentence to follow
 --- another. `kept` is what ns.KeepsNameplates says. Nothing where the game
 --- does not say whether they are shown.
@@ -358,21 +365,33 @@ local function PlatesNow(kept)
     return " They are off right now, so " .. ns.BLIND_WORDS .. "."
 end
 
---- /se nameplates: what the addon does when enemy nameplates are off.
+-- The words /se nameplates takes for whether the addon says so in chat.
+local PLATES_QUIET = { quiet = true, announce = false }
+
+--- /se nameplates: what the addon does when enemy nameplates are off, and
+--- whether it says so in chat.
 function commands.nameplates(rest)
     local choice = Trim(rest):lower()
+    if PLATES_QUIET[choice] ~= nil then
+        ns.Options.Change(function()
+            ns.SetPlatesQuiet(PLATES_QUIET[choice])
+        end)
+        Print("When enemy nameplates are off, the addon now " .. PlatesDoes(ns.db.nameplates, ns.db.platesQuiet)
+            .. ".")
+        return
+    end
     if not ns.NAMEPLATE_CHOICES[choice] then
-        Print("When enemy nameplates are off, the addon " .. PlatesWords(ns.db.nameplates) .. "."
-            .. PlatesNow(ns.KeepsNameplates()) .. " It reads the enemies around you from them. To change what it "
-            .. "does, type /se nameplates on (it turns them back on and says so), /se nameplates tell (it only says "
-            .. "so) or /se nameplates off (it does nothing).")
+        Print("When enemy nameplates are off, the addon " .. PlatesDoes(ns.db.nameplates, ns.db.platesQuiet) .. "."
+            .. PlatesNow(ns.KeepsNameplates()) .. " It reads the enemies around you from them. To change that, "
+            .. "type /se nameplates on (it turns them back on) or /se nameplates off (it leaves them off), and /se "
+            .. "nameplates quiet (it says nothing in chat) or /se nameplates announce (it says so in chat).")
         return
     end
     local result, turned
     ns.Options.Change(function()
         result, turned = ns.SetNameplates(choice)
     end)
-    Print("When enemy nameplates are off, the addon now " .. PlatesWords(choice) .. "."
+    Print("When enemy nameplates are off, the addon now " .. PlatesDoes(choice, ns.db.platesQuiet) .. "."
         .. (turned and " They were off, so it turned them on." or PlatesNow(result)))
 end
 
@@ -1213,9 +1232,10 @@ function commands.debug()
         .. "nothing.", guesses and guesses.landed or 0, guesses and guesses.nothing or 0))
 
     local blind, why, setting = ns.SightProbe()
-    print(format("  Enemy nameplates: the game's setting reads %s. When they are off: %s (%s). Enemies seen by them: %s.",
+    print(format("  Enemy nameplates: the game's setting reads %s. When they are off: %s (%s), said in chat: %s. "
+        .. "Enemies seen by them: %s.",
         (setting == true and "on") or (setting == false and "off") or "nothing", tostring(ns.db.nameplates),
-        ns.KeepsNameplates(),
+        ns.KeepsNameplates(), YesNo(not ns.db.platesQuiet),
         (blind == true and ("no (" .. tostring(why) .. ")")) or (blind == false and "yes") or "not known yet"))
 
     local unit = ns.PrimaryEnemy()

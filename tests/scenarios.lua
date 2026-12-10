@@ -4514,7 +4514,7 @@ test("every command answers in whole sentences", function()
         "usable", "usable maybe", "usable off", "usable on",
         "early", "early soon", "early 2", "early", "early off",
         "nameplates", "nameplates sideways", "nameplates off", "nameplates", "nameplates tell", "nameplates",
-        "nameplates on",
+        "nameplates quiet", "nameplates", "nameplates on", "nameplates announce", "nameplates",
         "track", "track nonsense", "track s", "track rend", "track battle", "track shield", "track thunder",
         "track mortal strike", "buff shield", "buff battle", "buff mortal strike", "debuff heroic", "debuff thunder",
         "debuff mortal strike", "ignore heroic", "auto heroic", "auto mortal strike", "aoe rend", "single rend",
@@ -10344,7 +10344,7 @@ local PLATES_NEEDED = "Without enemy nameplates, the icons see fewer enemies."
 local PLATES_MISSED = "Enemy nameplates are off, so the icons see fewer enemies."
 local PLATES_LATER = "The addon turns enemy nameplates on when your fight ends."
 
-panel("Advanced tab, enemy nameplates: three choices, the same setting as /se nameplates, and a line that says what is so now",
+panel("Advanced tab, enemy nameplates: two choices, the same setting as /se nameplates, and a line that says what is so now",
     function(options)
         local w, ns = Simple(options)
         local view = w:openSettings().view
@@ -10352,7 +10352,7 @@ panel("Advanced tab, enemy nameplates: three choices, the same setting as /se na
         local window = w.env.StatusEfficiencyOptions.view
         w:click(view.tabs.advanced)
         w:click(window.tabs.advanced)
-        eq(ns.db.nameplates, "on", "a new install turns them back on and says so")
+        eq(ns.db.nameplates, "on", "a new install turns them back on")
         eq(view.plates.picked, "on")
         eq(view.plates.buttons.on.picked, true)
         eq(view.platesNote:GetText(), PLATES_READ, "under the choices: why the addon cares")
@@ -10366,26 +10366,23 @@ panel("Advanced tab, enemy nameplates: three choices, the same setting as /se na
 
         -- The choices are the ones the addon knows, in its order, and each says what it does.
         local choices = ns.Options.PLATES_CHOICES
+        eq(#choices, 2, "turn them back on, or leave them off")
         eq(#choices, #ns.NAMEPLATE_CHOICES, "as many choices as the addon has")
         for i = 1, #choices do
             eq(choices[i].key, ns.NAMEPLATE_CHOICES[i], "choice " .. i)
             check(view.plates.buttons[choices[i].key], "a button for " .. choices[i].key)
         end
-        eq(view.plates.buttons.on.label:GetText(), "Turn them on and tell me")
-        eq(view.plates.buttons.tell.label:GetText(), "Only tell me")
-        eq(view.plates.buttons.off.label:GetText(), "Do nothing")
+        eq(view.plates.buttons.tell, nil, "the choice that only told you is gone: that is the tick box under it")
+        eq(view.plates.buttons.on.label:GetText(), "Turn them back on")
+        eq(view.plates.buttons.off.label:GetText(), "Leave them off")
         title, lines = w:hover(view.plates.buttons.on)
-        eq(title, "Turn them on and tell me")
-        eq(lines[1], "The addon switches enemy nameplates back on and says so in chat. The game does not allow that "
-            .. "during a fight, so then the addon does it when the fight ends.")
+        eq(title, "Turn them back on")
+        eq(lines[1], "The addon switches enemy nameplates back on whenever it finds them off. The game does not allow "
+            .. "that during a fight, so then the addon does it when the fight ends.")
         w:unhover(view.plates.buttons.on)
-        title, lines = w:hover(view.plates.buttons.tell)
-        eq(title, "Only tell me")
-        eq(lines[1], "The addon says in chat that enemy nameplates are off, and leaves them off.")
-        w:unhover(view.plates.buttons.tell)
         title, lines = w:hover(view.plates.buttons.off)
-        eq(title, "Do nothing")
-        eq(lines[1], "The addon leaves enemy nameplates off, and says nothing in chat.")
+        eq(title, "Leave them off")
+        eq(lines[1], "The addon leaves enemy nameplates off, and the icons see fewer of the enemies around you.")
         w:unhover(view.plates.buttons.off)
 
         -- The row stands in the column of the other settings, its line under it, all inside the page.
@@ -10395,9 +10392,9 @@ panel("Advanced tab, enemy nameplates: three choices, the same setting as /se na
         eq(note.point[4], row.point[4], "the line starts under the choices")
         check(note.point[5] <= row.point[5] - 20, "below them")
         check(note.point[4] + note.fitRoom <= 624.01, "and ends inside the page")
-        check(view.problemHeading.point[5] <= note.point[5] - 13 - 6, "the next heading stands clear of the line")
+        check(view.platesQuiet.frame.point[5] + 10 <= note.point[5] - 13 - 6, "the tick box under it stands clear of the line")
 
-        -- "Do nothing" leaves the game's setting as it finds it.
+        -- "Leave them off" leaves the game's setting as it finds it.
         w:click(view.plates.buttons.off)
         eq(ns.db.nameplates, "off")
         eq(view.plates.picked, "off")
@@ -10412,20 +10409,8 @@ panel("Advanced tab, enemy nameplates: three choices, the same setting as /se na
             "the row follows the game's setting while the tab is open, and says what it costs")
         eq(window.platesNote:GetText(), PLATES_MISSED)
 
-        -- "Only tell me" leaves them off as well.
-        w:click(window.plates.buttons.tell)
-        eq(ns.db.nameplates, "tell")
-        eq(w:platesShown(), false)
-        eq(view.plates.picked, "tell")
-        eq(view.platesNote:GetText(), PLATES_MISSED)
-        w:setPlates(true)
-        w:advance(0.6)
-        eq(view.platesNote:GetText(), PLATES_NEEDED)
-
-        -- "Turn them on and tell me", picked while they are off, brings them back at once.
-        w:setPlates(false)
-        w:advance(0.6)
-        w:click(view.plates.buttons.on)
+        -- "Turn them back on", picked while they are off, brings them back at once.
+        w:click(window.plates.buttons.on)
         eq(ns.db.nameplates, "on")
         eq(w:platesShown(), true, "picking it turns them on")
         eq(view.plates.picked, "on")
@@ -10436,16 +10421,16 @@ panel("Advanced tab, enemy nameplates: three choices, the same setting as /se na
         for i = 1, #choices do
             byKey[choices[i].key] = choices[i]
         end
-        for _, key in ipairs({ "off", "tell", "on" }) do
+        for _, key in ipairs({ "off", "on" }) do
             local said = Answer(w, "nameplates " .. key)
-            check(said:find("When enemy nameplates are off, the addon now " .. byKey[key].words .. ".", 1, true),
-                "/se nameplates " .. key .. " says it in the row's words: " .. said)
+            check(said:find("When enemy nameplates are off, the addon now " .. byKey[key].words .. " and says so in chat.",
+                1, true), "/se nameplates " .. key .. " says it in the row's words: " .. said)
             eq(ns.db.nameplates, key)
             eq(view.plates.picked, key, "/se nameplates " .. key .. " moves the row")
             eq(window.plates.picked, key, "in both copies")
         end
-        check(Answer(w, "nameplates"):find("When enemy nameplates are off, the addon " .. byKey.on.words .. ".", 1, true),
-            "/se nameplates alone says which choice is set, in the same words")
+        check(Answer(w, "nameplates"):find("When enemy nameplates are off, the addon " .. byKey.on.words
+            .. " and says so in chat.", 1, true), "/se nameplates alone says which choice is set, in the same words")
 
         -- With the icons turned off the addon does nothing by itself, so the row is greyed and says why.
         w:click(view.tabs.display)
@@ -10461,6 +10446,113 @@ panel("Advanced tab, enemy nameplates: three choices, the same setting as /se na
         w:click(view.tabs.advanced)
         eq(view.plates.enabled, true)
         eq(view.platesNote:GetText(), PLATES_READ)
+        w:drain()
+        Clean(w)
+    end)
+
+panel("Advanced tab, No chat warnings: a tick box for /se nameplates quiet, which keeps both sentences out of chat",
+    function(options)
+        local w, ns = Simple(options)
+        local view = w:openSettings().view
+        w:slash("options")
+        local window = w.env.StatusEfficiencyOptions.view
+        w:click(view.tabs.advanced)
+        w:click(window.tabs.advanced)
+        w:drain()
+        local quiet, note = view.platesQuiet, view.platesQuietNote
+        eq(ns.db.platesQuiet, false, "a new install tells you")
+        eq(quiet.ticked, false)
+        eq(note:GetText(), "The addon tells you in chat when it turns them on.")
+        local title, lines = w:hover(view.platesQuietLabel)
+        w:unhover(view.platesQuietLabel)
+        eq(title, "No chat warnings")
+        eq(lines[1], "Tick this to have the addon say nothing in chat about enemy nameplates. Otherwise it tells you in chat "
+            .. "each time it turns them back on, or each time it finds them off where it leaves them off.")
+        title = w:hover(quiet.frame)
+        eq(title, "No chat warnings", "the box has the row's name too")
+        w:unhover(quiet.frame)
+
+        -- The row stands in the column of the others, its line beside the box, under the row above.
+        eq(quiet.frame.point[4], view.plates.frame.point[4], "the box starts in the column of the controls")
+        check(note.point[4] >= quiet.frame.point[4] + 26, "its line stands beside the box")
+        check(note.point[4] + note.fitRoom <= 624.01, "and ends inside the page")
+        check(view.problemHeading.point[5] <= quiet.frame.point[5] + 10 - 20 - 6, "the next heading stands clear of it")
+
+        -- Without the tick, turning them back on is said with the one sentence.
+        w:setPlates(false)
+        w:advance(0.6)
+        eq(w:platesShown(), true)
+        eq(w:drain(), SAID .. ns.PLATES_BACK, "the one sentence")
+
+        -- Ticked: they are still turned back on, without a word.
+        w:click(view.platesQuiet.frame)
+        eq(ns.db.platesQuiet, true)
+        eq(quiet.ticked, true)
+        eq(window.platesQuiet.ticked, true, "the other copy follows")
+        eq(note:GetText(), "Nothing about enemy nameplates is said in chat.")
+        eq(w:drain(), "", "the tick itself says nothing in chat")
+        w:setPlates(false)
+        w:advance(0.6)
+        eq(w:platesShown(), true, "the addon still turns them back on")
+        eq(w:drain(), "", "and says nothing about it")
+
+        -- Left off, nothing is said either, also not when a fight begins.
+        w:click(view.plates.buttons.off)
+        w:setPlates(false)
+        w:advance(0.6)
+        eq(w:platesShown(), false)
+        w:enterCombat()
+        w:advance(0.6)
+        w:leaveCombat()
+        w:advance(0.6)
+        eq(w:drain(), "", "nothing is said that they are off")
+
+        -- Unticked, the line says that the addon tells you, in the words of the choice it has.
+        w:click(window.platesQuiet.frame)
+        eq(ns.db.platesQuiet, false)
+        eq(view.platesQuiet.ticked, false)
+        w:advance(0.6)
+        eq(note:GetText(), "The addon tells you in chat when they are off.")
+        w:setPlates(true)
+        w:advance(0.6)
+        w:setPlates(false)
+        w:advance(0.6)
+        eq(w:drain(), SAID .. ns.PLATES_OFF, "now it says that they are off")
+
+        -- /se nameplates quiet and announce are the same setting, and the box follows them within a moment.
+        Replies(w, "nameplates quiet", "When enemy nameplates are off, the addon now leaves them off, without a word "
+            .. "in chat.")
+        eq(ns.db.platesQuiet, true)
+        w:advance(0.6)
+        eq(view.platesQuiet.ticked, true, "the tick box follows the chat command")
+        eq(window.platesQuiet.ticked, true, "in both copies")
+        eq(note:GetText(), "Nothing about enemy nameplates is said in chat.")
+        Replies(w, "nameplates on", "When enemy nameplates are off, the addon now turns them back on, without a word in "
+            .. "chat. They were off, so it turned them on.")
+        eq(w:platesShown(), true)
+        eq(ns.db.platesQuiet, true, "on or off leaves the tick alone")
+        Replies(w, "nameplates announce", "When enemy nameplates are off, the addon now turns them back on and says so "
+            .. "in chat.")
+        eq(ns.db.platesQuiet, false)
+        w:advance(0.6)
+        eq(view.platesQuiet.ticked, false)
+        eq(note:GetText(), "The addon tells you in chat when it turns them on.")
+        eq(Answer(w, "nameplates QUIET"):find("without a word in chat", 1, true) ~= nil, true, "in capitals too")
+        eq(ns.db.platesQuiet, true)
+        w:slash("nameplates announce")
+
+        -- With the icons turned off nothing is said at all, and the line says so. The box still takes a click.
+        w:click(view.tabs.display)
+        w:click(view.enable.frame)
+        w:click(view.tabs.advanced)
+        eq(note:GetText(), "The icons are off, so nothing is said in chat.")
+        w:click(view.platesQuiet.frame)
+        eq(ns.db.platesQuiet, true, "it can be set for when they are back on")
+        eq(note:GetText(), "The icons are off, so nothing is said in chat.")
+        w:click(view.tabs.display)
+        w:click(view.enable.frame)
+        w:click(view.tabs.advanced)
+        eq(note:GetText(), "Nothing about enemy nameplates is said in chat.")
         w:drain()
         Clean(w)
     end)
@@ -10534,8 +10626,8 @@ panel("Advanced tab, enemy nameplates: where the game's setting cannot be read, 
         eq(ns.EnemyPlates(), nil, "the addon cannot tell whether they are on")
         eq(view.plates.picked, "on")
         eq(view.platesNote:GetText(), PLATES_READ)
-        w:click(view.plates.buttons.tell)
-        eq(ns.db.nameplates, "tell")
+        w:click(view.plates.buttons.off)
+        eq(ns.db.nameplates, "off")
         eq(view.platesNote:GetText(), PLATES_NEEDED)
         Clean(w)
     end)
@@ -11165,6 +11257,8 @@ panel("Defaults asks first, and puts back the tab that is open and nothing else"
     w:click(view.tabs.advanced)
     w:click(view.plates.buttons.off)
     eq(ns.db.nameplates, "off")
+    w:click(view.platesQuiet.frame)
+    eq(ns.db.platesQuiet, true)
     w:setPlates(false)
     w:click(view.log.frame)
     eq(ns.db.log, true)
@@ -11179,6 +11273,7 @@ panel("Defaults asks first, and puts back the tab that is open and nothing else"
     eq(ns.db.early, 0, "an effect counts until it has run out again")
     eq(view.early.picked, 0)
     eq(ns.db.nameplates, "off", "the Advanced tab is left alone")
+    eq(ns.db.platesQuiet, true)
     eq(ns.db.log, true)
     eq(w:platesShown(), false)
     eq(ns.db.corner, "TOPLEFT")
@@ -11203,6 +11298,8 @@ panel("Defaults asks first, and puts back the tab that is open and nothing else"
     eq(ns.db.nameplates, "on", "the addon turns the nameplates on again")
     eq(view.plates.picked, "on")
     eq(w:platesShown(), true, "and they are back at once")
+    eq(ns.db.platesQuiet, false, "the addon says so in chat again")
+    eq(view.platesQuiet.ticked, false)
     eq(ns.db.log, false, "the log is off again")
     eq(view.log.ticked, false)
     eq(ns.db.plain, false)
@@ -11235,8 +11332,8 @@ test("settings: what Defaults puts back on the Display and Advanced tabs is what
         count = count + 1
         eq(ns.db[key], value, "a new install's " .. key)
     end
-    eq(count, 9, "whether, when, on which skills, how early, where and how large, and on the Advanced tab the "
-        .. "nameplates, the log and the plain controls")
+    eq(count, 10, "whether, when, on which skills, how early, where and how large, and on the Advanced tab the "
+        .. "nameplates, whether that is said in chat, the log and the plain controls")
     Clean(w)
 end)
 
@@ -14899,6 +14996,7 @@ panel("Advanced tab: three headings, and every setting that used to be a chat co
     local page = view.pages.advanced
     local rows = {
         { view.platesLabel, view.plates.frame, view.platesNote, 13 },
+        { view.platesQuietLabel, view.platesQuiet.frame, view.platesQuietNote, 0 },
         { view.logLabel, view.log.frame, view.logNote, 0 },
         { view.plainLabel, view.plain.frame, view.plainNote, 0 },
         { view.immuneLabel, view.immuneAll, view.immuneAllNote, 13 },
@@ -14924,7 +15022,7 @@ panel("Advanced tab: three headings, and every setting that used to be a chat co
         end
     end
     check(floor >= -page:GetHeight() + 6, "the last line ends above the foot of the tab")
-    check(view.problemHeading.point[5] <= view.platesNote.point[5] - 13 - 6, "the second heading stands clear")
+    check(view.problemHeading.point[5] <= view.platesQuiet.frame.point[5] + 10 - 20 - 6, "the second heading stands clear")
     check(view.log.frame.point[5] + 10 <= view.problemHeading.point[5] - 16 - 6, "and so does the row under it")
     check(view.overHeading.point[5] <= view.plain.frame.point[5] + 10 - 20 - 6, "the third heading stands clear")
     check(view.immuneAll.point[5] <= view.overHeading.point[5] - 16 - 6, "and so does the row under it")
@@ -15198,9 +15296,11 @@ panel("Advanced tab, The whole addon: one button does what /se reset does, and a
     w:slash("track rend")
     w:slash("immune sunder armor")
     w:slash("nameplates off")
+    w:slash("nameplates quiet")
     w:click(view.log.frame)
     w:drain()
     eq(ns.db.appear, "combat")
+    eq(ns.db.platesQuiet, true)
     eq(ns.db.log, true)
     check(next(ns.db.spells) ~= nil, "a skill is set by hand")
     check(next(ns.db.immune) ~= nil, "an enemy is listed as immune")
@@ -15245,6 +15345,8 @@ panel("Advanced tab, The whole addon: one button does what /se reset does, and a
     eq(view.log.ticked, false, "the tab shows it")
     eq(window.log.ticked, false, "in both copies")
     eq(view.plates.picked, "on")
+    eq(ns.db.platesQuiet, false)
+    eq(view.platesQuiet.ticked, false)
     eq(view.immuneAllNote:GetText(), "No kind of enemy is listed as immune to a skill.")
     eq(view.wipeNote:GetText(), says)
     eq(w:drain(), "", "the panel says nothing in chat")
@@ -15278,6 +15380,14 @@ test("settings, Advanced tab: every sentence a row can say fits its room, also i
             "Without enemy nameplates, the icons see fewer enemies.",
         }) do
             Whole(view.platesNote, text)
+        end
+        for _, text in ipairs({
+            "The icons are off, so nothing is said in chat.",
+            "Nothing about enemy nameplates is said in chat.",
+            "The addon tells you in chat when it turns them on.",
+            "The addon tells you in chat when they are off.",
+        }) do
+            Whole(view.platesQuietNote, text)
         end
         Whole(view.logNote, "The addon says in chat what it notices.")
         Whole(view.logNote, "The log is off.")
@@ -16751,13 +16861,14 @@ local BLIND = "a skill that hits every enemy around you is only checked on your 
     .. "under your mouse, the enemy the game picks for you and your party's targets"
 -- The one sentence the addon says about nameplates without being asked, each
 -- time it has turned them back on. And the same sentence for where they stay
--- off: it is only to tell, or the game did not let it.
+-- off: it is to leave them off, or the game did not let it.
 local PLATES_BACK = "Enemy nameplates have been re-enabled, they are required for Status Efficiency to accurately "
     .. "detect the statuses on enemies around you."
 local PLATES_OFF = "Enemy nameplates are disabled, they are required for Status Efficiency to accurately detect the "
     .. "statuses on enemies around you."
-local TO_CHANGE = " It reads the enemies around you from them. To change what it does, type /se nameplates on (it "
-    .. "turns them back on and says so), /se nameplates tell (it only says so) or /se nameplates off (it does nothing)."
+local TO_CHANGE = " It reads the enemies around you from them. To change that, type /se nameplates on (it turns "
+    .. "them back on) or /se nameplates off (it leaves them off), and /se nameplates quiet (it says nothing in chat) or "
+    .. "/se nameplates announce (it says so in chat)."
 
 test("nameplates: switched off, the addon turns them back on and says so", function()
     local w, ns = Warband()
@@ -16788,8 +16899,11 @@ test("nameplates: switched off, the addon turns them back on and says so", funct
     eq(sight.secure, true, "what the game says of the setting is kept")
     check(Last(sight.notes):find("the game's setting for enemy nameplates reads on", 1, true), Last(sight.notes))
     w:slash("")
-    check(w:drain():find("/se nameplates <on | tell | off> - when enemy nameplates are off, turns them back on and "
-        .. "says so, only", 1, true), "and /se lists the command")
+    local help = w:drain()
+    check(help:find("/se nameplates <on | off> - when enemy nameplates are off, turns them back on, or leaves them "
+        .. "off.", 1, true), "and /se lists the command")
+    check(help:find("/se nameplates <quiet | announce> - says nothing in chat about enemy nameplates, or tells you "
+        .. "about them", 1, true), "and the one that keeps it quiet")
     Clean(w)
 end)
 
@@ -16930,19 +17044,24 @@ test("nameplates: a game that will not let the addon turn them on is asked once 
     Clean(w)
 end)
 
-test("nameplates: told only to say so, the addon leaves them off and says so when they go off", function()
+test("nameplates: left off, the addon says so each time they go off", function()
     local w, ns = Warband()
     w:advance(0.5)
-    Replies(w, "nameplates tell", "When enemy nameplates are off, the addon now only says so in chat. They are on "
-        .. "right now.")
-    eq(ns.db.nameplates, "tell")
+    Replies(w, "nameplates off", "When enemy nameplates are off, the addon now leaves them off and says so in chat. "
+        .. "They are on right now.")
+    eq(ns.db.nameplates, "off")
+    eq(ns.db.platesQuiet, false, "it still tells you")
     eq(ns.KeepsNameplates(), "off")
-    Replies(w, "nameplates", "When enemy nameplates are off, the addon only says so in chat. They are on right now."
-        .. TO_CHANGE)
-    -- A word it does not know changes nothing, and is told the three there are.
-    Replies(w, "nameplates quietly", "When enemy nameplates are off, the addon only says so in chat. They are on right "
-        .. "now." .. TO_CHANGE)
-    eq(ns.db.nameplates, "tell")
+    Replies(w, "nameplates", "When enemy nameplates are off, the addon leaves them off and says so in chat. They are on "
+        .. "right now." .. TO_CHANGE)
+    -- A word it does not know changes nothing, and is told the ones there are.
+    Replies(w, "nameplates quietly", "When enemy nameplates are off, the addon leaves them off and says so in chat. They "
+        .. "are on right now." .. TO_CHANGE)
+    -- Nor is the word of the choice there was before 0.5.43 that only told you.
+    Replies(w, "nameplates tell", "When enemy nameplates are off, the addon leaves them off and says so in chat. They "
+        .. "are on right now." .. TO_CHANGE)
+    eq(ns.db.nameplates, "off")
+    eq(ns.db.platesQuiet, false)
 
     w:setPlates(false)
     eq(w:platesShown(), false, "left off")
@@ -16953,8 +17072,8 @@ test("nameplates: told only to say so, the addon leaves them off and says so whe
     eq(w:drain(), "", "said once")
     eq(w.platesAsked, 0)
     w:leaveCombat()
-    Replies(w, "nameplates", "When enemy nameplates are off, the addon only says so in chat. They are off right now, "
-        .. "so " .. BLIND .. "." .. TO_CHANGE)
+    Replies(w, "nameplates", "When enemy nameplates are off, the addon leaves them off and says so in chat. They are "
+        .. "off right now, so " .. BLIND .. "." .. TO_CHANGE)
 
     -- Said each time they go off.
     w:setPlates(true)
@@ -16983,10 +17102,14 @@ test("nameplates: told only to say so, the addon leaves them off and says so whe
     Clean(w)
 end)
 
-test("nameplates: off already when you log in, the addon that only tells says so when a fight begins, not for loading", function()
+test("nameplates: off already when you log in, the addon that leaves them off says so when a fight begins, not for loading", function()
+    -- Saved before 0.5.43, when one choice was to only say so: that is now to
+    -- leave them off, and to say so.
     local saved = Seasoned()
     saved.nameplates = "tell"
-    local w = Warband({ plates = false, saved = saved })
+    local w, ns = Warband({ plates = false, saved = saved })
+    eq(ns.db.nameplates, "off")
+    eq(ns.db.platesQuiet, false)
     w:advance(5)
     eq(w:drain(), "", "nothing is said for loading")
     eq(w:platesShown(), false)
@@ -17003,13 +17126,17 @@ test("nameplates: off already when you log in, the addon that only tells says so
     Clean(w)
 end)
 
-test("nameplates: told to do nothing, the addon neither turns them on nor says a word", function()
+test("nameplates: left off and kept quiet, the addon neither turns them on nor says a word", function()
     local w, ns = Warband()
     local bandit = Foe(w, "Bandit", 3)
     w:target(bandit)
     w:advance(0.5)
-    Replies(w, "nameplates off", "When enemy nameplates are off, the addon now does nothing. They are on right now.")
+    Replies(w, "nameplates off", "When enemy nameplates are off, the addon now leaves them off and says so in chat. "
+        .. "They are on right now.")
+    Replies(w, "nameplates quiet", "When enemy nameplates are off, the addon now leaves them off, without a word in "
+        .. "chat.")
     eq(ns.db.nameplates, "off")
+    eq(ns.db.platesQuiet, true)
     eq(ns.KeepsNameplates(), "off")
     w:setPlates(false)
     w:advance(3)
@@ -17021,26 +17148,31 @@ test("nameplates: told to do nothing, the addon neither turns them on nor says a
     eq(w:platesShown(), false)
     eq(w.platesAsked, 0)
     eq(w.platesBlocked, 0)
-    Replies(w, "nameplates", "When enemy nameplates are off, the addon does nothing. They are off right now, so "
-        .. BLIND .. "." .. TO_CHANGE)
-    Replies(w, "plates off", "When enemy nameplates are off, the addon now does nothing. They are off right now, so "
-        .. BLIND .. ".")
+    Replies(w, "nameplates", "When enemy nameplates are off, the addon leaves them off, without a word in chat. They "
+        .. "are off right now, so " .. BLIND .. "." .. TO_CHANGE)
+    Replies(w, "plates off", "When enemy nameplates are off, the addon now leaves them off, without a word in chat. "
+        .. "They are off right now, so " .. BLIND .. ".")
     -- Choosing never turns them off.
     w:setPlates(true)
-    w:slash("nameplates tell")
+    w:slash("nameplates announce")
     w:slash("nameplates off")
+    w:slash("nameplates quiet")
     eq(w:platesShown(), true)
     w:drain()
 
     w:slash("reset")
     w:drain()
     eq(ns.db.nameplates, "on", "/se reset has the addon turn them back on again")
+    eq(ns.db.platesQuiet, false, "and say so again")
     Clean(w)
 
-    -- Off when you log in: nothing is done, nothing said, in a fight or out of one.
+    -- Off when you log in: nothing is done, nothing said, in a fight or out of one. Saved
+    -- before 0.5.43, when doing nothing was one choice: it is now to leave them off, quietly.
     local saved = Seasoned()
     saved.nameplates = "off"
-    w = Warband({ plates = false, saved = saved })
+    w, ns = Warband({ plates = false, saved = saved })
+    eq(ns.db.nameplates, "off")
+    eq(ns.db.platesQuiet, true)
     w:advance(5)
     w:enterCombat()
     w:advance(3)
@@ -17049,12 +17181,28 @@ test("nameplates: told to do nothing, the addon neither turns them on nor says a
     eq(w.platesAsked, 0)
     Clean(w)
 
-    -- A word that was saved and is not one of the three is taken for the usual choice.
+    -- Saved since then, the two settings are taken as they are.
     saved = Seasoned()
-    saved.nameplates = "quiet"
+    saved.nameplates, saved.platesQuiet = "off", false
+    w, ns = Warband({ saved = saved })
+    eq(ns.db.nameplates, "off")
+    eq(ns.db.platesQuiet, false)
+    Clean(w)
+    saved = Seasoned()
+    saved.nameplates, saved.platesQuiet = "on", true
     w, ns = Warband({ saved = saved })
     eq(ns.db.nameplates, "on")
+    eq(ns.db.platesQuiet, true)
+    Clean(w)
+
+    -- A word that was saved and is not one of the two is taken for the usual choice.
+    saved = Seasoned()
+    saved.nameplates, saved.platesQuiet = "quiet", "yes"
+    w, ns = Warband({ saved = saved })
+    eq(ns.db.nameplates, "on")
+    eq(ns.db.platesQuiet, false)
     eq(ns.SetNameplates("sideways"), false)
+    eq(ns.SetNameplates("tell"), false, "the choice to only tell is gone")
     eq(ns.db.nameplates, "on")
     Clean(w)
 end)
@@ -17065,6 +17213,8 @@ test("nameplates: chosen in a fight, turning them on is promised for when the fi
     local w, ns = Skirmish({ saved = saved })
     w:setPlates(false)
     eq(w:drain(), "")
+    Replies(w, "nameplates announce", "When enemy nameplates are off, the addon now leaves them off and says so in chat.")
+    eq(w:drain(), "", "nothing more is said for it")
     Replies(w, "nameplates on", "When enemy nameplates are off, the addon now turns them back on and says so in chat. "
         .. "They are off right now, and the game does not let an addon turn them on during a fight, so the addon "
         .. "does that when your fight ends.")
@@ -17193,7 +17343,8 @@ test("no nameplates: an area skill is not hidden for having nobody in its reach,
     eq(w:icon("ActionButton2"), "check")
     eq(w:icon("ActionButton3"), nil, "a skill for your target is out of range as ever")
     w:slash("debug")
-    check(w:drain():find("Enemy nameplates: the game's setting reads off. When they are off: off (off). Enemies seen "
+    check(w:drain():find("Enemy nameplates: the game's setting reads off. When they are off: off (off), said in chat: "
+        .. "no. Enemies seen "
         .. "by them: no (off).", 1, true), "said in /se debug")
 
     w:setPlates(true) -- you show them again
@@ -17207,7 +17358,8 @@ test("no nameplates: an area skill is not hidden for having nobody in its reach,
     eq(sight.blind.back, 1)
     eq(sight.most, 1)
     w:slash("debug")
-    check(w:drain():find("Enemy nameplates: the game's setting reads on. When they are off: off (off). Enemies seen "
+    check(w:drain():find("Enemy nameplates: the game's setting reads on. When they are off: off (off), said in chat: "
+        .. "no. Enemies seen "
         .. "by them: yes.", 1, true), "said in /se debug")
     eq(w:drain(), "")
     Clean(w)
@@ -17488,7 +17640,7 @@ test("no nameplates: next to your target in a fight with not one nameplate, none
     check(Last(sight.notes):find("no enemy has a nameplate, though your target is within 10 yards and the setting "
         .. "reads on", 1, true), Last(sight.notes))
     w:slash("debug")
-    check(w:drain():find("When they are off: on (on). Enemies seen by them: yes.", 1, true))
+    check(w:drain():find("When they are off: on (on), said in chat: yes. Enemies seen by them: yes.", 1, true))
     Clean(w)
 end)
 

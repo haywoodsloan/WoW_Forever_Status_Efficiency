@@ -178,18 +178,15 @@ end
 Options.EARLY_CHOICES = EARLY_CHOICES
 
 -- What the addon does when it finds enemy nameplates switched off, which it
--- reads the enemies around you from: the three of ns.NAMEPLATE_CHOICES.
--- `words` ends the sentence "When enemy nameplates are off, the addon ...",
--- for chat.
+-- reads the enemies around you from: the two of ns.NAMEPLATE_CHOICES. Whether
+-- it says so in chat is a tick box of its own. `words` follows "When enemy
+-- nameplates are off, the addon", for chat.
 local PLATES_CHOICES = {
-    { key = "on", label = "Turn them on and tell me", width = 172, words = "turns them back on and says so in chat",
-        tip = "Turn them on and tell me",
-        body = "The addon switches enemy nameplates back on and says so in chat. The game does not allow that "
-            .. "during a fight, so then the addon does it when the fight ends." },
-    { key = "tell", label = "Only tell me", width = 92, words = "only says so in chat", tip = "Only tell me",
-        body = "The addon says in chat that enemy nameplates are off, and leaves them off." },
-    { key = "off", label = "Do nothing", width = 80, words = "does nothing", tip = "Do nothing",
-        body = "The addon leaves enemy nameplates off, and says nothing in chat." },
+    { key = "on", label = "Turn them back on", width = 124, words = "turns them back on", tip = "Turn them back on",
+        body = "The addon switches enemy nameplates back on whenever it finds them off. The game does not allow "
+            .. "that during a fight, so then the addon does it when the fight ends." },
+    { key = "off", label = "Leave them off", width = 104, words = "leaves them off", tip = "Leave them off",
+        body = "The addon leaves enemy nameplates off, and the icons see fewer of the enemies around you." },
 }
 Options.PLATES_CHOICES = PLATES_CHOICES
 
@@ -3950,7 +3947,7 @@ local function GameDrawn()
 end
 
 -- Where the rows of the tab start, from the top of the page.
-local ADVANCED_ROWS = { plates = -40, log = -126, plain = -156, immune = -226, wipe = -274 }
+local ADVANCED_ROWS = { plates = -40, quiet = -90, log = -156, plain = -186, immune = -256, wipe = -304 }
 
 local function BuildAdvanced(view, page)
     local labelRoom = L.control - L.label - 10
@@ -3960,8 +3957,9 @@ local function BuildAdvanced(view, page)
     Heading(page, "Enemy nameplates", -12)
 
     -- Enemy nameplates: the addon reads the enemies around you from them. One
-    -- setting says what it does when they are off, the same as /se nameplates,
-    -- and the sentence under it says what is so right now.
+    -- setting says what it does when they are off, the same as /se nameplates
+    -- on or off, and the sentence under it says what is so right now. A tick
+    -- box under that keeps it quiet about them in chat.
     view.platesLabel = RowLabel(page, "If nameplates are off", L.label, rows.plates, labelRoom,
         "The addon reads the enemies around you from their nameplates. While enemy nameplates are off, a skill "
             .. "that hits every enemy around you is only checked on your target, your focus, the enemy under your "
@@ -3978,7 +3976,24 @@ local function BuildAdvanced(view, page)
     platesNote:SetPoint("TOPLEFT", page, "TOPLEFT", L.control, rows.plates - NOTE_DROP)
     view.platesNote = platesNote
 
-    view.problemHeading = Heading(page, "Finding a problem", -98)
+    -- Nothing said in chat about enemy nameplates, the same as /se nameplates
+    -- quiet (and announce to undo it).
+    view.platesQuietLabel = RowLabel(page, "No chat warnings", L.label, rows.quiet, labelRoom,
+        "Tick this to have the addon say nothing in chat about enemy nameplates. Otherwise it tells you in chat "
+            .. "each time it turns them back on, or each time it finds them off where it leaves them off.")
+    local quiet = TickBox(page, "")
+    quiet.frame:SetPoint("LEFT", page, "TOPLEFT", L.control, rows.quiet - 10)
+    quiet.onChange = function(ticked)
+        ns.SetPlatesQuiet(ticked)
+        Options.RefreshAll()
+    end
+    Tip(quiet.frame, "No chat warnings")
+    view.platesQuiet = quiet
+    local quietNote = Note(page, wide - 40)
+    quietNote:SetPoint("LEFT", page, "TOPLEFT", L.control + 40, rows.quiet - 10)
+    view.platesQuietNote = quietNote
+
+    view.problemHeading = Heading(page, "Finding a problem", -128)
 
     -- A running log in chat, the same as /se log.
     view.logLabel = RowLabel(page, "Log in chat", L.label, rows.log, labelRoom,
@@ -4013,7 +4028,7 @@ local function BuildAdvanced(view, page)
     plainNote:SetPoint("LEFT", page, "TOPLEFT", L.control + 40, rows.plain - 10)
     view.plainNote = plainNote
 
-    view.overHeading = Heading(page, "Starting over", -198)
+    view.overHeading = Heading(page, "Starting over", -228)
 
     -- The lists of immune enemies, for every skill at once: /se immune forget.
     view.immuneLabel = RowLabel(page, "Immune enemies", L.label, rows.immune, labelRoom,
@@ -4067,7 +4082,7 @@ local function BuildAdvanced(view, page)
     function view.RefreshAdvanced(again)
         local on, fighting = ns.db.enabled and true or false, ns.InCombat() and true or false
         local choice, keeps, plated = ns.db.nameplates, ns.KeepsNameplates(), ns.EnemyPlates()
-        local logging, wants = ns.db.log == true, ns.db.plain == true
+        local hushed, logging, wants = ns.db.platesQuiet == true, ns.db.log == true, ns.db.plain == true
         local names = Spells:ImmuneSpells()
         local kinds = 0
         for i = 1, #names do
@@ -4076,7 +4091,7 @@ local function BuildAdvanced(view, page)
         -- The skills seen to work on a totem are on no list, and are forgotten with the lists.
         local totems = #Spells:TotemSpells()
         local now = concat({ tostring(on), tostring(fighting), tostring(choice), tostring(keeps), tostring(plated),
-            tostring(logging), tostring(wants), kinds, #names, totems, tostring(view.asking) }, "/")
+            tostring(hushed), tostring(logging), tostring(wants), kinds, #names, totems, tostring(view.asking) }, "/")
         if again and now == shown then
             return
         end
@@ -4099,6 +4114,17 @@ local function BuildAdvanced(view, page)
             platesNote.Tell("The addon reads the enemies near you from their nameplates.")
         else
             platesNote.Tell("Without enemy nameplates, the icons see fewer enemies.")
+        end
+
+        quiet.Set(hushed)
+        if not on then
+            quietNote.Tell("The icons are off, so nothing is said in chat.")
+        elseif hushed then
+            quietNote.Tell("Nothing about enemy nameplates is said in chat.")
+        elseif choice == "on" then
+            quietNote.Tell("The addon tells you in chat when it turns them on.")
+        else
+            quietNote.Tell("The addon tells you in chat when they are off.")
         end
 
         log.Set(logging)
@@ -4180,6 +4206,7 @@ local DEFAULTS = {
     corner = "TOPLEFT",
     size = 0,
     nameplates = "on",
+    platesQuiet = false,
     log = false,
     plain = false,
 }
@@ -4216,6 +4243,7 @@ local RESETS = {
     -- The lists of immune enemies and what the addon learned are not settings: they stay.
     advanced = function()
         ns.SetNameplates(DEFAULTS.nameplates)
+        ns.SetPlatesQuiet(DEFAULTS.platesQuiet)
         ns.db.log = DEFAULTS.log
         ns.db.plain = DEFAULTS.plain
     end,

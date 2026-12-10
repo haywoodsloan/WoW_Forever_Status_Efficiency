@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.42 is an early draft. It loads and draws its icons in the real
+Version 0.5.43 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.42."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.43."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -119,8 +119,9 @@ The addon reads the enemies around you from their nameplates, so it keeps
 enemy nameplates on. If it finds them off, it turns them back on and says so
 in chat, in one sentence. The game does not let an addon do that during a
 fight: there the addon waits, and turns them on and says so when the fight
-ends. You can have it only tell you, or do nothing, with
-`/se nameplates` (see [Without enemy nameplates](#without-enemy-nameplates)).
+ends. You can have it leave them off instead, and keep it from saying anything
+about them in chat, on the Advanced tab or with `/se nameplates`
+(see [Without enemy nameplates](#without-enemy-nameplates)).
 
 A skill you cannot use right now shows no icon either, whatever the icon would
 have said: the target is too close or too far, you are in the wrong stance, the
@@ -321,18 +322,22 @@ a chat command only, and still is one as well:
   switched off, the same setting as `/se nameplates`. It reads the enemies
   around you from them
   (see [Without enemy nameplates](#without-enemy-nameplates)).
-  - **Turn them on and tell me** (the default): the addon switches them back
-    on and says so in chat. The game does not allow that during a fight, so
-    then the addon does it when the fight ends.
-  - **Only tell me**: the addon says in chat that they are off, and leaves
-    them off.
-  - **Do nothing**: the addon leaves them off and says nothing.
+  - **Turn them back on** (the default): the addon switches them back on
+    whenever it finds them off. The game does not allow that during a fight,
+    so then the addon does it when the fight ends.
+  - **Leave them off**: the addon leaves them off, and the icons see fewer of
+    the enemies around you.
 
-  The line under the three says what is so right now: that the addon reads the
+  The line under the two says what is so right now: that the addon reads the
   enemies near you from their nameplates, that it turns them on when your
   fight ends, that the game did not let it, or that they are off and the icons
   see fewer enemies. While the icons are turned off the row is greyed out,
   since the addon then leaves nameplates alone.
+- **No chat warnings**: tick this to have the addon say nothing in chat about
+  enemy nameplates, the same as `/se nameplates quiet` (`/se nameplates
+  announce` undoes it). Unticked (the default), it tells you in chat each time
+  it turns them back on, or each time it finds them off where it leaves them
+  off. The line beside the box says which.
 - **Log in chat**: while this is ticked, the addon says in chat what it
   notices as it happens, for tracking down a problem. The same as `/se log`.
 - **Plain controls**: tick this to have the panel draw its own buttons, tick
@@ -382,7 +387,8 @@ line saying so (since 0.5.17; it used to print the whole list of commands).
 | `/se when <always\|combat\|group>` | When the icons appear: always, only while you are in combat, or while you or someone in your group close by is in combat (the default). `party` and `raid` work for `group`. |
 | `/se usable <on\|off>` | `on` (the default) shows an icon only on a skill you can use right now. `off` shows it on every skill. |
 | `/se early <1\|2\|3\|off>` | Counts an effect as gone that many seconds before it runs out, so that the icon tells you in time to renew it. `off` (the default) counts it until it has run out. Without a word it says which is set (see [An effect that is about to run out](#an-effect-that-is-about-to-run-out)). |
-| `/se nameplates <on\|tell\|off>` | What the addon does when enemy nameplates are off: `on` (the default) turns them back on and says so in chat, `tell` only says so, `off` does nothing. Without a word it says which of the three is set and whether nameplates are on right now. |
+| `/se nameplates <on\|off>` | What the addon does when enemy nameplates are off: `on` (the default) turns them back on, `off` leaves them off. Without a word it says what is set and whether nameplates are on right now. |
+| `/se nameplates <quiet\|announce>` | Whether the addon says so in chat: `quiet` has it say nothing in chat about enemy nameplates, `announce` (the default) has it tell you each time it turns them back on, or finds them off where it leaves them off. |
 | `/se list` | Lists the skills on your action bars and says of each what its icon checks and why it has one, or why it has none. |
 | `/se track <skill>` | Puts the skill on Always, so it has an icon. The answer says what the icon will check. |
 | `/se buff <skill>` | Puts the skill on Always, and treats its effect as a buff on you. |
@@ -1113,22 +1119,26 @@ A nameplate is the one handle the game gives an addon on an enemy you have
 not targeted: through it the addon can ask whether the enemy is in the fight
 and how far off it stands, and hears when its effects change. So the addon
 wants enemy nameplates on. What it does when it finds them off is one setting
-with three choices:
+with two choices:
 
-- `/se nameplates on` (the default): it turns them back on and says so in
-  chat.
-- `/se nameplates tell`: it leaves them off, and says in chat that they are
-  disabled.
-- `/se nameplates off`: it does nothing and says nothing.
+- `/se nameplates on` (the default): it turns them back on.
+- `/se nameplates off`: it leaves them off.
+
+Whether it says so in chat is a second setting: `/se nameplates quiet` has it
+say nothing about them, and `/se nameplates announce` (the default) has it
+speak again. On the Advanced tab these are the row **If nameplates are off**
+and the tick box **No chat warnings**. Up to version 0.5.42 they were one
+setting with three choices: "Only tell me" is now "Leave them off" with the
+box unticked, and "Do nothing" is "Leave them off" with the box ticked.
 
 All it ever says about them without being asked is one sentence. After
 turning them back on: "Enemy nameplates have been re-enabled, they are
 required for Status Efficiency to accurately detect the statuses on enemies
-around you." Where they stay off, because the addon is only to tell or the
-game did not let it turn them on, the same sentence with "are disabled" in
-place of "have been re-enabled".
+around you." Where they stay off, because the addon is to leave them off or
+the game did not let it turn them on, the same sentence with "are disabled"
+in place of "have been re-enabled".
 
-`/se nameplates` alone says which is set. The setting it looks at is the
+`/se nameplates` alone says what is set. The setting it looks at is the
 game's own for enemy nameplates, the one the V key switches. The addon never
 turns nameplates off, and leaves the setting alone while its icons are
 turned off.
@@ -1139,8 +1149,8 @@ fight, the addon says nothing yet: it turns nameplates on when the fight
 ends, and says its sentence then. Should the game refuse out of a fight as
 well, the addon says once that they are disabled and tries again every
 minute. Nameplates that were off when you logged in are turned on then, with
-the same sentence. Where the addon only tells, it says nothing for logging in
-and waits for your next fight to begin.
+the same sentence. Where the addon leaves them off, it says nothing for
+logging in and waits for your next fight to begin.
 
 While no enemy has a nameplate, a skill that hits every enemy around you is
 judged on the enemies the game still names: your target, your focus, the
