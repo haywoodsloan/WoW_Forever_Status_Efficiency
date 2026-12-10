@@ -1191,6 +1191,10 @@ function commands.debug()
     local group = ns.GroupState()
     print("  Your group: " .. (GROUP_WORDS[group] or "nothing known")
         .. (group == "fighting" and GROUP_FIGHT[ns.db.appear] or "") .. ".")
+    if ns.PetFighting() then
+        print("  Your pet is fighting beside you: a change on an enemy may be its doing, so your casts teach the "
+            .. "addon what they would beside your group.")
+    end
 
     local buttons, withSpell, showing = #ns.buttons, 0, 0
     for i = 1, buttons do

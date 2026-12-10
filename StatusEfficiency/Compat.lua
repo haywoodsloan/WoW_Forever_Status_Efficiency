@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.41"
+ns.VERSION = "0.5.42"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -376,13 +376,24 @@ function ns.GroupState()
     return state
 end
 
+--- True while your pet may be putting effects of its own on your enemies: it
+--- is in a fight, or the game will not say whether it is. A pet's poison, its
+--- howl or its taunt comes and goes on an enemy at moments of the pet's own
+--- choosing, just as a group member's effects do.
+function ns.PetFighting()
+    if not ns.Exists("pet") then
+        return false
+    end
+    return Flag(UnitAffectingCombat, "pet") ~= false
+end
+
 --- True while someone in your party or raid may be putting effects on the
 --- enemies near you: they are in combat close by, or the game will not say
 --- whether they are. A report that an enemy's effects changed may then be
---- about an effect of theirs.
+--- about an effect of theirs. The same holds while your pet fights.
 function ns.Crowded()
     local state = ns.GroupState()
-    return state == "fighting" or state == "unsaid"
+    return state == "fighting" or state == "unsaid" or ns.PetFighting()
 end
 
 --------------------------------------------------------------------------------

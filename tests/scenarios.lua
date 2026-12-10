@@ -1580,7 +1580,7 @@ test("reports: what an enemy's death taught an earlier version does not earn a s
     end
 
     local w, ns = Play(1)
-    eq(ns.db.version, 4, "the saved settings are brought up to date")
+    eq(ns.db.version, 5, "the saved settings are brought up to date")
     eq(w:icon("ActionButton1"), nil, "the finishing move is without its icon")
     eq(ns.db.learned["Finishing Blow"].casts, 15)
     eq(ns.db.learned["Finishing Blow"].hits, 11, "its count is taken down to short of earning one")
@@ -2212,7 +2212,7 @@ test("reports: what a group's effects taught 0.5.35 does not keep a skill its ic
     end
 
     local w, ns = Play(3)
-    eq(ns.db.version, 4, "the saved settings are brought up to date")
+    eq(ns.db.version, 5, "the saved settings are brought up to date")
     eq(ns.db.learned.Starbolt.casts, 22)
     eq(ns.db.learned.Starbolt.hits, 16, "the nuke's count is taken down")
     eq(w:icon("ActionButton1"), nil, "and it has no icon")
@@ -4800,7 +4800,7 @@ test("nothing is said in chat when the addon loads", function()
         ["Heroic Strike"] = { casts = 9, hits = 8 },
     } })
     w3:advance(2)
-    eq(ns3.db.version, 4, "the settings were brought up to date")
+    eq(ns3.db.version, 5, "the settings were brought up to date")
     eq(w3:drain(), "", "chat after the first login with a new version")
 
     -- The version is there for the asking.
@@ -18526,7 +18526,7 @@ test("charges: the numbers an earlier version took for stacks are dropped when i
     end
     -- Saved by 0.5.19: Retaliation read with twenty-nine charges left.
     local w, ns = Retaliating({ maxStacks = "none" }, Saved(2))
-    eq(ns.db.version, 4)
+    eq(ns.db.version, 5)
     eq(ns.db.learned.Retaliation.stacks, nil, "dropped")
     eq(ns.db.learned.Retaliation.duration, 15, "what else was learned of the skill stays")
     eq(ns.db.learned["Creeping Rot"].stacks, nil, "and so is every other number read: it is read again")
@@ -23840,6 +23840,326 @@ test("data: Data.lua, made from WoW Forever's own spell tables, knows the skills
     })
     local _, _, _, source = ns.Spells:Tracking(ns.Spells:Get(5178, ns.Now()))
     eq(source, "nothing")
+    Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Learning beside other players (0.5.42)
+--
+-- What the addon learns by itself from your casts, where someone else's
+-- effects come and go on your enemies too: a group member's, your pet's, or
+-- one that keeps yours off.
+--------------------------------------------------------------------------------
+
+--- A cat that fights for you, as the game shows your pet.
+local function Cat(w, fighting)
+    local cat = { guid = "Pet-0-1-2-3-417-0000000001", name = "Cat", hostile = false, npc = true, owned = true,
+        auras = {}, engaged = fighting }
+    w.tokens.pet = cat
+    return cat
+end
+
+test("group learning: a cast that someone else's copy kept off is not held against the skill", function()
+    -- Of two effects that will not go on an enemy together, the one that is
+    -- there can keep the other off, and the game says nothing of it: another
+    -- warrior's stronger shout keeps yours off. Three such casts in a row
+    -- used to cost the shout its icon.
+    local w, ns, boar, warrior = Party(nil, DEMO, REND)
+    w:partyCast(warrior, DEMO) -- before the fight: their copy is read off the boar
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "their shout is on the boar")
+    w:cast(REND) -- the fight begins, and the boar is heard reporting its changes
+    w:advance(2)
+    for cast = 1, 3 do
+        w:cast(DEMO, { hits = {} }) -- theirs keeps yours off, and the game says nothing
+        w:advance(3)
+        eq(w:icon("ActionButton1"), "cross", "theirs is still on the boar after cast " .. cast)
+    end
+    local learned = ns.db.learned["Demoralizing Shout"]
+    eq(learned and learned.casts or 0, 0, "nothing was held against the skill")
+    eq(ns.db.report.verdicts["kept off"], 3)
+    check(Last(ns.db.report.casts):find("Demoralizing Shout (debuff, hidden, waited for a report): kept off", 1, true),
+        Last(ns.db.report.casts))
+
+    -- The other enemies a cast goes to still tell what they tell.
+    local wolf = w:addMob("Wolf", { engaged = true })
+    w:showPlate(wolf)
+    w:advance(0.5)
+    w:cast(DEMO, { hits = {} }) -- kept off the boar, and nothing on the wolf either
+    w:advance(3)
+    eq(ns.db.learned["Demoralizing Shout"].casts, 1, "the wolf had nothing to keep it off: that cast counts")
+    eq(ns.db.learned["Demoralizing Shout"].hits, 0)
+    check(Last(ns.db.report.casts):find(": silent, kept off", 1, true), Last(ns.db.report.casts))
+    Clean(w)
+end)
+
+test("group learning: a cast that an effect named for the skill kept off is not held against it, on your own too", function()
+    local w, ns, boar = Simple({ saved = Proven() })
+    w:slash("same rend = Garrote")
+    w:applyAura(boar, "Garrote", 30, false) -- someone's, read before the fight
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "Rend would do no more for a boar that has Garrote")
+    -- Before the fight, where the boar's effects can be read before and after:
+    -- nothing new on it is no miss either.
+    w:cast(REND, { quiet = true, miss = true, word = false })
+    w:advance(2.5)
+    eq(ns.db.learned.Rend and ns.db.learned.Rend.casts or 0, 0, "nothing was held against Rend before the fight")
+    check(Last(ns.db.report.casts):find("Rend (debuff, open, waited for a report): kept off", 1, true),
+        Last(ns.db.report.casts))
+    w:cast(HEROIC) -- the fight begins
+    w:advance(1)
+    w:applyAura(boar, "Bleeding", 5, false) -- and the boar is heard reporting its changes
+    w:advance(1)
+    for cast = 1, 3 do
+        w:cast(REND, { miss = true, word = false }) -- Garrote keeps it off: nothing changes, nothing is said
+        w:advance(2.5)
+    end
+    local learned = ns.db.learned.Rend
+    eq(learned and learned.casts or 0, 0, "nothing was held against Rend")
+    eq(ns.db.report.verdicts["kept off"], 3)
+    eq(w:icon("ActionButton1"), "cross", "Garrote is still there, and Rend keeps its icon")
+
+    -- Once Garrote has run out, a cast that leaves nothing counts against Rend as always.
+    w:advance(25)
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(REND, { miss = true, word = false })
+    w:advance(2.5)
+    eq(ns.db.learned.Rend.casts, 1)
+    eq(ns.db.learned.Rend.hits, 0)
+    Clean(w)
+end)
+
+test("group learning: in a group's fight, a change on an enemy beyond a skill's reach does not make it reach further",
+    function()
+    -- The ally's effects come and go on the enemies, also on one that stands
+    -- further off than Thunder Clap reaches. Twice in the very frame of a
+    -- clap used to be enough to give it that reach for good, and then the
+    -- half circle for every enemy that far off.
+    local w, ns = Skirmish()
+    w:addPartyMember("Ally", { engaged = true, distance = 5 })
+    local scout = Foe(w, "Bandit Scout", 9)
+    w:advance(0.5)
+    eq(ns.Crowded(), true, "the ally fights beside you")
+    for cast = 1, 3 do
+        w:cast(CLAP) -- it reaches eight yards: the scout, nine yards off, is not hit
+        w:applyAura(scout, "Curse of the Ally", 10, false) -- the ally's, in that very frame
+        w:advance(31)
+    end
+    local learned = ns.db.learned["Thunder Clap"]
+    eq(learned.reach, nil, "it is not taken to reach the scout")
+    eq(learned.beyond, nil, "nor was any of it noted toward that")
+    eq(ns.db.report.reach and ns.db.report.reach.notes and #ns.db.report.reach.notes or 0, 0)
+    Clean(w)
+end)
+
+test("group learning: a change a moment after a skill that hits all around you does not make it reach further",
+    function()
+    -- On your own as well: the clap lands the moment it is used, so what
+    -- comes on an enemy a moment later is something else. Here the scout's
+    -- own war cry.
+    local w, ns, bandit = Skirmish()
+    local scout = Foe(w, "Bandit Scout", 9)
+    w:advance(0.5)
+    eq(ns.Crowded(), false)
+    for cast = 1, 2 do
+        w:cast(CLAP)
+        w:advance(0.3)
+        w:applyAura(scout, "War Cry", 10, false)
+        w:advance(31)
+    end
+    eq(ns.db.learned["Thunder Clap"].reach, nil)
+    eq(ns.db.learned["Thunder Clap"].beyond, nil)
+    check(bandit ~= nil)
+
+    -- What lands on it in the very frame of the clap does count, as before.
+    w.spells[CLAP].effect.radius = 12
+    for _ = 1, 2 do
+        w:cast(CLAP)
+        w:advance(31)
+    end
+    eq(ns.db.learned["Thunder Clap"].reach, 9, "it reaches the scout after all")
+    Clean(w)
+end)
+
+test("group learning: settings saved before 0.5.42 forget how far each skill was learned to reach", function()
+    -- An earlier version may have learned a reach from somebody else's effects.
+    -- Nothing would ever have taken it back.
+    local saved = Seasoned()
+    saved.version = 4
+    saved.learned["Thunder Clap"].reach = 26
+    saved.learned["Thunder Clap"].beyond, saved.learned["Thunder Clap"].beyondAt = 1, 12
+    local w, ns = Warband({ saved = saved })
+    eq(ns.db.version, 5)
+    local learned = ns.db.learned["Thunder Clap"]
+    eq(learned.reach, nil)
+    eq(learned.beyond, nil)
+    eq(learned.beyondAt, nil)
+    eq(learned.casts, 12, "what else was learned of it stays")
+    local bandit = Foe(w, "Bandit", 3)
+    Foe(w, "Bandit Mage", 20)
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    w:cast(CLAP)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "the mage twenty yards off is beyond its reach again")
+    Clean(w)
+end)
+
+test("group learning: in a group's fight, a change in the moment of a cast does not take back that a kind is immune",
+    function()
+    -- The game called two fire elementals immune to Rend: their kind is.
+    local w, ns, boar, warrior = Party(nil, REND, SUNDER)
+    warrior.engaged = true
+    local first = Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    w:cast(REND)
+    w:advance(3)
+    local second = Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    w:cast(REND)
+    w:advance(3)
+    eq(Kept(ns, "Rend", second).seen, 2)
+    local third = Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    eq(w:icon("ActionButton1"), "cross", "its kind is counted on as immune")
+
+    -- A cast the game says nothing of, and in its very moment the ally's
+    -- effect comes on the elemental: that is no proof that Rend landed there.
+    w:cast(REND, { word = false })
+    w:applyAura(third, "Curse of the Ally", 10, false)
+    w:advance(3)
+    eq(Kept(ns, "Rend", third).passes, nil, "its kind is still counted on as immune")
+    eq(w:icon("ActionButton1"), "cross")
+    -- And when the game calls it immune after that, that is no immunity that
+    -- comes and goes either.
+    w:advance(25)
+    w:cast(REND)
+    w:advance(3)
+    eq(Kept(ns, "Rend", third).passes, nil)
+    eq(Kept(ns, "Rend", third).seen, 3)
+    Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    eq(w:icon("ActionButton1"), "cross", "the next one of its kind is known for it")
+    check(first ~= nil and boar ~= nil)
+    Clean(w)
+end)
+
+test("group learning: a change a moment after a skill that lands at once does not take back that a kind is immune",
+    function()
+    -- On your own: Rend lands the moment it is used, so what comes on the
+    -- elemental a moment later is something else, here its own fire shield.
+    local w, ns, first = Elemental()
+    w:cast(REND)
+    w:advance(3)
+    local second = Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    w:cast(REND)
+    w:advance(3)
+    eq(Kept(ns, "Rend", second).seen, 2)
+    local third = Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    eq(w:icon("ActionButton1"), "cross", "its kind is counted on as immune")
+    w:cast(REND, { word = false })
+    w:advance(0.3)
+    w:applyAura(third, "Fire Shield", 10, false)
+    w:advance(3)
+    eq(Kept(ns, "Rend", third).passes, nil, "its kind is still counted on as immune")
+    eq(w:icon("ActionButton1"), "cross")
+
+    -- What lands on it in the very frame of a cast does count, as before.
+    third.immune = nil
+    w:advance(1)
+    w:cast(REND)
+    w:advance(3)
+    eq(Kept(ns, "Rend", third).passes, true, "Rend went on it after all")
+    Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    eq(w:icon("ActionButton1"), "check", "its kind is no longer counted on as immune")
+    check(first ~= nil)
+    Clean(w)
+end)
+
+test("group learning: your pet fighting beside you is someone else, as a group member is", function()
+    local w = World()
+    w:addSpell(905, {
+        name = "Starbolt", harmful = true, range = 30,
+        description = "Hurls a bolt of starlight at the enemy, causing 40 Nature damage.",
+    })
+    w:addButton("ActionButton1", 1, 905)
+    local ns = w:load(Proven())
+    local boar = w:addMob("Boar")
+    w:showPlate(boar)
+    w:target(boar)
+    w:advance(0.3)
+    eq(ns.Crowded(), false, "nobody fights beside you")
+    local cat = Cat(w, false)
+    w:advance(0.3)
+    eq(ns.Crowded(), false, "a pet that is not fighting puts nothing on your enemies")
+    cat.engaged = true
+    w:enterCombat()
+    w:advance(0.3)
+    eq(ns.Crowded(), true, "your pet fights beside you")
+    eq(ns.GroupState(), "alone", "though you are in no group")
+    w:drain()
+    w:slash("debug")
+    check(w:drain():find("Your pet is fighting beside you: a change on an enemy may be its doing", 1, true),
+        "/se debug says so")
+    for cast = 1, 8 do
+        w:cast(905)
+        w:advance(0.5)
+        w:applyAura(boar, "Scorpid Poison", 10, false) -- the cat's, put on or put on again
+        w:advance(4)
+        eq(w:icon("ActionButton1"), nil, "no icon after cast " .. cast .. ", though the boar's effects changed")
+    end
+    local learned = ns.db.learned.Starbolt
+    eq(learned and learned.hits or 0, 0, "the cat's poison is not counted for the skill")
+    eq(ns.db.report.learning.Starbolt.crowded, 8)
+    Clean(w)
+
+    -- A pet the game will not say of may be fighting.
+    w = World({ groupFlags = "secret" })
+    ns = w:load(Proven())
+    Cat(w, true)
+    w.tokens.pet.grouped = true -- the mock keeps back what it says of group members, and of this cat
+    w:advance(0.3)
+    eq(ns.Crowded(), true)
+    Clean(w)
+end)
+
+test("group learning: while your pet fights, hits around the game's word prove nothing, and it takes the word twice",
+    function()
+    -- The game's word may be about one of the pet's attacks.
+    local w, ns, elemental = Elemental()
+    Cat(w, true)
+    w:said(elemental, "WOUND")
+    w:advance(1.5)
+    w:cast(REND)
+    w:advance(1.5)
+    w:said(elemental, "WOUND")
+    w:advance(0.3)
+    eq(Kept(ns, "Rend", elemental).seen, 1)
+    eq(Kept(ns, "Rend", elemental).proven, nil, "not proven")
+    Meet(w, "Fire Elemental", { immune = { Rend = true } })
+    eq(w:icon("ActionButton1"), "check", "its kind is not counted on as immune yet")
+    Clean(w)
+end)
+
+test("group learning: in a group's fight, an effect anyone can renew is not held against the game when its end goes "
+    .. "unreported", function()
+    -- The other warrior's Sunder Armor renews the one on the boar, and the
+    -- game keeps their spell secret in a fight, so it is not followed. Yours
+    -- then reports nothing when it was due: it was not due at all.
+    local w, ns, boar, warrior = Party({ groupCasts = "secret" }, SUNDER, REND)
+    warrior.engaged = true
+    w:cast(SUNDER)
+    w:advance(20)
+    w:partyCast(warrior, SUNDER)
+    w:advance(15)
+    eq((ns.db.learned["Sunder Armor"].late or 0), 0, "nothing was held against the game")
+    eq(ns.Spells:EndsOnTime("Sunder Armor"), true)
+
+    -- An effect each caster has their own of is no one else's to renew: its
+    -- ending going unreported counts as before. Here Rend lasts longer than
+    -- your books say.
+    w.spells[REND].effect.duration = 25
+    w:cast(REND)
+    w:advance(23)
+    eq(ns.db.learned.Rend.late, 1, "Rend's end went unreported")
+    check(boar ~= nil)
     Clean(w)
 end)
 

@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.41 is an early draft. It loads and draws its icons in the real
+Version 0.5.42 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.41."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.42."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -468,6 +468,23 @@ A spell on your bars is treated as a status effect when, strongest first:
    A skill with an icon for any other reason is judged as before. What
    0.5.35 and earlier counted is taken down once, the same way as above.
 
+   Your pet counts as someone else here (since 0.5.42). A hunter's cat or a
+   warlock's imp puts effects of its own on your enemies, a poison, a howl,
+   a taunt, at moments of its own choosing, so while it fights beside you
+   your skills are judged as they are beside a group member.
+
+   And a cast that is kept off says nothing against the skill (since
+   0.5.42). Of two effects that will not go on an enemy together, the one
+   that is there can keep the other off without the game saying a word:
+   another warrior's stronger Demoralizing Shout keeps yours off. So an
+   enemy that carried someone else's copy of the effect when you cast, or
+   an effect that counts as the skill's own (see
+   [Effects that take each other's place](#effects-that-take-each-others-place)),
+   and showed nothing, is left out of what the cast tells of the skill.
+   Three such casts in a row used to cost a skill its icon. The other
+   enemies the cast went to still count as always. The record calls such
+   an enemy "kept off".
+
 Whether a spell is a debuff or a buff follows from the same facts. The game's
 spell data comes first where it knows the skill: it says where the effect
 goes, so an attack that leaves its effect on you rather than on its target is
@@ -758,13 +775,21 @@ nothing to show for the cast there. Then:
   between, or when a hit landed in the very moment of the word. In a party or
   raid the game's word may be about somebody else's attack, so there it takes
   the word on two occasions: the same creature twice, twelve seconds or more
-  apart, or two of a kind once each. From then on every creature of that kind
-  is left out for that skill before the first cast, in later sessions too.
+  apart, or two of a kind once each. The same goes while your pet fights
+  (since 0.5.42): the word may be about one of its attacks. From then on
+  every creature of that kind is left out for that skill before the first
+  cast, in later sessions too.
 - **An enemy seen to carry the effect** is not immune, whatever was said
   before: what was kept of it is dropped at once. Its kind is then known for
   an immunity that comes and goes, and is never counted on as immune again.
   Nor is anything kept when the game calls an enemy immune that has carried
   the effect before: that will pass, and the skill stays worth a try.
+  "Seen" is the effect read off the enemy, or a cast that shows on it. Since
+  0.5.42 a cast that only shows by a change in its moment does not count for
+  this where someone in your group or your pet fights beside you, nor a
+  change that comes after the very frame of a skill that lands the moment it
+  is used: that change may as well have been somebody else's effect, and
+  what it would take back is kept for good.
 
 In a group somebody else's attack can be called immune in the moment of your
 cast. The word is not taken for your cast's answer, and nothing is learned
@@ -806,7 +831,8 @@ sessions too. The effect read off a totem (out of a fight, where an enemy's
 effects can be read) settles it at once. A cast seen to land on a totem in a
 fight settles it the second time: a single change in the moment of a cast may
 have been something else, and several totems that change in one moment are
-one such time. The game says which enemies are totems: it sorts every
+one such time. As above, a change in a fight beside your group or your pet
+does not count for this. The game says which enemies are totems: it sorts every
 creature into beasts, undead, totems and so on. Where a client keeps that back
 during a fight, a totem put down in the fight is judged like any enemy until
 the fight is over, and on a client that never tells, always.
@@ -1024,6 +1050,14 @@ Three things could make such a proof wrong, and each is watched for:
   another version of the game. A cast that shows on an enemy taken to be out
   of reach is noted, and from the second such cast on the skill is taken to
   reach a yard past where that enemy stood. That is kept with your settings.
+  Since 0.5.42 only a change in the very frame of the cast counts (a skill
+  that hits all around you does not fly), and none while someone in your
+  group or your pet fights beside you: their effects come and go on enemies
+  out of your reach as well, and twice in a session was enough to give
+  Thunder Clap a reach it does not have, and the half circle for every enemy
+  that far off. A reach learned by an earlier version is forgotten once,
+  when 0.5.42 first loads its settings, and found out again by two casts if
+  it was right.
 
 A cast with an enemy out of reach is not expected to show on that enemy, and
 that it does not is never held against the skill. The record's `reach` part
@@ -1489,6 +1523,10 @@ Since 0.5.33 the record says what the game was left to decide, and since
   - It needs the effect's length to be right, and the game to report the
     ending when it happens. The addon keeps count, and stops doing this for a
     spell whose endings went unreported twice and more than one time in three.
+    An ending that goes unreported while someone in your group or your pet
+    fights beside you is not counted for an effect that anyone's copy counts
+    for (since 0.5.42): their cast may have renewed it unseen, as another
+    warrior's Sunder Armor renews yours.
   - For an effect you renewed before it ran out, it rests on the renewed
     effect ending one full length after the renewal. If the game gives a
     renewed effect extra time, its ending comes later than expected and can
@@ -1507,6 +1545,16 @@ Since 0.5.33 the record says what the game was left to decide, and since
   A member the game will not answer about is not counted: whether they are in
   combat, or whether they are close by. `/se debug` says what was found, under
   "Your group".
+- **Only your group and your pet are known to fight beside you.** A player
+  outside your group who fights the same enemy, or a friendly creature (a
+  guard, someone you escort), puts effects on it too, and the game does not
+  say so. In such a fight your casts teach the addon what they would on your
+  own: a change of theirs in the wait of a cast can count for the skill. A
+  skill that leaves nothing still needs six casts, four in five of them
+  followed by a change, to earn an icon that way. What is kept for good asks
+  for more: how far a skill reaches is only learned from a change in the
+  very frame of the cast, and so, for a skill used at arm's length, is that a
+  kind of creature takes a skill after all.
 - **An effect that ends early in combat is not noticed.** A debuff that is
   dispelled or used up, or a buff that is removed, keeps its red X until its
   timer runs out or the fight ends. The game says that an effect went from the

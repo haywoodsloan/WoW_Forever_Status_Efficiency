@@ -100,8 +100,9 @@ local APPEAR_BEFORE = { target = "group" }
 -- longer take an enemy's death for a skill leaving something. 3 (0.5.20): the
 -- stacks under `learned` no longer take an effect's charges for stacks. 4
 -- (0.5.36): the cast counts no longer take the effects of others in your
--- group for a skill leaving something.
-local SETTINGS_VERSION = 4
+-- group for a skill leaving something. 5 (0.5.42): how far a skill reaches
+-- is no longer learned from somebody else's effects.
+local SETTINGS_VERSION = 5
 
 local function Defaults()
     return {
@@ -185,6 +186,9 @@ local function LoadSettings()
     end
     if version < 3 then
         Spells.ForgetStacksRead(saved.learned)
+    end
+    if version < 5 then
+        Spells.ForgetReach(saved.learned)
     end
     saved.version = SETTINGS_VERSION
     ns.db = saved
@@ -1181,8 +1185,8 @@ local function NoteSpell(info, kind, source)
 end
 
 local VERDICTS = {
-    "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "passed over", "out of reach",
-    "taken as immune", "unproven", "unclear", "assumed", "unknown",
+    "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "kept off", "passed over",
+    "out of reach", "taken as immune", "unproven", "unclear", "assumed", "unknown",
 }
 
 -- Whose effects each kind of unit token reports changes to, for a line in chat.
@@ -1709,10 +1713,11 @@ end
 --- between. No shield comes and goes in so short a time, so it is the spell
 --- the enemy is immune to. On your own, where every word the game says of
 --- your enemy is about an attack of yours, that is proof enough for its kind
---- of creature. In a group it still takes the game saying so twice.
+--- of creature. In a group it still takes the game saying so twice, and so it
+--- does while your pet fights: the word may be about one of the pet's attacks.
 function ns.NoteProven(name, key, when, struck)
     local kind = kindOf[key]
-    if not kind or ns.GroupState() ~= "alone" then
+    if not kind or ns.GroupState() ~= "alone" or ns.PetFighting() then
         return
     end
     if Spells:ProveImmune(name, kind) then
@@ -2194,6 +2199,7 @@ local function AnyonesCounts(name, kind)
     local _, _, _, _, own = Spells:Tracking(info)
     return own == kind
 end
+ns.AnyonesCounts = AnyonesCounts
 
 local rosterHeard = false -- the game tells when the people in your group change
 

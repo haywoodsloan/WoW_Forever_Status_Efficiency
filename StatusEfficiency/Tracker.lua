@@ -184,7 +184,9 @@ local told = false -- a change was reported with its kind (effects added, or ren
 --     effect, so it is not immune to it by nature. If the game calls it
 --     immune afterwards, that will pass, and nothing is kept of it. "sure"
 --     where the effect was read off the unit, and not only a cast seen to
---     land there.
+--     land there. "loose" where only the moment of a change put it down to
+--     the cast, in a moment that someone else's effect may as well have
+--     filled (see Taken): that is noted, and nothing is made of it.
 local immune = {}
 local taken = {}
 local touched = {} -- unit key -> when either of those was last added to or asked for
@@ -583,16 +585,28 @@ end
 --- With `sure` the effect was read off the unit: otherwise a cast was seen
 --- to land there, by a change in its moment. That is passed on once of each
 --- sort, for what it says of other units like this one.
-local function Taken(key, name, when, sure)
+---
+--- With `loose` only the moment of the change said so, and that moment may
+--- as well have been someone else's effect coming: one of your group's or
+--- your pet's, fighting beside you, or one that came after the very frame of
+--- a cast that lands at once. That is too little to take the game's word
+--- "immune" back over, for the unit or for its kind of creature, and it is
+--- only noted (see Finish). A creature kind's immunity, once taken back,
+--- stays taken back for good.
+local function Taken(key, name, when, sure, loose)
     touched[key] = when
-    Unmark(key, name)
     local set = taken[key]
     if not set then
         set = {}
         taken[key] = set
     end
     local had = set[name]
-    if not had or (sure and had ~= "sure") then
+    if loose then
+        set[name] = had or "loose"
+        return
+    end
+    Unmark(key, name)
+    if not had or had == "loose" or (sure and had ~= "sure") then
         set[name] = sure and "sure" or true
         ns.NoteTaken(name, key, sure == true)
     end
@@ -608,7 +622,7 @@ end
 --- the other, which settles that it is no shield.
 local function Refuse(key, name, when)
     local set = taken[key]
-    if set and set[name] then
+    if set and set[name] and set[name] ~= "loose" then
         return "passing"
     end
     touched[key] = when
@@ -1368,6 +1382,9 @@ function Tracker:Succeeded(snapshot, spell, now)
     for key, unit in pairs(cast.units) do
         local rec = Live(key, name, now)
         unit.had = rec ~= nil
+        -- Someone else's copy is on the unit, or an effect that counts as
+        -- the spell's own: either may keep yours off (see Finish).
+        unit.kept = (rec ~= nil and rec.theirs == true) or self:StandsIn(key, name, now, 0) or nil
         if unit.trusted then
             -- Nothing is taken on trust: the books change when the unit does.
         elseif unit.far or unit.spared then
@@ -2047,6 +2064,10 @@ local function Finish(cast, now, engaged)
     local delay -- how long after the cast a unit's effects were seen to change
     local unheard -- kinds of token that reported nothing, and never have
     local said -- the game's words for what was done to the units in the moment of the cast
+    -- Whether someone in your group, or your pet, was fighting near you as
+    -- the cast went off or as it is judged: their effects may then be any
+    -- change on an enemy (see "Someone else's effects" below).
+    local busy = (cast.crowded or ns.Crowded()) and true or false
 
     for key, unit in pairs(cast.units) do
         local set = records[key]
@@ -2114,6 +2135,18 @@ local function Finish(cast, now, engaged)
                 -- Whatever changed on the unit, it was not a new effect of
                 -- yours, and the game said why not.
                 refused = true
+            elseif unit.kept then
+                -- Nothing new of yours, where an effect that will not go on
+                -- together with yours was there already: it may have kept
+                -- yours off (see "Kept off" below).
+                if mine then
+                    if rec.sticky then
+                        rec.weak = true
+                    else
+                        Drop(key, name)
+                    end
+                end
+                verdict = "kept off"
             else
                 -- Whatever changed on the unit, it was not a new effect of yours.
                 clean = true
@@ -2155,7 +2188,21 @@ local function Finish(cast, now, engaged)
             local told = unit.watched == true and not unit.lost -- in sight from the cast to now
             local silent = told and heard[unit.via] == true
             if told and not cast.forced and (silent or unit.trusted) then
-                if silent then
+                if silent and unit.kept then
+                    -- Someone else's copy was on the unit, or an effect that
+                    -- counts as the spell's own: kept off, it may be (see
+                    -- "Kept off" below). Nothing is told against the spell.
+                    verdict = "kept off"
+                    if mine then
+                        if rec.sticky then
+                            rec.weak = true
+                        else
+                            Drop(key, name)
+                        end
+                    end
+                    ns.Log("%s: nothing on the unit changed, where another effect that will not go on with it was there",
+                        name)
+                elseif silent then
                     verdict = "silent"
                     if cast.alone and cast.tracked and not unit.near then
                         over = over or {}
@@ -2262,10 +2309,19 @@ local function Finish(cast, now, engaged)
         if cast.reach and (verdict == "changed" or verdict == "missed" or verdict == "immune") then
             ns.WithinReach(key, cast.reach)
         end
+        -- What a change only its moment put down to the cast can teach for
+        -- good (see "Lasting facts" below): not where someone else's effect
+        -- may as well have come in that moment, and for a skill that lands
+        -- the moment it is used, only in the very frame of the cast.
+        local framed = unit.signal ~= nil and unit.signal >= cast.time - ns.Spells.WAIT_INSTANT
+            and unit.signal <= cast.time + ns.Spells.WAIT_INSTANT
+        local loose = verdict == "changed" and (busy or (cast.atOnce and not framed))
         -- A cast that showed on a unit taken to be out of its reach: the
-        -- spell reaches further than was thought.
+        -- spell reaches further than was thought. A skill that hits all
+        -- around you does so the moment it is used, so only a change in that
+        -- very frame is its doing.
         if unit.far and cast.tracked and (verdict == "seen" or (verdict == "changed" and not unit.lost
-            and not unit.refused)) then
+            and not unit.refused and not busy and framed)) then
             ns.NoteReached(name, unit.far)
         end
         -- A unit that was seen to carry the effect is not immune to it. Not
@@ -2273,7 +2329,7 @@ local function Finish(cast, now, engaged)
         -- and not where the game said "immune" in the same breath.
         if cast.tracked and cast.kind == "debuff"
             and (verdict == "seen" or (verdict == "changed" and not unit.lost and not unit.refused)) then
-            Taken(key, name, now)
+            Taken(key, name, now, nil, loose)
         end
     end
 
@@ -2327,7 +2383,31 @@ local function Finish(cast, now, engaged)
     -- What counting your own effects shows still counts, whoever else is
     -- there. A spell that has its icon for another reason goes on being
     -- judged as before: reports in its favour only keep it from losing an
-    -- icon it has good grounds for.
+    -- icon it has good grounds for. Your pet counts as someone else here
+    -- (ns.Crowded): its poison, its howl or its taunt comes and goes on your
+    -- enemies at moments of its own choosing.
+    --
+    -- Kept off. Of two effects that will not go on a unit together, the one
+    -- that is there can keep the other off, and the game says nothing of it:
+    -- another warrior's stronger shout keeps yours off. So a unit that
+    -- carried someone else's copy of the effect when the cast went off, or
+    -- an effect that counts as the spell's own, and showed nothing, tells
+    -- nothing against the spell (verdict "kept off"). Your cast did no more
+    -- there than it would have on a unit that has your own effect. The other
+    -- units the cast went to still tell what they tell.
+    --
+    -- Lasting facts. A change on a unit in the moment of a cast is enough to
+    -- put the cast's effect in the books: if it was somebody else's, the
+    -- next cast or the next reading puts that right. What is kept with the
+    -- settings for good asks for more, because nothing puts it right: that a
+    -- skill reaches further than its description says, that a kind of
+    -- creature the game called immune to it can carry it after all, that
+    -- totems take it. A change only counts for those where nobody else's
+    -- effects can have come in that moment (no member of your group and no
+    -- pet of yours fighting near you), and, for a skill that lands the
+    -- moment it is used, in the very frame of the cast. For how far a skill
+    -- that hits all around you reaches, always that frame: such a skill does
+    -- not fly. What is read off a unit counts as it always did.
     local crowded = cast.counted and (cast.crowded or ns.Crowded()) or false
     local blinded = crowded and not cast.framed
     cast.crowded = blinded or nil -- for the saved report
@@ -2536,7 +2616,15 @@ function Tracker:Update(now, seen, engaged, direct)
                         local since, lasts, reached
                         kept, since, lasts, reached = HandOver(key, name, rec, now)
                         if kept == nil then
-                            if not rec.renewed then
+                            -- Where someone in your group or your pet fights
+                            -- near you, and a unit carries the effect only
+                            -- once whoever casts it, a cast of theirs may
+                            -- have renewed it unseen (one that stacks, say):
+                            -- then it was not due at all, and that says
+                            -- nothing of how the game reports its endings.
+                            local renewable = ns.Crowded()
+                                and ns.AnyonesCounts(name, key:find("+buffs", -6, true) and "buff" or "debuff")
+                            if not rec.renewed and not renewable then
                                 ns.Spells:Ended(name, false)
                             end
                         else
