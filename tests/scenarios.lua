@@ -24200,7 +24200,8 @@ test("group learning: in a group's fight, a change on an enemy beyond a skill's 
     -- further off than Thunder Clap reaches. Twice in the very frame of a
     -- clap used to be enough to give it that reach for good, and then the
     -- half circle for every enemy that far off.
-    local w, ns = Skirmish()
+    local w, ns, bandit, mage = Skirmish()
+    Glance(w, mage, bandit) -- so that Charge is believed of the scout, which it puts more than eight yards off
     w:addPartyMember("Ally", { engaged = true, distance = 5 })
     local scout = Foe(w, "Bandit Scout", 9)
     w:advance(0.5)
