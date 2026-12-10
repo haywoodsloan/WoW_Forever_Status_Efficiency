@@ -16262,6 +16262,16 @@ local function Skirmish(options)
     return w, ns, bandit, mage
 end
 
+--- Has you target another enemy for a moment. Charge says "too close" of
+--- the bandit next to you, and that only proves that the game heeds whom it
+--- is asked about while the bandit is not your target.
+local function Glance(w, at, back)
+    w:target(at)
+    w:advance(0.5)
+    w:target(back)
+    w:advance(0.5)
+end
+
 test("reach: an enemy that stands further off than a skill reaches is left out when the skill is judged", function()
     local w, ns, bandit, mage = Skirmish()
     eq(w:icon("ActionButton1"), "check", "nobody has Thunder Clap")
@@ -16277,7 +16287,7 @@ test("reach: an enemy that stands further off than a skill reaches is left out w
     eq(report.reach.left["Thunder Clap"], 1)
     eq(report.reach.left["Demoralizing Shout"], 1)
     eq(report.reach.proven["0-5"], true, "Rend reaches the bandit and not the mage: the game heeds whom it is asked about")
-    eq(report.reach.proven["8-25"], true)
+    eq(report.reach.proven["8-25"], nil, "Charge said no of your target alone, and yes of the mage: that proves nothing")
     eq(report.reach.proven["0-10"], true)
     check(report.reach.plate.no > 0 and report.reach.plate.yes > 0 and report.reach.target.yes > 0)
     eq(report.spells["Thunder Clap"].reach, 8)
@@ -16285,9 +16295,9 @@ test("reach: an enemy that stands further off than a skill reaches is left out w
     eq(report.spells["Demoralizing Shout"].around, "within 10 yards")
     w:slash("debug")
     local debug = w:drain()
-    check(debug:find("Enemies out of reach: told by skills that reach 0 to 5 yards, 8 to 25 yards, 0 to 10 yards. "
-        .. "Asked about your target, the game answered %d+ times and said nothing 0 times; about other enemies, %d+ "
-        .. "and 0 times."), debug)
+    check(debug:find("Enemies out of reach: told by skills that reach 0 to 5 yards, 8 to 25 yards %(believed of your "
+        .. "target only so far%), 0 to 10 yards. Asked about your target, the game answered %d+ times and said "
+        .. "nothing 0 times; about other enemies, %d+ and 0 times."), debug)
     check(debug:find("Began leaving an enemy out, by skill and how often: Demoralizing Shout (1), Intimidating Shout "
         .. "(1), Thunder Clap (1).", 1, true), debug)
 
@@ -16369,7 +16379,8 @@ test("reach: an enemy whose distance cannot be told counts as it always did", fu
 end)
 
 test("reach: between eight and ten yards off, an enemy is out of Thunder Clap's reach and within Demoralizing Shout's", function()
-    local w, _, bandit = Skirmish()
+    local w, _, bandit, mage = Skirmish()
+    Glance(w, mage, bandit)
     local scout = Foe(w, "Bandit Scout", 9) -- Charge reaches it, and so does Intimidating Shout
     w:advance(0.5)
     w:cast(CLAP)
@@ -16558,7 +16569,8 @@ test("reach: a cast with nobody within reach is not held against the skill", fun
 end)
 
 test("reach: a skill seen to land on an enemy taken to be out of its reach is given a longer reach the second time", function()
-    local w, ns, bandit = Skirmish()
+    local w, ns, bandit, mage = Skirmish()
+    Glance(w, mage, bandit)
     w.spells[CLAP].effect.radius = 12 -- it reaches further than the well known eight yards
     local scout = Foe(w, "Bandit Scout", 9)
     w:advance(0.5)
@@ -16637,6 +16649,19 @@ test("reach: a game that answers about your target whoever it is asked about lea
         .. "far), 8 to 25 yards (believed of your target only so far), 0 to 10 yards (believed of your target only so "
         .. "far).", 1, true), debug)
     check(bandit ~= nil)
+    Clean(w)
+end)
+
+test("reach: a yes at one moment and a no at the next prove nothing", function()
+    -- That older client again. Your target walks off and comes back: the
+    -- game says no of everybody, then yes of everybody.
+    local w, ns, bandit = Skirmish({ usableAPI = "globals" })
+    bandit.distance = 20
+    w:advance(0.5)
+    check(ns.db.report.reach.plate.no > 0, "of the mage and the bandit alike")
+    bandit.distance = 3
+    w:advance(0.5)
+    eq(next(ns.db.report.reach.proven), nil, "never a yes and a no in the same moment")
     Clean(w)
 end)
 
@@ -16849,6 +16874,94 @@ test("reach: a skill that is no attack is not believed while it has only ever gi
     local reach = ns.db.report.reach
     eq(reach.ranges["0-5"].skills["Maul"], true, "it answers")
     eq(#reach.notes, 0, "Hex says the mage is out of its range, and nothing that is believed says otherwise")
+    Clean(w)
+end)
+
+test("reach: a range is believed of the others once it says no of one of them while it says yes of another enemy",
+    function()
+    local w, ns = Warband({ bar = { DEMO, REND } })
+    local bandit = Foe(w, "Bandit", 3)
+    local mage = Foe(w, "Bandit Mage", 20)
+    w:target(mage)
+    w:enterCombat()
+    w:advance(0.5)
+    local reach = ns.db.report.reach
+    check(reach.ranges["0-5"].target.no > 0, "Rend does not reach your target, twenty yards off")
+    check(reach.ranges["0-5"].others.yes > 0, "and reaches the bandit")
+    eq(reach.proven["0-5"], nil, "a yes of the bandit is also what a game says that does not look at the bandit")
+    w:target(bandit)
+    w:advance(0.5)
+    eq(reach.proven["0-5"], true, "no of the mage, in the moment it says yes of your target")
+    Clean(w)
+end)
+
+test("reach: a skill that the game calls within range of every enemy but your target is not believed of them",
+    function()
+    -- Seen on a druid: asked about Maul, the action bar said yes of every
+    -- enemy but the target, however far off it stood. Here it is Rend.
+    local w, ns = Warband({ bar = { DEMO, REND } })
+    local bandit = Foe(w, "Bandit", 3)
+    local mage = Foe(w, "Bandit Mage", 4)
+    w:setRange(2, true, bandit.plate)
+    w:setRange(2, true, mage.plate)
+    w:target(mage)
+    w:enterCombat()
+    w:advance(0.5)
+    w:said(bandit, "WOUND")
+    w:advance(0.5)
+    w:cast(DEMO) -- on both: the game is heard to report what changes on them
+    w:advance(46)
+    mage.distance = 20 -- of your target the game tells the truth
+    w:advance(0.5)
+    local report = ns.db.report
+    check(report.reach.ranges["0-5"].target.no > 0)
+    eq(report.reach.proven["0-5"], nil, "no of your target and yes of the bandit: that is all this game ever says")
+
+    -- The bandit is your target now, and the mage one of the others.
+    w:target(bandit)
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(3)
+    eq(#bandit.auras, 1)
+    eq(#mage.auras, 0, "twenty yards off: the shout does not get there")
+    eq(report.reach.ranges["0-5"].others.no, 0, "of the mage the game went on saying yes")
+    eq(report.reach.proven["0-5"], nil)
+    check(Last(report.casts):find("changed, passed over", 1, true), Last(report.casts))
+    eq(report.reach.passed, 1, "Rend's yes did not make the mage an enemy within reach that the shout left out")
+    eq(report.reach.back, nil, "nor did it bring the mage back within reach")
+    eq(w:icon("ActionButton1"), "partial", "nothing that is believed tells how far off the mage is: it counts")
+    eq(report.reach.untold, 1)
+    Clean(w)
+end)
+
+test("reach: the notes keep what each skill of a range says of enemies other than your target, asked of the "
+    .. "action bar and of the skill itself", function()
+    local w, ns = Warband({ bar = { CLAP, DEMO, REND, MORTAL, HEROIC, BLOODTHIRST, SUNDER } })
+    w.spells[MORTAL].melee = true
+    local bandit = Foe(w, "Bandit", 3)
+    local mage = Foe(w, "Bandit Mage", 20)
+    -- The action bar calls Mortal Strike within range of the mage, twenty
+    -- yards off. Asked about the skill itself, the game tells the truth.
+    w:setRange(4, true, mage.plate, "bar")
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(1)
+    local said = ns.db.report.reach.ranges["0-5"].said
+    check(said["Rend"].bar.no > 1, "of the mage")
+    eq(said["Rend"].bar.no, ns.db.report.reach.ranges["0-5"].others.no, "counted each time the mage was asked about")
+    eq(said["Rend"].bar.yes + said["Rend"].bar.silent, 0, "your target, three yards off, is not counted here")
+    check(said["Rend"].book.no > 0)
+    eq(said["Rend"].book.yes + said["Rend"].book.silent, 0)
+    check(said["Mortal Strike"].bar.yes > 0, "what the action bar says")
+    eq(said["Mortal Strike"].bar.no + said["Mortal Strike"].bar.silent, 0)
+    check(said["Mortal Strike"].book.no > 0, "what the game says of the skill itself")
+    eq(said["Mortal Strike"].book.yes + said["Mortal Strike"].book.silent, 0)
+    check(said["Heroic Strike"].bar.silent > 0 and said["Heroic Strike"].book.silent > 0, "it says nothing either way")
+    eq(said["Heroic Strike"].bar.yes + said["Heroic Strike"].bar.no, 0)
+    check(said["Bloodthirst"] ~= nil, "the fourth skill of the range")
+    eq(said["Sunder Armor"], nil, "four skills of a range are enough")
+    eq(ns.db.report.reach.ranges["0-5"].skills["Mortal Strike"], nil, "the icons go by Rend, as before")
+    check(bandit ~= nil)
     Clean(w)
 end)
 
@@ -24109,7 +24222,8 @@ test("group learning: a change a moment after a skill that hits all around you d
     -- On your own as well: the clap lands the moment it is used, so what
     -- comes on an enemy a moment later is something else. Here the scout's
     -- own war cry.
-    local w, ns, bandit = Skirmish()
+    local w, ns, bandit, mage = Skirmish()
+    Glance(w, mage, bandit)
     local scout = Foe(w, "Bandit Scout", 9)
     w:advance(0.5)
     eq(ns.Crowded(), false)

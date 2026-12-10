@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.43"
+ns.VERSION = "0.5.44"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1931,6 +1931,16 @@ function ns.UnitInReach(slot, spellID, unit)
         answer = AskReach(book and book.IsSpellInRange, spellID, unit)
     end
     return answer
+end
+
+--- The same question put both ways at once, and both answers: what the action
+--- bar says of the unit, and what the spell says. For the saved report only,
+--- which keeps what each says of enemies other than your target, so that a
+--- way of asking that gives every one of them the same answer can be told
+--- from one that tells them apart.
+function ns.UnitInReachBy(slot, spellID, unit)
+    local bar, book = C_ActionBar, C_Spell
+    return AskReach(bar and bar.IsActionInRange, slot, unit), AskReach(book and book.IsSpellInRange, spellID, unit)
 end
 
 --- The colour a part of a button is drawn in, when that can be read.

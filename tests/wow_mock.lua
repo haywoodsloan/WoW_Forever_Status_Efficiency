@@ -2924,11 +2924,19 @@ function Mock.new(options)
 
     --- Says whether a unit is in the skill's reach: true, false (too far or
     --- too close), or nil when range does not come into it. With no unit named
-    --- it is your target.
-    function world:setRange(slot, inRange, unit)
+    --- it is your target. `only` makes the two ways of asking differ: "bar"
+    --- says it of the action bar's answer alone, "spell" of the answer the
+    --- game gives when the skill itself is asked.
+    function world:setRange(slot, inRange, unit, only)
         local action = assert(self.actions[slot], "no action in that slot")
         local spell, swapped = SpellsOf(self, action)
-        for _, subject in pairs({ action, spell, swapped }) do
+        local subjects = { action, spell, swapped }
+        if only == "bar" then
+            subjects = { action }
+        elseif only == "spell" then
+            subjects = { spell, swapped }
+        end
+        for _, subject in pairs(subjects) do
             if unit == nil or unit == "target" then
                 subject.inRange = inRange
             else

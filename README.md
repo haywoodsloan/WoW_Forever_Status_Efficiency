@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.43 is an early draft. It loads and draws its icons in the real
+Version 0.5.44 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.43."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.44."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -1046,9 +1046,17 @@ always did.
 
 Three things could make such a proof wrong, and each is watched for:
 
-- **A game that answers about your target whoever it is asked about.** What a
-  range says of anybody but your target is only believed once it has given
-  two enemies different answers in the same moment.
+- **A game that answers about your target whoever it is asked about, or
+  that calls every other enemy within range.** What a range says of anybody
+  but your target is only believed once it has said "out of range" of such
+  an enemy in the same moment as "within range" of another enemy. Before
+  0.5.44 any two different answers in one moment were enough, a "no" of your
+  target and a "yes" of somebody else among them. The notes of a druid
+  showed that this proves nothing: asked of the action bar, Maul was within
+  range of every enemy but the target, 186 times in an evening and never
+  once out of range, while enemies in plain sight stood further off than a
+  roar of 10 yards reaches. So a "no" of your target no longer counts as
+  proof, and neither does any number of "yes" of the others.
 - **A skill that cannot be used on some enemy at all** and says "out of
   range" of it. One that says so of an enemy the other skills put inside its
   range is not asked again.
@@ -1070,17 +1078,28 @@ that it does not is never held against the skill. The record's `reach` part
 says what your game answered (see
 [Checking it against your client](#checking-it-against-your-client)).
 
-**Bars with no attack that tells how near an enemy is (since 0.5.35).** A
-druid in bear form may have Maul and Demoralizing Roar on the bars and
-nothing else that is meant for an enemy. The game does not call Maul a skill
-for enemies, and yet it goes no further than your paws. So where no attack
-on the bars has a range, the skills the game calls neither an attack nor a
-help are asked in its place. Most of them hit all around you and say
+**Bars with no attack that tells how near an enemy is (since 0.5.35).** Some
+bars hold nothing the game calls an attack that has a range, and yet a skill
+on them goes no further than your arm. So where no attack on the bars has a
+range, the skills the game calls neither an attack nor a help are asked in
+its place. Most of them hit all around you and say
 nothing. One that does answer is not known to answer about distance, so it
 is only believed once the game has said both yes and no for it: a skill that
 always gets the same answer tells nothing. Since 0.5.39 that is kept with
 your settings for the version of the game it was heard on, so the next
 session believes it from its first answer.
+
+**A druid in bear form (0.5.44).** The game does call Maul an attack, and
+answers for it. Of your target the answer is right. Of every other enemy the
+action bar says "within range", however far off it stands, so that range is
+never believed of them, and nothing else on a bear's bars reaches so short a
+way. Until a skill is found that tells such enemies apart, an enemy you have
+not targeted counts for a roar as it always did: one that the roar went past
+counts again a moment later, and the roar may show the half circle where the
+only enemy without it stands out of its reach. To find that skill, the notes
+now keep what each of the first four skills of a range says of enemies other
+than your target, asked in both ways the game offers: of the button on the
+action bar, and of the skill itself.
 
 **What a cast of the skill itself tells (since 0.5.34).** The ranges of your
 skills only tell apart the distances they happen to have. A druid in bear
@@ -1098,8 +1117,8 @@ is forgotten when the fight ends.
 An enemy walks. So since 0.5.35 it is only left out while one of your skills
 would say when it has come that near: a skill that reaches no further than
 the cast did, that the game answers about for this very enemy, and whose
-answer is believed (of anybody but your target, only once it has told two
-enemies apart). Where there is none, the enemy counts as it always did. With
+answer is believed (of anybody but your target, only once it has said
+"out of range" of such an enemy and "within range" of another at once). Where there is none, the enemy counts as it always did. With
 0.5.34 it stayed left out to the end of the fight: on a druid, with nothing
 on the bars to tell, an enemy that a Roar had gone past was twice in half an
 hour found within reach later in the same fight.
@@ -1400,8 +1419,9 @@ said what sort of creature an enemy is, with how many of them were totems
 ends with the words the game said of its targets in that moment. And what the
 game said when asked whether an enemy is within the range of a skill
 (`reach`): how often it said yes, no or nothing, of your target, your soft
-target and the nameplates, which ranges gave two enemies different answers
-at once and so are believed of enemies other than your target (`proven`), how
+target and the nameplates, which ranges said no of an enemy other than your
+target and yes of another enemy at once, and so are believed of enemies other
+than your target (`proven`), how
 often each skill began leaving an enemy out of its count (`left`), how often
 a cast went past an enemy that was then taken to be out of reach (`passed`),
 how often such an enemy was found within reach again (`back`) and how often
@@ -1409,8 +1429,11 @@ it counted again because no skill would have said so (`untold`), and a line
 for everything out of the ordinary (`notes`). For each range that was asked
 (`ranges`, named like `0-5`) it keeps what was said of your target and of
 the others, the skills that were asked with whether each has ever answered
-(`skills`), and whether they are skills the game does not call attacks
-(`unsure`). And whose fight the enemies
+(`skills`), whether they are skills the game does not call attacks
+(`unsure`), and what each of its first four skills said of enemies other
+than your target, asked of the action bar (`bar`) and of the skill itself
+(`book`), each counted as yes, no or silent (`said`, since 0.5.44). And whose
+fight the enemies
 near you were in (`fight`): how many were in yours (`yours`) and how many in
 a fight with somebody else and left out for it (`theirs`), each counted once
 in a fight for each side it was found on, how many of somebody else's became

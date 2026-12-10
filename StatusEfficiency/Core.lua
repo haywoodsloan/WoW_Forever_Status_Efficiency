@@ -2416,9 +2416,15 @@ end
 --
 -- Three things could make such a proof wrong, and each is watched for:
 --
---   * A client that answers about your target whoever it is asked about. So
---     what a range says of anybody but your target is only believed once it
---     has given two enemies different answers in the same moment.
+--   * A client that answers about your target whoever it is asked about, or
+--     that calls every enemy but your target within range however far off
+--     it is (seen on a druid: Maul, asked of the action bar, 186 times in
+--     an evening and never once out of range, with enemies in plain sight
+--     that a roar reaching ten yards went past). So what a range says of
+--     anybody but your target is only believed once it has said "out of
+--     range" of such an enemy in the same moment as "within range" of
+--     another enemy. A "no" of your target proves nothing, and neither
+--     does any number of "yes" of the others.
 --   * A skill that cannot be used on some enemy at all, and says "out of
 --     range" of it. One that says so of an enemy the others put inside its
 --     range is not asked again.
@@ -2427,12 +2433,10 @@ end
 --     the skill is taken to reach past where that enemy stood
 --     (Spells:Outreached).
 --
--- Some bars hold no attack that tells how near an enemy is: a bear's, with
--- Maul and a roar on them and nothing else. The game does not call Maul a
--- skill for enemies, and yet it goes no further than your paws. So where no
--- attack on the bars has a range, the skills the game calls neither an
--- attack nor a help are asked in its place. Most of them hit all around
--- you and say nothing. One that does answer is not known to answer about
+-- Some bars hold no attack that tells how near an enemy is, and yet a skill
+-- on them goes no further than your arm. So where no attack on the bars has
+-- a range, the skills the game calls neither an attack nor a help are asked
+-- in its place. Most of them hit all around you and say nothing. One that does answer is not known to answer about
 -- distance, so it is only believed once the game has said both yes and no
 -- for it: a skill that always gets the same answer tells nothing. Since
 -- 0.5.39 that is kept with the settings (`voices`, by spell id, for the
@@ -2450,18 +2454,19 @@ local Reach = { nobody = {} }
 do
     local tinsert, tremove = table.insert, table.remove
     local MELEE = 5 -- yards: what a skill reaches that has no range of its own and answers all the same
+    local SAID_SKILLS = 4 -- skills of one range whose answers about enemies other than your target are kept in the saved report
     local PROBE_SKILLS = 2 -- skills of one range asked about a unit before that range is given up for it, once one of them is known to answer
 
     local probes = {} -- the ranges the skills on the bars have: { least, most, name, proven, heard, unsure, [1..n] = bar entry }
     local probesAt -- the reading of the bars they were listed from
-    local proven = {} -- range name -> true once it gave two enemies different answers at once: the game heeds whom it is asked about
+    local proven = {} -- range name -> true once it said no of an enemy that is not your target and yes of another at once: the game heeds whom it is asked about
     local liars = {} -- spell id -> true for a skill that said "out of range" of an enemy inside its range
     local heard = {} -- spell id -> true for a skill the game has answered about: asked before the others of its range
     local voices = {} -- spell id -> "yes", "no" or "both": what the game has answered for a skill it does not call an attack (both: kept in ns.db.voices)
     local reachLo = {} -- unit key -> how many yards off it is at the least, this pass; false when not known
     local reachHi = {} -- unit key -> how many yards off it is at the most, this pass, where that is known
     local reachTell = {} -- unit key -> the shortest range that gave an answer about it that is believed, this pass
-    local probeYes, probeNo = {}, {} -- probe -> a unit that got that answer in this round of asking
+    local probeYes, probeNo = {}, {} -- probe -> true once it said yes of any enemy, and no of one that is not your target, in this round of asking
     local answers, askedOf = {}, {} -- scratch: what each probe said of the unit being asked about, and which skill said it
     local leftOut = {} -- spell name -> true while an enemy is left out of its count
 
@@ -2469,8 +2474,10 @@ do
     --- nothing when asked whether an enemy is within a skill's range, by the
     --- kind of unit token asked about, and by the range asked (`ranges`: of
     --- your target and of others, with the skills that were asked and
-    --- whether each has ever answered); the ranges whose answers about enemies
-    --- other than your target were proven; how often each skill began leaving
+    --- whether each has ever answered, and under `said` what each of its
+    --- first few skills says of the others, by the action bar and by the
+    --- skill itself); the ranges whose answers about enemies other than your
+    --- target were proven; how often each skill began leaving
     --- an enemy out; and a line for everything out of the ordinary.
     local function ReachReport()
         local journal = Journal()
@@ -2507,6 +2514,32 @@ do
         end
         line.unsure = probe.unsure -- asked of skills the game does not call attacks
         return line
+    end
+
+    --- Keeps in the saved report what the first few skills of a range say of
+    --- an enemy that is not your target, each asked of the action bar (`bar`)
+    --- and of the skill itself (`book`). Nothing is made of it here: it is
+    --- there to show which way of asking tells such enemies apart on a
+    --- client where one of them does not.
+    local function NoteSaid(line, probe, unit)
+        local said = line.said
+        if type(said) ~= "table" then
+            said = {}
+            line.said = said
+        end
+        for c = 1, min(#probe, SAID_SKILLS) do
+            local skill = probe[c]
+            local both = said[skill.info.name]
+            if type(both) ~= "table" then
+                both = { bar = { yes = 0, no = 0, silent = 0 }, book = { yes = 0, no = 0, silent = 0 } }
+                said[skill.info.name] = both
+            end
+            local bar, book = ns.UnitInReachBy(skill.slot, skill.info.id, unit)
+            local word = bar == nil and "silent" or bar and "yes" or "no"
+            both.bar[word] = both.bar[word] + 1
+            word = book == nil and "silent" or book and "yes" or "no"
+            both.book[word] = both.book[word] + 1
+        end
     end
 
     --- Puts a button on a list of those to ask, behind the ones that have
@@ -2572,9 +2605,10 @@ do
     end
 
     --- Starts a round of asking: all of it happens in one moment, so a range
-    --- that gives two enemies different answers in it shows that the game
-    --- heeds whom it is asked about. With `pass`, a pass over the fight starts as well, and what
-    --- was worked out in the last one is dropped.
+    --- that says no of an enemy that is not your target and yes of another
+    --- in it shows that the game heeds whom it is asked about. With `pass`, a
+    --- pass over the fight starts as well, and what was worked out in the last
+    --- one is dropped.
     function Reach.Ask(pass)
         ns.Wipe(probeYes)
         ns.Wipe(probeNo)
@@ -2625,13 +2659,12 @@ do
             end
             local said = answer == nil and "silent" or answer and "yes" or "no"
             tally[said] = tally[said] + 1
+            if not mine then
+                NoteSaid(line, probe, unit)
+            end
             line = mine and line.target or line.others
             line[said] = line[said] + 1
             if answer ~= nil then
-                local same, other = probeYes, probeNo
-                if not answer then
-                    same, other = probeNo, probeYes
-                end
                 local doubted = false
                 if probe.unsure then
                     local id, word = asked.info.id, answer and "yes" or "no"
@@ -2647,8 +2680,12 @@ do
                     end
                     doubted = voices[id] ~= "both"
                 end
-                same[probe] = same[probe] or key
-                if not probe.proven and other[probe] and other[probe] ~= key then
+                if answer then
+                    probeYes[probe] = true
+                elseif not mine then
+                    probeNo[probe] = true -- (a no of your target is no proof: every client answers about your target)
+                end
+                if not probe.proven and probeYes[probe] and probeNo[probe] then
                     probe.proven = true
                     proven[probe.name] = true
                     if type(report.proven) == "table" then
@@ -2798,9 +2835,10 @@ do
     -- An enemy walks. So it is only left out while one of your skills would
     -- say when it has come that near: a range no longer than the cast's
     -- reach that answers about this very enemy and is believed (of anybody
-    -- but your target, only once it has told two enemies apart). Where
-    -- there is none, nothing would bring the enemy back, and it counts as
-    -- it always did. (Seen with 0.5.34 on a druid, with nothing on the bars
+    -- but your target, only once it has said no of such an enemy and yes of
+    -- another at once). Where there is none, nothing would bring the enemy
+    -- back, and it counts as it always did. (Seen with 0.5.34 on a druid,
+    -- with nothing on the bars
     -- to tell: twice in half an hour an enemy that a Roar had gone past
     -- turned out to be within reach later in that fight.)
     ----------------------------------------------------------------------------
