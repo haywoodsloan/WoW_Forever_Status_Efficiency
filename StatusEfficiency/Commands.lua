@@ -758,6 +758,24 @@ local function TotemNote()
     return always .. "That has ended for " .. Row(names) .. ", whose effect the addon has seen on a totem."
 end
 
+--- What is said, in the same places, of the skills that only work on some
+--- types of enemy (beasts, undead): each with the words of its description
+--- that say so. "Type" is the game's word for it, and keeps it apart from
+--- the kinds of enemy the list is about.
+--- Nothing when no skill the addon has looked at is one of them.
+local function SortNote()
+    local list = Spells:SortSpells()
+    if #list == 0 then
+        return nil
+    end
+    local said = {}
+    for i = 1, #list do
+        said[i] = format("%s (\"%s\")", list[i].name, list[i].read)
+    end
+    return "Some skills only work on certain types of enemy, as their descriptions say. An icon never tells you to "
+        .. "use one of them on any other type: " .. Row(said) .. "."
+end
+
 --- /se immune: what was learned of immune creatures, by skill.
 local function ListImmune()
     local names = Spells:ImmuneSpells()
@@ -786,7 +804,7 @@ local function ListImmune()
             .. "sure the enemy was not just shielded for a moment, it does the same for every enemy of that kind. "
             .. "It is sure at once when you fight alone and your other hits land on that enemy, and otherwise when "
             .. "the game says \"Immune\" of that kind a second time. To add a kind of enemy yourself, target one "
-            .. "and type /se immune <skill>. " .. TotemNote())
+            .. "and type /se immune <skill>. " .. TotemNote() .. (SortNote() and (" " .. SortNote()) or ""))
         return
     end
     if #sure > 0 then
@@ -808,6 +826,9 @@ local function ListImmune()
         .. "enemy that the addon added also comes off the list by itself when the skill is seen to work on one of "
         .. "its kind.")
     print("  " .. TotemNote())
+    if SortNote() then
+        print("  " .. SortNote())
+    end
 end
 
 --- How many kinds of enemy a cleared list held, as a sentence.

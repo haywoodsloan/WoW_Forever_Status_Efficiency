@@ -366,6 +366,15 @@ end
 -- Words right before a number that make it the most times an effect stacks.
 local UP_TO = { "up to", "maximum of", "max of", "a total of" }
 
+local function StartsWithAny(text, phrases)
+    for i = 1, #phrases do
+        if text:sub(1, #phrases[i]) == phrases[i] then
+            return true
+        end
+    end
+    return false
+end
+
 local function EndsWithAny(lead, phrases)
     for i = 1, #phrases do
         if EndsWith(lead, phrases[i]) then
@@ -494,10 +503,147 @@ function Spells.ParseReach(text)
 end
 
 --------------------------------------------------------------------------------
+-- Skills for some sorts of creature
+--
+-- A few skills only work on creatures of certain sorts: Hibernate on beasts
+-- and dragonkin, Banish on demons and elementals. The game does not let such
+-- a skill be cast at a creature of any other sort, and yet calls it usable
+-- whatever is targeted, so the icon has to know by itself. The skill's
+-- description says it, in a sentence of its own: "Only works on Beasts and
+-- Dragonkin." That sentence is read, and nothing looser: a description that
+-- names a sort in passing ("Scares a beast") is not taken to mean that the
+-- skill works on nothing else.
+--
+-- The sorts are the game's own, by its number for each (see ns.SORT_WORDS
+-- in Compat.lua), and what sort a creature is the game says (ns.IsTotem).
+--
+-- Should the effect of such a skill be seen on a creature of another sort
+-- after all, the description was read wrongly: the rule ends for the skill
+-- (Spells:SortTook), until what was learned of it is forgotten.
+--------------------------------------------------------------------------------
+
+-- The words a description says it with, wherever they stand in a sentence.
+local ONLY = { "only works on ", "only works against ", "only usable on ", "only usable against ", "only affects ",
+    "can only be used on ", "can only be used against ", "can only be cast on " }
+-- The ones that say it at the start of a sentence only ("Usable against
+-- Demons and Undead.").
+local USABLE = { "usable against ", "usable on " }
+-- What may stand between two sorts.
+local BETWEEN = { ", and ", ", or ", " and ", " or ", ", " }
+-- What may follow the last one: the end of the sentence, or words that
+-- narrow it down further ("Humanoids that are not in combat").
+local AFTER = { ".", ")", " that ", " targets", " creatures", " enemies" }
+-- And what follows it in a sentence that is nothing but the sorts ("Beasts
+-- and Dragonkin only.").
+local LAST = { " only.", " only)" }
+
+--- The sort a word of a description names: "beasts" and "beast" are sort 1.
+local function SortNamed(word)
+    local words = ns.SORT_WORDS
+    return words[word] or (word:sub(-1) == "s" and words[word:sub(1, -2)]) or nil
+end
+
+--- The sorts named from `position` on in a description, as a list like
+--- "beasts, humanoids and critters", and the place right after the list.
+--- Nil when a word in it is no sort.
+local function SortList(text, position)
+    local sorts = {}
+    while true do
+        local word = text:match("^%a+", position)
+        local number = word and SortNamed(word)
+        if not number then
+            return nil
+        end
+        sorts[number] = true
+        position = position + #word
+        local more = false
+        for i = 1, #BETWEEN do
+            if text:sub(position, position + #BETWEEN[i] - 1) == BETWEEN[i] then
+                position = position + #BETWEEN[i]
+                more = true
+                break
+            end
+        end
+        if not more then
+            return sorts, position
+        end
+    end
+end
+
+--- The sorts named from `position` on, where what follows the list is one
+--- of `after`, or with `open` the end of the description: the sorts, and the
+--- place right after the list.
+local function SortsThen(text, position, after, open)
+    local sorts, stop = SortList(text, position)
+    if not sorts then
+        return nil
+    end
+    local rest = text:sub(stop, stop + 12)
+    if (open and rest == "") or StartsWithAny(rest, after) or (after == LAST and rest == " only") then
+        return sorts, stop
+    end
+    return nil
+end
+
+--- The sorts of creature a skill works on, read out of its description: a
+--- table with the game's number for each as a key, and the words it was read
+--- from. Nil for a description that does not say so in so many words, and
+--- for one whose sentence holds anything that is not understood.
+function Spells.ParseSorts(text)
+    if type(text) ~= "string" or text == "" then
+        return nil
+    end
+    text = Plainly(text)
+    for i = 1, #ONLY do
+        local from = 1
+        while true do
+            local first, last = text:find(ONLY[i], from, true)
+            if not first then
+                break
+            end
+            -- The words begin with a word of their own ("commonly works
+            -- on" is another matter), and "not only works on beasts" says
+            -- the opposite.
+            if not text:sub(first - 1, first - 1):find("%a") and text:sub(first - 4, first - 1) ~= "not " then
+                local sorts, stop = SortsThen(text, last + 1, AFTER, true)
+                if sorts then
+                    return sorts, text:sub(first, stop - 1)
+                end
+            end
+            from = last + 1
+        end
+    end
+    -- Sentence by sentence: one starts where the description does, after a
+    -- full stop, and inside brackets.
+    local start = 1
+    while start <= #text do
+        for i = 1, #USABLE do
+            if text:sub(start, start + #USABLE[i] - 1) == USABLE[i] then
+                local sorts, stop = SortsThen(text, start + #USABLE[i], AFTER, true)
+                if sorts then
+                    return sorts, text:sub(start, stop - 1)
+                end
+            end
+        end
+        local sorts, stop = SortsThen(text, start, LAST)
+        if sorts then
+            return sorts, text:sub(start, stop + 4)
+        end
+        local _, ends = text:find("[.(] ?", start)
+        if not ends then
+            break
+        end
+        start = ends + 1
+    end
+    return nil
+end
+
+--------------------------------------------------------------------------------
 -- What the client says about a spell
 --------------------------------------------------------------------------------
 
 local cache = {} -- spell id -> info
+local sortsOf = {} -- spell name -> what was read of a spell that only works on some sorts of creature (its info)
 
 local function Load(info, now)
     local id = info.id
@@ -522,6 +668,8 @@ local function Load(info, now)
             info.tooltipStacks, info.stacksRead = Spells.ParseStacks(text)
             info.ownRead = Spells.ParseOwn(text)
             info.tooltipReach, info.reachRead = Spells.ParseReach(text)
+            info.sorts, info.sortsRead = Spells.ParseSorts(text)
+            sortsOf[info.name] = info.sorts and info or nil
             info.described = true
             info.done = true
         end
@@ -539,15 +687,17 @@ end
 
 --- Static facts about a spell: { id, name, harmful, helpful, selfOnly, passive,
 --- range, least, tooltipDuration, tooltipRead, tooltipPassed, tooltipStacks,
---- stacksRead, ownRead, tooltipReach, reachRead, described, gameStacks }.
+--- stacksRead, ownRead, tooltipReach, reachRead, sorts, sortsRead, described,
+--- gameStacks }.
 --- `range` and `least` are how far the spell goes and how near its target
 --- may be. `tooltipRead` and `tooltipPassed` are the
 --- words the duration was read from and the first time in the description
 --- that was not taken for one. `stacksRead` is the words the most stacks were
 --- read from, `ownRead` the words that show the effect to be each caster's
 --- own, `tooltipReach` and `reachRead` how far around you the description
---- says the spell reaches and the words for it, and `described` is true once
---- a description was there to read.
+--- says the spell reaches and the words for it, `sorts` and `sortsRead` the
+--- sorts of creature it says the spell works on and the words for that, and
+--- `described` is true once a description was there to read.
 --- Returns nil while the client does not know the spell's name, with a second
 --- value of true if it is still worth asking again.
 function Spells:Get(spellID, now)
@@ -576,6 +726,7 @@ function Spells:Reset(spellID)
         for id in pairs(cache) do
             cache[id] = nil
         end
+        ns.Wipe(sortsOf)
         seedNames = nil
     end
 end
@@ -1436,7 +1587,72 @@ function Spells:TotemsImmune(name)
     return not (type(entry) == "table" and entry.passes == true)
 end
 
+--- True once the spell's effect was seen on a creature of a sort its
+--- description does not name: the description was read wrongly then. That
+--- is kept with what else was learned of the spell (`learned[name].sorts`),
+--- so that it goes when that is forgotten: /se auto, and "Forget what it
+--- saw" in the settings.
+local function AnySort(name)
+    local learned = ns.db.learned[name]
+    local entry = learned and learned.sorts
+    return type(entry) == "table" and entry.passes == true
+end
+
+--- Is a creature of this sort one the spell does not work on, as its
+--- description has it? Never for a spell whose effect was seen on a creature
+--- of a sort it was taken not to work on.
+function Spells:Misfit(name, number)
+    local only = sortsOf[name]
+    return only ~= nil and not only.sorts[number] and not AnySort(name)
+end
+
+--- The spells the addon has looked at that only work on some sorts of
+--- creature, by name: { { name, read } ... } with the words of the
+--- description that say so. One whose effect was seen on another sort after
+--- all is not among them.
+function Spells:SortSpells()
+    local list = {}
+    for name, only in pairs(sortsOf) do
+        if not AnySort(name) then
+            list[#list + 1] = { name = name, read = only.sortsRead }
+        end
+    end
+    sort(list, function(a, b)
+        return a.name < b.name
+    end)
+    return list
+end
+
 local tookAt = {} -- spell name -> when a cast of it was last seen to land on a totem
+local sortTookAt = {} -- and on a creature of a sort it was taken not to work on
+
+--- The spell's effect was seen at `when` where it was taken not to go (on
+--- a totem, or on a creature of a sort its description does not name): read
+--- off the unit with `sure`, otherwise by a cast that was seen to land there.
+--- `entry` is what is kept of that for the spell, and `at` when the last
+--- such landing was, by spell. Returns true when that settles it, false
+--- when it is the first of the two occasions that takes, and nothing at all
+--- when it was no new occasion.
+local function Took(entry, at, name, sure, when)
+    if entry.passes == true then
+        return nil -- known already
+    end
+    if sure then
+        entry.passes = true
+        return true
+    end
+    if at[name] == when then
+        return nil
+    end
+    at[name] = when
+    local took = type(entry.took) == "number" and entry.took > 0 and entry.took or 0
+    entry.took = min(SEEN_CAP, took + 1)
+    if entry.took >= SURE then
+        entry.passes = true
+        return true
+    end
+    return false
+end
 
 --- A totem was seen to carry the spell's effect at `when`: read off it with
 --- `sure`, otherwise by a cast that was seen to land there. Returns true
@@ -1451,24 +1667,17 @@ function Spells:TotemTook(name, sure, when)
         entry = {}
         kinds[TOTEMS] = entry
     end
-    if entry.passes == true then
-        return nil -- known already
+    return Took(entry, tookAt, name, sure, when)
+end
+
+--- The same for a creature of a sort the spell was taken not to work on:
+--- once it is settled, the spell is judged on every sort of creature again.
+function Spells:SortTook(name, sure, when)
+    local learned = Learned(name)
+    if type(learned.sorts) ~= "table" then
+        learned.sorts = {}
     end
-    if sure then
-        entry.passes = true
-        return true
-    end
-    if tookAt[name] == when then
-        return nil
-    end
-    tookAt[name] = when
-    local took = type(entry.took) == "number" and entry.took > 0 and entry.took or 0
-    entry.took = min(SEEN_CAP, took + 1)
-    if entry.took >= SURE then
-        entry.passes = true
-        return true
-    end
-    return false
+    return Took(learned.sorts, sortTookAt, name, sure, when)
 end
 
 --- The names of the spells whose effect totems are known to take, in order.

@@ -121,6 +121,9 @@
 --                  (default "Totem"), which C_CreatureInfo.GetCreatureTypeInfo
 --                  gives as well; noCreatureInfo = true: C_CreatureInfo does
 --                  not exist.
+--   sortWords      the game's words for other sorts of creature in the
+--                  player's language, by the game's number for each
+--                  ({ [1] = "Wildtier" }): English where none is given.
 --   noApplications true: an aura does not say how many times over it is on
 --                  the unit.
 --   maxStacks      how the client answers when asked how many times over a
@@ -590,18 +593,28 @@ function Mock.new(options)
         "Not specified", options.totemWord or "Totem",
     }
     local TOTEM_SORT = 11
+    if type(options.sortWords) == "table" then
+        for number, word in pairs(options.sortWords) do
+            SORTS[number] = word
+        end
+    end
+
+    --- The game's number for the sort of creature a mob is. A totem is one
+    --- sort, a player is a humanoid, and any other creature is a beast
+    --- unless the mob says otherwise (sort = the number).
+    function world.sortOf(mob)
+        return mob.sort or (mob.totem and TOTEM_SORT) or (mob.npc and 1) or 7
+    end
 
     if options.creatureTypes ~= "none" then
         --- What sort of creature a unit is: the game's word for it and its
-        --- number. A totem is one sort, a player is a humanoid, and any
-        --- other creature is a beast unless the mob says otherwise (sort =
-        --- the number).
+        --- number.
         function env.UnitCreatureType(unit)
             local mob = Resolve(unit)
             if not mob then
                 return nil
             end
-            local sort = mob.sort or (mob.totem and TOTEM_SORT) or (mob.npc and 1) or 7
+            local sort = world.sortOf(mob)
             local word, number = SORTS[sort], sort
             if options.creatureTypes == "words" then
                 number = nil
@@ -3437,7 +3450,10 @@ function Mock.new(options)
     --- after, in the same frame.
     ---
     --- A spell's effect = { duration, name, area, radius, extra, fromPlayer, buff,
-    --- replaces, toggle, shared, stacks, party }. `radius` is how many yards
+    --- replaces, toggle, shared, stacks, party, sorts }. `sorts` holds the
+    --- game's numbers, as keys, for the sorts of creature a skill works on
+    --- that does not work on every sort (see world.sortOf): cast at any other
+    --- it returns false and nothing happens. `radius` is how many yards
     --- around you an area effect reaches (mob.distance says how far off a mob is). `shared` and `stacks` are as
     --- world:applyAura has them, and `party` marks a buff that someone else's
     --- cast puts on you too (see world:partyCast). With buff = true it lands on the player, or on a
@@ -3451,6 +3467,19 @@ function Mock.new(options)
         self.nextCast = self.nextCast + 1
         local target = self.tokens.target
         local shownID = spellID
+
+        -- A skill that only works on some sorts of creature (effect.sorts:
+        -- the game's number for each as a key) cannot be cast at one of
+        -- another sort: the game says "Invalid target", and nothing at all
+        -- is cast.
+        local sorts = data.effect and not data.effect.buff and data.effect.sorts
+        if sorts and not data.effect.area then
+            local aim = opts.on or target
+            if aim and not sorts[self.sortOf(aim)] then
+                self.invalid = (self.invalid or 0) + 1
+                return false
+            end
+        end
 
         if not opts.noSent then
             self:fire("UNIT_SPELLCAST_SENT", "player", target and target.name or "", castID, shownID)
@@ -3491,7 +3520,9 @@ function Mock.new(options)
                 local reached = {}
                 for i = 1, #victims do
                     local mob = victims[i]
-                    if not (mob.totem and Immune(mob, effect.name or data.name)) then
+                    -- So is a creature of a sort the skill does not work on.
+                    if not (mob.totem and Immune(mob, effect.name or data.name))
+                        and not (sorts and not sorts[self.sortOf(mob)]) then
                         reached[#reached + 1] = mob
                     end
                 end

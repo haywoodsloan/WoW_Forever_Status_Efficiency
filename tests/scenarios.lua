@@ -25518,4 +25518,618 @@ test("group learning: in a group's fight, an effect anyone can renew is not held
     Clean(w)
 end)
 
+--------------------------------------------------------------------------------
+-- Skills for some sorts of creature
+--------------------------------------------------------------------------------
+
+local HIBERNATE, GLARE, LULL, DIRGE = 9401, 9402, 9403, 9404
+local BEAST, DRAGONKIN, DEMON, UNDEAD, HUMANOID = 1, 2, 3, 6, 7
+
+--- A world with Hibernate on the first button, which the game only lets you
+--- cast at beasts and dragonkin, as its description says, and Rend on the
+--- second. Whatever else is named goes on the buttons after those: Glare
+--- blinds every undead and demon around you, and Lullaby and Dirge have
+--- descriptions that name a sort while the game lets them land on anybody:
+--- Lullaby on your target, Dirge on every enemy around you.
+local function Grove(options, ...)
+    local w = World(options)
+    w:addSpell(HIBERNATE, {
+        name = "Hibernate", harmful = true, range = 30,
+        description = "Forces the enemy target to sleep for up to 20 sec. Any damage will awaken the target. "
+            .. "Only one target can be forced to hibernate at a time. Only works on Beasts and Dragonkin.",
+        effect = { duration = 20, sorts = { [BEAST] = true, [DRAGONKIN] = true } },
+    })
+    w:addSpell(GLARE, {
+        name = "Glare", harmful = false, helpful = false,
+        description = "Blinds every enemy around you, lowering its chance to hit by 20% for 20 sec. Only works on "
+            .. "Undead and Demons.",
+        effect = { area = true, duration = 20, sorts = { [UNDEAD] = true, [DEMON] = true } },
+    })
+    w:addSpell(LULL, {
+        name = "Lullaby", harmful = true, range = 30,
+        description = "Slows the enemy's attacks by 20% for 30 sec. Only works on Beasts.",
+        effect = { duration = 30 },
+    })
+    w:addSpell(DIRGE, {
+        name = "Dirge", harmful = false, helpful = false,
+        description = "Slows the attacks of every enemy around you by 20% for 20 sec. Only works on Undead.",
+        effect = { area = true, duration = 20 },
+    })
+    w:addButton("ActionButton1", 1, HIBERNATE)
+    w:addButton("ActionButton2", 2, REND)
+    for i = 1, select("#", ...) do
+        w:addButton("ActionButton" .. (i + 2), i + 2, (select(i, ...)))
+    end
+    local ns = w:load(options and options.saved)
+    return w, ns
+end
+
+--- What a session finds saved when Glare and Dirge, too, have long been
+--- seen to leave their effects, in the very frame of their cast: a skill
+--- the game calls neither harmful nor helpful has no icon before that.
+local function Glaring()
+    local saved = Framed()
+    saved.learned.Glare = { casts = 12, hits = 12, prompt = 12, tardy = 0, instant = 12, lag = 0, timed = 5 }
+    saved.learned.Dirge = { casts = 12, hits = 12, prompt = 12, tardy = 0, instant = 12, lag = 0, timed = 5 }
+    return saved
+end
+
+--- What the addon keeps of a spell that was seen to work on a sort of
+--- creature its description does not name: with what else it learned of it.
+local function OfSorts(ns, spell)
+    local learned = ns.db.learned[spell]
+    return learned and learned.sorts or nil
+end
+
+test("sorts: a skill that only works on some sorts of creature has no icon on a creature of any other sort", function()
+    local w, ns = Grove({ saved = Framed() })
+    local kobold = Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil, "the game does not let Hibernate be cast at a humanoid: nobody to use it on")
+    eq(w:icon("ActionButton2"), "check", "which says nothing of Rend")
+    local boar = Meet(w, "Boar")
+    eq(w:icon("ActionButton1"), "check", "a beast")
+    local whelp = Meet(w, "Whelp", { sort = DRAGONKIN })
+    eq(w:icon("ActionButton1"), "check", "and a dragonkin")
+    eq(ns.db.report.combat.sorts.only.Hibernate, "only works on beasts and dragonkin",
+        "the words it was read from are kept for the saved report")
+    eq(ns.db.report.combat.sorts.only.Rend, nil)
+
+    -- The game refuses the cast, as the missing icon said it would.
+    w:target(kobold)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil)
+    eq(w:cast(HIBERNATE), false, "\"Invalid target\"")
+    w:advance(3)
+    eq(Booked(ns, "Hibernate"), nil)
+    eq(ns.db.learned.Hibernate, nil, "nothing was cast, so nothing is held against the skill")
+
+    -- The same in a fight, where the game calls the skill usable all the while.
+    w:cast(REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross")
+    eq(w:icon("ActionButton1"), nil, "nor in a fight with it")
+    boar.engaged = true
+    w:target(boar)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "the boar that joined in can be put to sleep")
+    w:cast(HIBERNATE)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "and now it sleeps")
+    eq(ns.db.report.spells.Hibernate.only, "only works on beasts and dragonkin", "kept with what is known of a cast "
+        .. "skill as well")
+    eq(ns.db.report.spells.Rend.only, nil)
+    w:target(kobold)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil)
+
+    -- Where icons show on every skill, it is the red X: casting changes nothing.
+    w:slash("usable off")
+    w:drain()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "a humanoid never will sleep")
+    whelp.engaged = true
+    w:target(whelp)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "the whelp may")
+    w:target(kobold)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    w:slash("usable on")
+    w:drain()
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil)
+
+    local sorts = ns.db.report.combat.sorts
+    eq(sorts.unfit.Hibernate, 4, "how often it began having a creature before it that it does not work on")
+    eq(sorts.unfit.Rend, nil)
+    eq(sorts.calm.numbered, 3, "the game gave its number for the sort of all three")
+    eq(OfSorts(ns, "Hibernate"), nil, "and nothing was seen that speaks against the description")
+    Clean(w)
+end)
+
+test("sorts: which descriptions say that a skill only works on some sorts of creature", function()
+    local _, ns = Bar(nil, REND)
+    local function Said(text)
+        local sorts, read = ns.Spells.ParseSorts(text)
+        if not sorts then
+            eq(read, nil)
+            return nil
+        end
+        local numbers = {}
+        for number in pairs(sorts) do
+            numbers[#numbers + 1] = number
+        end
+        table.sort(numbers)
+        return table.concat(numbers, ","), read
+    end
+    local says = {
+        { "Forces the enemy target to sleep for up to 20 sec. Any damage will awaken the target. Only one target can "
+            .. "be forced to hibernate at a time. Only works on Beasts and Dragonkin.", "1,2",
+            "only works on beasts and dragonkin" },
+        { "Banishes the enemy target, preventing all action but making it invulnerable for up to 30 sec. Only one "
+            .. "target can be banished at a time. Only works on Demons and Elementals.", "3,4",
+            "only works on demons and elementals" },
+        { "Transforms the enemy into a sheep for 20 sec. Only works on Beasts, Humanoids and Critters.", "1,7,8",
+            "only works on beasts, humanoids and critters" },
+        { "Transforms the enemy into a frog. Only works on Humanoids, Beasts, and Critters.", "1,7,8",
+            "only works on humanoids, beasts, and critters" },
+        { "Incapacitates the target for up to 25 sec. Must be stealthed. Only works on Humanoids that are not in "
+            .. "combat.", "7", "only works on humanoids" },
+        { "Puts the enemy target in a state of meditation, incapacitating them for up to 6 sec. Any damage caused "
+            .. "will awaken the target. Only works against Humanoids.", "7", "only works against humanoids" },
+        { "Soothes the target, reducing the range at which it will attack you by 10 yards. Only affects Beast and "
+            .. "Dragonkin targets level 39 or lower. Lasts 15 sec.", "1,2", "only affects beast and dragonkin" },
+        { "Shackles the target for up to 30 sec. Can only be used on Undead.", "6", "can only be used on undead" },
+        { "Shuts the target down for 10 sec. This skill can only be cast on Mechanical creatures.", "9",
+            "can only be cast on mechanical" },
+        { "Only usable on Giants or Elementals. Stuns the target for 4 sec.", "4,5",
+            "only usable on giants or elementals" },
+        { "Incapacitates the target for up to 1 min. Usable against Demons, Dragonkin, Giants, Humanoids and "
+            .. "Undead.", "2,3,5,6,7", "usable against demons, dragonkin, giants, humanoids and undead" },
+        { "Forces the enemy target to sleep for up to 20 sec. Beasts and Dragonkin only.", "1,2",
+            "beasts and dragonkin only" },
+        { "Forces the enemy target to sleep for up to 20 sec (Beasts and Dragonkin only).", "1,2",
+            "beasts and dragonkin only" },
+        { "Aberrations only", "15", "aberrations only" },
+        { "Forces the target to sleep.|nOnly works on |cffffffffBeasts|r and\n  Dragonkin.", "1,2",
+            "only works on beasts and dragonkin" },
+        { "Only affects targets below level 20. Only affects Beasts.", "1", "only affects beasts" },
+        { "Stuns the target for 4 sec. Only usable against Giants.", "5", "only usable against giants" },
+        { "Can only be used against Elementals, or Mechanical enemies.", "4,9",
+            "can only be used against elementals, or mechanical" },
+        { "Only works on Beasts, Humanoids, or Critters", "1,7,8", "only works on beasts, humanoids, or critters" },
+        { "Puts the target to sleep (only works on Beasts).", "1", "only works on beasts" },
+        { "Stuns the target for 4 sec. Usable on Totems.", "11", "usable on totems" },
+    }
+    for i = 1, #says do
+        local sorts, read = Said(says[i][1])
+        eq(sorts, says[i][2], says[i][1])
+        eq(read, says[i][3], says[i][1])
+    end
+    -- A sort named in passing does not mean that the skill works on nothing else, and a sentence that holds
+    -- anything else is not guessed at.
+    local silent = {
+        "Scares a beast, causing it to run in fear for up to 10 sec. Damage caused may interrupt the effect. Only one "
+            .. "beast can be feared at a time.",
+        "Controls a humanoid mind up to level 32, but slows its attack speed by 25%. Lasts up to 1 min.",
+        "The targeted undead enemy will be compelled to flee for up to 10 sec. Damage caused may interrupt the effect.",
+        "Send your pet into a rage causing 50% additional damage for 18 sec. While enraged, the beast does not feel "
+            .. "pity or remorse or fear and it cannot be stopped unless killed.",
+        "Roots the target in place for 12 sec. Only usable outdoors.",
+        "Wounds the target for 21 sec. Only works on targets below 20% health.",
+        "Only works on Beasts and sleeping Dragonkin.",
+        "Only works on Beasts while they sleep.",
+        "Only works on Beasts and",
+        "Not only works on Beasts. It also heals you.",
+        "Uncommonly works on Beasts.",
+        "Causes 20 damage. Undead only take half of it.",
+        "Causes 20 damage. Beasts and Dragonkin only take half of it.",
+        "Lasts 1 min. It is usable against Demons.",
+        "Usable on mounts.",
+        "Wounds the target, causing 147 damage over 21 sec.",
+        "",
+    }
+    for i = 1, #silent do
+        eq(Said(silent[i]), nil, silent[i])
+    end
+    eq(Said(nil), nil)
+    eq(Said(20), nil)
+end)
+
+test("sorts: a client that tells a creature's sort in a word only is understood all the same", function()
+    local w = Grove({ saved = Framed(), creatureTypes = "words" })
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil, "\"Humanoid\" is the game's English word for sort 7")
+    Meet(w, "Boar")
+    eq(w:icon("ActionButton1"), "check")
+    Meet(w, "Whelp", { sort = DRAGONKIN })
+    eq(w:icon("ActionButton1"), "check")
+    Meet(w, "Skeleton", { sort = UNDEAD })
+    eq(w:icon("ActionButton1"), nil)
+    eq(w.sortWordsAsked, 1, "only the client's word for a totem was asked for: the others were English")
+    Clean(w)
+
+    -- Without the game's word for a totem, a creature's own word is an answer all the same.
+    w = Grove({ saved = Framed(), creatureTypes = "words", noCreatureInfo = true })
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil)
+    Meet(w, "Boar")
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("sorts: a client's own words for the sorts of creature are asked for when one is not English", function()
+    local german = { "Wildtier", "Drachkin", "D\195\164mon", "Elementar", "Riese", "Untoter", "Humanoid", "Kleintier" }
+    local w = Grove({ saved = Framed(), creatureTypes = "words", sortWords = german })
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil)
+    eq(w.sortWordsAsked, 1, "\"Humanoid\" is the same word in both: nothing more was asked for")
+    Meet(w, "Skelett", { sort = UNDEAD })
+    eq(w:icon("ActionButton1"), nil, "an \"Untoter\" is sort 6 on this client")
+    eq(w.sortWordsAsked, 16, "the client was asked for its word for every sort")
+    Meet(w, "Eber")
+    eq(w:icon("ActionButton1"), "check", "a \"Wildtier\" is a beast")
+    Meet(w, "Welpe", { sort = DRAGONKIN })
+    eq(w:icon("ActionButton1"), "check")
+    Meet(w, "Wichtel", { sort = DEMON })
+    eq(w:icon("ActionButton1"), nil)
+    eq(w.sortWordsAsked, 16, "and only once")
+    Clean(w)
+
+    -- With nothing to ask, a word that is not English says nothing: the creature is judged as before.
+    w = Grove({ saved = Framed(), creatureTypes = "words", sortWords = german, noCreatureInfo = true })
+    Meet(w, "Skelett", { sort = UNDEAD })
+    eq(w:icon("ActionButton1"), "check", "nothing tells what an \"Untoter\" is")
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil, "a humanoid is known by its word all the same")
+    Clean(w)
+end)
+
+test("sorts: an enemy whose sort the game keeps back in a fight is judged as before until the game says", function()
+    local w, ns = Grove({ saved = Framed(), creatureTypes = "calm" })
+    local boar = Meet(w, "Boar")
+    w:cast(REND)
+    w:advance(0.3)
+    local kobold = w:addMob("Kobold", { sort = HUMANOID, engaged = true })
+    w:showPlate(kobold)
+    w:target(kobold)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "nothing tells what sort of creature it is, so it is judged like any enemy")
+    eq(ns.db.report.combat.sorts.hidden.unsaid, 1)
+    w:kill(boar)
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "the fight is over, and the game says it is a humanoid")
+    Clean(w)
+
+    -- A client without the question at all changes nothing.
+    w = Grove({ saved = Framed(), creatureTypes = "none" })
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), "check")
+    Clean(w)
+end)
+
+test("sorts: a player is judged as before, whatever shape they are in", function()
+    local w, ns = Grove({ saved = Framed() })
+    Meet(w, "Uther", { npc = false, guid = "Player-1-00000777" })
+    eq(w:icon("ActionButton1"), "check", "a player's sort changes with the shape a druid takes, so it is not gone by")
+    Meet(w, "Hamuul", { npc = false, guid = "Player-1-00000778", sort = BEAST })
+    eq(w:icon("ActionButton1"), "check", "a druid in the shape of a bear")
+    local imp = Meet(w, "Imp", { sort = DEMON })
+    eq(w:icon("ActionButton1"), nil, "a player's demon is a creature like any other")
+    eq(ns.db.report.combat.sorts.unfit.Hibernate, 1)
+
+    -- A player met in a fight is asked about once, like anybody.
+    w:cast(REND)
+    w:advance(0.3)
+    local rogue = w:addMob("Garona", { npc = false, guid = "Player-1-00000779", engaged = true })
+    w:showPlate(rogue)
+    w:target(rogue)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check")
+    local asked = w.sortsAsked
+    w:kill(imp)
+    w:leaveCombat()
+    w:advance(5)
+    eq(w:icon("ActionButton1"), "check")
+    eq(w.sortsAsked, asked, "nothing more was asked once the fight was over")
+    Clean(w)
+end)
+
+test("sorts: a skill that hits every enemy around you leaves out the creatures it does not work on", function()
+    local w, ns = Grove({ saved = Glaring() }, GLARE)
+    local skeletons = { w:addMob("Skeleton", { sort = UNDEAD }), w:addMob("Skeleton", { sort = UNDEAD }) }
+    w:showPlate(skeletons[1])
+    w:showPlate(skeletons[2])
+    w:target(skeletons[1])
+    local boar = w:addMob("Boar", { engaged = true })
+    w:showPlate(boar)
+    w:advance(0.5)
+    eq(w:icon("ActionButton3"), "check")
+    w:cast(GLARE, { hits = { skeletons[1], skeletons[2], boar } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross", "both skeletons have it, and the boar never will")
+    local report = ns.db.report
+    check(Last(report.casts):find("Glare (debuff, hidden, waited for a report): changed x2, taken as immune, 0.00s "
+        .. "after the cast", 1, true), Last(report.casts))
+    eq(report.verdicts.silent, nil, "the boar's silence is no cast that left nothing")
+    eq(#report.combat.learned, 0, "nothing was said, and nothing learned")
+    eq(ns.db.immune.Glare, nil, "nothing is kept of it either")
+    eq(report.combat.sorts.unfit.Glare, 1)
+    eq((report.reach and report.reach.left or {}).Glare, nil, "and the boar is not noted as an enemy out of reach")
+
+    -- A third skeleton without it is a reason to cast, and the boar is none.
+    skeletons[3] = w:addMob("Skeleton", { sort = UNDEAD, engaged = true })
+    w:showPlate(skeletons[3])
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "partial")
+    w:cast(GLARE, { hits = { skeletons[1], skeletons[2], skeletons[3], boar } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross")
+
+    -- With only the boar left, there is nobody the skill could do anything for: no icon, as with nobody in reach.
+    w:kill(skeletons[3])
+    w:kill(skeletons[2])
+    w:kill(skeletons[1])
+    w:target(boar)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), nil, "only a beast is left")
+    eq(w:icon("ActionButton1"), "check", "which Hibernate is made for")
+    w:slash("usable off")
+    w:drain()
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross", "where icons show on every skill, casting it changes nothing")
+    local learned = ns.db.learned.Glare
+    eq(learned and learned.casts and learned.hits ~= learned.casts or false, false, "no cast was held against it")
+    Clean(w)
+end)
+
+test("sorts: a skill for one enemy is not judged on a creature it does not work on while nobody is targeted", function()
+    local w = Grove({ saved = Framed() })
+    local kobold = Meet(w, "Kobold", { sort = HUMANOID })
+    w:cast(REND)
+    w:advance(0.3)
+    w:slash("usable off")
+    w:drain()
+    w:target(nil)
+    w:advance(0.3)
+    eq(w:icon("ActionButton2"), "cross", "Rend is on the only enemy in sight")
+    eq(w:icon("ActionButton1"), "cross", "and Hibernate could go to nobody: the kobold is a humanoid")
+    local boar = w:addMob("Boar", { engaged = true })
+    w:showPlate(boar)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "check", "a boar has come, which it may go to next")
+    w:kill(boar)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross")
+    check(kobold ~= nil)
+    Clean(w)
+end)
+
+test("sorts: a skill whose effect is read off a creature of another sort is judged on every sort from then on",
+    function()
+    local w, ns = Grove({ saved = Framed() }, LULL)
+    local kobold = Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton3"), nil, "its description says that it only works on beasts")
+    eq(ns.db.report.combat.sorts.only.Lullaby, "only works on beasts")
+    -- Out of a fight everything on the kobold can be read, and there is a Lullaby: the description was read wrongly.
+    w:applyAura(kobold, "Lullaby", 30, true)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross", "it has Lullaby")
+    eq(OfSorts(ns, "Lullaby").passes, true)
+    check(Last(ns.db.report.combat.learned):find("Lullaby on Kobold: its effect was read off a creature of another "
+        .. "sort, so it is no longer taken to work on some sorts of creature only", 1, true),
+        Last(ns.db.report.combat.learned))
+    local bandit = Meet(w, "Bandit", { sort = HUMANOID })
+    eq(w:icon("ActionButton3"), "check", "the next humanoid can take a Lullaby, as far as is known now")
+    eq(w:icon("ActionButton1"), nil, "which says nothing of Hibernate")
+    eq(OfSorts(ns, "Hibernate"), nil)
+    check(not Answer(w, "immune"):find("Lullaby", 1, true), "it is no longer named among the skills for some types")
+    check(bandit ~= nil)
+    Clean(w)
+
+    -- It is kept with the settings, with what else the addon learned of the skill: clearing the list of immune
+    -- enemies leaves it standing, and forgetting what was seen of the skill ends it.
+    local w2, ns2 = Grove({ saved = w.env.StatusEfficiencyDB }, LULL)
+    Meet(w2, "Kobold", { sort = HUMANOID })
+    eq(w2:icon("ActionButton3"), "check", "known from the first moment of the next session")
+    eq(OfSorts(ns2, "Lullaby").passes, true)
+    eq(ns2.db.immune.Lullaby, nil, "nothing of it is kept among the immune enemies")
+    Replies(w2, "immune forget lullaby", "No enemy was on the list as immune to Lullaby.")
+    Replies(w2, "immune forget", "The list of immune enemies was already empty.")
+    w2:advance(0.3)
+    eq(w2:icon("ActionButton3"), "check")
+    Replies(w2, "auto lullaby", "Lullaby is back on Auto, so the addon decides everything about it by itself again. "
+        .. "Your own choices for it are cleared, and so is what the addon had learned about it.")
+    w2:advance(0.3)
+    eq(w2:icon("ActionButton3"), nil, "judged by its description again")
+    eq(ns2.db.learned.Lullaby, nil)
+    Clean(w2)
+
+    -- Something saved there that the addon did not write changes nothing.
+    local saved = Framed()
+    saved.learned.Lullaby = { casts = 0, hits = 0, sorts = { passes = "yes" } }
+    local w3, ns3 = Grove({ saved = saved }, LULL)
+    Meet(w3, "Kobold", { sort = HUMANOID })
+    eq(w3:icon("ActionButton3"), nil)
+    saved = Framed()
+    saved.learned.Lullaby = { casts = 0, hits = 0, sorts = true }
+    w3, ns3 = Grove({ saved = saved }, LULL)
+    local kobold3 = Meet(w3, "Kobold", { sort = HUMANOID })
+    eq(w3:icon("ActionButton3"), nil)
+    w3:applyAura(kobold3, "Lullaby", 30, true)
+    w3:advance(0.3)
+    eq(OfSorts(ns3, "Lullaby").passes, true, "and what is learned is written over it")
+    Clean(w3)
+end)
+
+test("sorts: a cast seen to land on a creature of another sort twice ends it, and once does not", function()
+    local w, ns = Grove({ saved = Framed() }, LULL)
+    local kobold = Meet(w, "Kobold", { sort = HUMANOID })
+    w:cast(REND)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), nil)
+    w:cast(LULL) -- with no icon to say so, and it lands
+    w:advance(0.3)
+    eq(OfSorts(ns, "Lullaby").took, 1)
+    eq(OfSorts(ns, "Lullaby").passes, nil)
+    local report = ns.db.report
+    check(Last(report.combat.learned):find("Lullaby on Kobold: seen to land on a creature of a sort it was taken not "
+        .. "to work on once, which may have been something else: such creatures stay left out until it is seen again",
+        1, true), Last(report.combat.learned))
+    eq(w:icon("ActionButton3"), nil, "one change in the moment of a cast may have been something else")
+
+    local bandit = w:addMob("Bandit", { sort = HUMANOID, engaged = true })
+    w:showPlate(bandit)
+    w:target(bandit)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), nil)
+    w:cast(LULL)
+    w:advance(0.3)
+    eq(OfSorts(ns, "Lullaby").took, 2, "it landed on another one, on another occasion")
+    eq(OfSorts(ns, "Lullaby").passes, true)
+    check(Last(report.combat.learned):find("Lullaby on Bandit: seen to land on a creature of another sort for the "
+        .. "second time, so it is no longer taken to work on some sorts of creature only", 1, true),
+        Last(report.combat.learned))
+    eq(w:icon("ActionButton3"), "cross", "the bandit has it")
+    local thug = w:addMob("Thug", { sort = HUMANOID, engaged = true })
+    w:showPlate(thug)
+    w:target(thug)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "check", "and the next humanoid is a reason to cast")
+    eq(OfSorts(ns, "Hibernate"), nil, "which says nothing of Hibernate")
+    eq(ns.db.immune.Lullaby, nil, "and nothing of it is kept among the immune enemies")
+    check(kobold ~= nil)
+    Clean(w)
+end)
+
+test("sorts: /se immune names the skills that only work on certain types of enemy", function()
+    local w = Grove({ saved = Glaring() }, GLARE)
+    Meet(w, "Boar")
+    w:drain()
+    local list = Answer(w, "immune")
+    check(list:find("Some skills only work on certain types of enemy, as their descriptions say. An icon never tells "
+        .. "you to use one of them on any other type: Glare (\"only works on undead and demons\") and Hibernate "
+        .. "(\"only works on beasts and dragonkin\").", 1, true), list)
+    Clean(w)
+
+    -- And under the list, once there is one.
+    w = Grove({ saved = Framed() })
+    Meet(w, "Boar")
+    w:drain()
+    Answer(w, "immune rend")
+    list = Answer(w, "immune")
+    check(list:find("\n  Some skills only work on certain types of enemy, as their descriptions say. An icon never "
+        .. "tells you to use one of them on any other type: Hibernate (\"only works on beasts and dragonkin\").",
+        1, true), list)
+    -- A skill that has left the bars is no longer named once the game says that your skills have changed.
+    w:addButton("ActionButton1", 1, HEROIC)
+    w:fire("ACTIONBAR_SLOT_CHANGED", 1)
+    w:fire("SPELLS_CHANGED")
+    w:advance(1)
+    check(not Answer(w, "immune"):find("types of enemy", 1, true), "Hibernate is on no button any more")
+    Clean(w)
+
+    -- Nothing is said of it where no skill is one of them.
+    w = Bar({ saved = Framed() }, REND, CLAP)
+    Meet(w, "Boar")
+    w:drain()
+    check(not Answer(w, "immune"):find("types of enemy", 1, true), "no such skill on these bars")
+    Clean(w)
+end)
+
+test("sorts: a description that no longer names any sort ends it for the skill", function()
+    local w, ns = Grove({ saved = Framed() })
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil)
+    w.spells[HIBERNATE].description = "Forces the enemy target to sleep for up to 20 sec."
+    w:fire("SPELLS_CHANGED")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "the description says nothing of sorts any more")
+    w.spells[HIBERNATE].description = "Forces the enemy target to sleep for up to 20 sec. Only works on Humanoids."
+    w:fire("SPELLS_CHANGED")
+    w:advance(1)
+    eq(w:icon("ActionButton1"), "check", "and now it names the kobold's sort")
+    Meet(w, "Boar")
+    eq(w:icon("ActionButton1"), nil, "and not the boar's")
+    eq(ns.db.report.combat.sorts.unfit.Hibernate, 2)
+    Clean(w)
+end)
+
+test("sorts: a totem is nobody to use such a skill on either, and a skill for every sort keeps its red X there",
+    function()
+    local w = Grove({ saved = Framed() })
+    local totem = w:addMob("Searing Totem", { totem = true })
+    w:showPlate(totem)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil, "a totem is neither a beast nor a dragonkin")
+    eq(w:icon("ActionButton2"), "cross", "Rend, which works on every sort, has the red X on a totem as before")
+    Clean(w)
+end)
+
+test("sorts: several creatures of another sort that change in the moment of one cast are one occasion", function()
+    local w, ns = Grove({ saved = Glaring() }, DIRGE)
+    local skeleton = Meet(w, "Skeleton", { sort = UNDEAD })
+    local boars = { w:addMob("Boar", { engaged = true }), w:addMob("Boar", { engaged = true }) }
+    w:showPlate(boars[1])
+    w:showPlate(boars[2])
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "check")
+    w:cast(DIRGE, { hits = { skeleton, boars[1], boars[2] } })
+    w:advance(0.3)
+    eq(OfSorts(ns, "Dirge").took, 1, "whatever else it may have been, it was the same for both boars")
+    eq(OfSorts(ns, "Dirge").passes, nil)
+    eq(#ns.db.report.combat.learned, 1)
+    eq(w:icon("ActionButton3"), "cross", "the skeleton has it, and a beast is left out still")
+    local third = w:addMob("Boar", { engaged = true })
+    w:showPlate(third)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross", "another boar is no reason to cast")
+    w:cast(DIRGE, { hits = { skeleton, boars[1], boars[2], third } })
+    w:advance(0.3)
+    eq(OfSorts(ns, "Dirge").took, 2)
+    eq(OfSorts(ns, "Dirge").passes, true)
+    eq(#ns.db.report.combat.learned, 2)
+    local fourth = w:addMob("Boar", { engaged = true })
+    w:showPlate(fourth)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "partial", "from now on a boar without it is a reason to cast")
+    Clean(w)
+end)
+
+test("sorts: where the game keeps back in a fight whether a unit is a player, its sort is asked for again after",
+    function()
+    local w, ns = Grove({ saved = Framed(), secretFlags = true })
+    local boar = Meet(w, "Boar")
+    w:cast(REND)
+    w:advance(0.3)
+    local kobold = w:addMob("Kobold", { sort = HUMANOID, engaged = true })
+    w:showPlate(kobold)
+    w:target(kobold)
+    w:advance(0.3)
+    eq(ns.db.report.combat.sorts.hidden.numbered, 1, "the game says what sort of creature it is")
+    eq(w:icon("ActionButton1"), "check", "but not whether it is a player, whose sort may change: judged as before")
+    local asked = w.sortsAsked
+    w:advance(5)
+    eq(w.sortsAsked, asked, "nothing is asked again while the fight lasts")
+    -- A totem is no player, whatever else the game keeps back.
+    local totem = w:addMob("Searing Totem", { totem = true, engaged = true })
+    w:showPlate(totem)
+    w:target(totem)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil)
+    eq(w:icon("ActionButton2"), "cross")
+    w:target(kobold)
+    w:kill(boar)
+    w:kill(totem)
+    w:leaveCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "the fight is over, and the kobold is known to be a creature")
+    asked = w.sortsAsked
+    w:advance(5)
+    eq(w.sortsAsked, asked, "and that was the last time it was asked")
+    Clean(w)
+end)
+
 return tests

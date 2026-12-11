@@ -631,6 +631,9 @@ local function ScanBars(now)
         if info then
             barNames[info.name] = true
             barInfo[info.name] = info
+            if info.sortsRead then
+                ns.NoteOnly(info.name, info.sortsRead)
+            end
         end
         Layout(entry)
     end
@@ -1181,6 +1184,7 @@ local function NoteSpell(info, kind, source)
             aim = (info.harmful == true and "enemy" or "") .. (info.helpful == true and "friend" or "")
                 .. (info.selfOnly == true and "self" or ""),
             around = info.reachRead, -- the words that say how far around you it reaches
+            only = info.sortsRead, -- the words that say which sorts of creature it works on
         }
         spells[info.name] = entry
     end
@@ -1481,8 +1485,17 @@ end
 -- has been seen on a totem (see "Creatures that are immune" in Spells.lua).
 -- The game says which units are totems: it has a number for each sort of
 -- creature (see ns.IsTotem).
+--
+-- The sort is kept for every creature, since 0.5.47: some skills only work
+-- on creatures of a few sorts (Hibernate: beasts and dragonkin), and the
+-- game does not let such a skill be cast at any other. A creature of a sort
+-- a skill does not work on is nobody to use it on (ns.Unfit, and see
+-- "Skills for some sorts of creature" in Spells.lua). A player's sort is
+-- not kept: it changes with the shape a druid takes.
 do
     local totemOf = {} -- unit key -> true for a totem, false for any other unit; nothing while the game has not said
+    local sortOf = {} -- unit key -> the game's number for the sort of creature it is, for a unit that is no player; nothing while the game has not said
+    local unfitFor = {} -- skill name -> true while the last look found a creature of a sort it does not work on
 
     --- How often the game said what sort of creature an enemy is, for the
     --- saved report: with details open (`calm`) and hidden, how often it
@@ -1501,9 +1514,10 @@ do
         return sorts
     end
 
-    --- Finds out whether a unit is a totem: when it is first met (`first`),
-    --- and where the game would not say then, once more when nothing is
-    --- hidden. An answer is kept for as long as the unit's kind is.
+    --- Finds out whether a unit is a totem, and what sort of creature it is
+    --- otherwise: when it is first met (`first`), and where the game would
+    --- not say then, once more when nothing is hidden. An answer is kept
+    --- for as long as the unit's kind is.
     function ns.KnowTotem(unit, key, first)
         if totemOf[key] ~= nil then
             return
@@ -1512,7 +1526,7 @@ do
         if not (first or calm) then
             return
         end
-        local told = ns.IsTotem(unit)
+        local told, sort = ns.IsTotem(unit)
         if first then
             local count = calm and Sorts().calm or Sorts().hidden
             if told == nil then
@@ -1523,11 +1537,24 @@ do
                     count.totems = count.totems + 1
                 end
             end
+            if sort then
+                count.numbered = (count.numbered or 0) + 1 -- its sort is known by the game's number for it
+            end
         end
         if told == nil and calm then
             told = false -- not said with nothing hidden: it is not asked again
         end
         totemOf[key] = told
+        if sort then
+            local player = not told and ns.Flag(UnitIsPlayer, unit)
+            if player == false then
+                sortOf[key] = sort
+            elseif player == nil and not calm then
+                -- Whether it is a player the game keeps back for now: it
+                -- is asked again once nothing is hidden.
+                totemOf[key] = nil
+            end
+        end
     end
 
     --- True for a unit the game called a totem.
@@ -1539,6 +1566,39 @@ do
     --- they are next met.
     function ns.ForgetTotems()
         ns.Wipe(totemOf)
+        ns.Wipe(sortOf)
+    end
+
+    --- True for a creature of a sort the spell does not work on, as far as
+    --- the spell's description tells: the game does not let it be cast at
+    --- that creature, so there is nobody to use it on.
+    function ns.Unfit(key, name)
+        local sort = sortOf[key]
+        return sort ~= nil and Spells:Misfit(name, sort)
+    end
+
+    --- Keeps in the saved report the words that a skill on the bars was
+    --- read to work on some sorts of creature only by.
+    function ns.NoteOnly(name, read)
+        local sorts = Sorts()
+        if type(sorts.only) ~= "table" then
+            sorts.only = {}
+        end
+        sorts.only[name] = read
+    end
+
+    --- Keeps in the saved report how often a skill began having a creature
+    --- before it that is of a sort it does not work on. `some` is whether
+    --- it has one now.
+    function ns.NoteUnfit(name, some)
+        if some and not unfitFor[name] then
+            local sorts = Sorts()
+            if type(sorts.unfit) ~= "table" then
+                sorts.unfit = {}
+            end
+            sorts.unfit[name] = (sorts.unfit[name] or 0) + 1
+        end
+        unfitFor[name] = some or nil
     end
 end
 
@@ -1594,7 +1654,7 @@ local function ImmuneTo(key, name, now)
     if kind and Spells:KindImmune(name, kind) then
         return true
     end
-    return ns.TotemKey(key) and Spells:TotemsImmune(name) or false
+    return (ns.TotemKey(key) and Spells:TotemsImmune(name)) or ns.Unfit(key, name)
 end
 
 --- The game said what an attack or a spell did to the unit behind a token.
@@ -1772,6 +1832,23 @@ function ns.NoteTaken(name, key, sure)
         Keep(Said().learned, format("%s %s on %s: seen to carry it after all, so its kind is not counted as immune",
             Stamp(ns.Now()), name, Named(key)))
         stateDirty = true
+    end
+    if ns.Unfit(key, name) then
+        -- A creature of a sort the skill was taken not to work on carries
+        -- its effect: what the description was read to say is wrong.
+        local now = ns.Now()
+        local settled = Spells:SortTook(name, sure, now)
+        if settled then
+            Keep(Said().learned, format("%s %s on %s: %s, so it is no longer taken to work on some sorts of creature "
+                .. "only", Stamp(now), name, Named(key),
+                sure and "its effect was read off a creature of another sort"
+                    or "seen to land on a creature of another sort for the second time"))
+            stateDirty = true
+        elseif settled == false then
+            Keep(Said().learned, format("%s %s on %s: seen to land on a creature of a sort it was taken not to work "
+                .. "on once, which may have been something else: such creatures stay left out until it is seen "
+                .. "again", Stamp(now), name, Named(key)))
+        end
     end
     if ns.TotemKey(key) then
         local now = ns.Now()
@@ -2472,7 +2549,8 @@ end
 -- Reach.Beyond says whether an enemy is proven out of a skill's reach,
 -- Reach.Within whether it may be within it, Reach.Leaves keeps count for the
 -- saved report, and Reach.nobody holds, by name, the area skills that have
--- nobody they could hit in this pass.
+-- nobody they could hit in this pass, and the skills for one enemy whose
+-- target is a creature of a sort they do not work on.
 local Reach = { nobody = {} }
 
 do
@@ -3459,11 +3537,14 @@ local function AreaState(info, name, now, calm, most, anyone)
     local reach = Spells:Reach(info)
     local full, bare, near = 0, 0, 0 -- of the ones it may get to
     local farFull, farBare = 0, 0 -- of the ones out of reach
+    local unfit = 0 -- creatures of a sort it does not work on: nobody to cast it for, like the ones out of reach
     for i = 1, fightSize do
         local enemy = fight[i]
         local carries = Carries(enemy.unit, enemy.key, name, now, calm, "debuff", most, anyone)
         local wants = carries ~= "all" and not ImmuneTo(enemy.key, name, now)
-        if reach and (not Reach.Within(enemy.unit, enemy.key, reach) or Reach.Passed(enemy.unit, enemy.key, reach)) then
+        if ns.Unfit(enemy.key, name) then
+            unfit = unfit + 1
+        elseif reach and (not Reach.Within(enemy.unit, enemy.key, reach) or Reach.Passed(enemy.unit, enemy.key, reach)) then
             if carries == "all" then
                 farFull = farFull + 1
             elseif wants then
@@ -3479,7 +3560,8 @@ local function AreaState(info, name, now, calm, most, anyone)
         end
     end
     local nobody = near == 0
-    Reach.Leaves(name, near < fightSize)
+    Reach.Leaves(name, near + unfit < fightSize)
+    ns.NoteUnfit(name, unfit > 0)
     if nobody then
         full, bare = farFull, farBare
         if Reach.blind == true then
@@ -3707,6 +3789,13 @@ local function Refresh(now)
                         if immune then
                             state = "all" -- it never will carry it: casting changes nothing
                         end
+                        -- A creature of a sort the skill does not work on:
+                        -- the game will not let it be cast there, so there
+                        -- is nobody to use it on, as for a skill with
+                        -- nobody in its reach.
+                        local unfit = ns.Unfit(primaryKey, name)
+                        Reach.nobody[name] = unfit or nil
+                        ns.NoteUnfit(name, unfit)
                         -- Whether the effect is on your target the game can
                         -- see for itself. That the enemy is immune, or that
                         -- something else stands in the effect's place, it

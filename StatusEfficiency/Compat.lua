@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.46"
+ns.VERSION = "0.5.47"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -636,8 +636,47 @@ end
 ---
 --- A client that answers with its word for the sort only, as older ones did,
 --- has that word compared with its own word for sort 11.
+---
+--- The second answer is the game's number for the unit's sort, where that
+--- is told or can be worked out from the word: some skills only work on
+--- creatures of a few sorts (see "Skills for some sorts of creature" in
+--- Spells.lua).
 local TOTEMS = 11
 local totemWord -- the game's word for a totem in your language; false when it gives none
+
+-- The game's numbers for its sorts of creature, by its English word for
+-- each: the same in every version of the game. A skill's description names
+-- them in words ("Only works on Beasts and Dragonkin").
+ns.SORT_WORDS = {
+    beast = 1, dragonkin = 2, demon = 3, elemental = 4, giant = 5, undead = 6, humanoid = 7, critter = 8,
+    mechanical = 9, totem = 11, aberration = 15,
+}
+local SORTS = 15 -- the highest of those numbers
+local sortWords -- the client's own word for each sort, in small letters -> its number: asked for when first needed
+
+--- The game's number for a sort of creature it only gave its word for. Nil
+--- for a word that is neither the English one for a sort nor the client's
+--- own, which is only asked for when a word turns up that is not English.
+local function SortOfWord(word)
+    word = word:lower()
+    local sort = ns.SORT_WORDS[word]
+    if sort then
+        return sort
+    end
+    if not sortWords then
+        sortWords = {}
+        if type(C_CreatureInfo) == "table" then
+            for number = 1, SORTS do
+                local info = Call(C_CreatureInfo.GetCreatureTypeInfo, number)
+                local own = type(info) == "table" and PlainString((Call(Index, info, "name")))
+                if own and own ~= "" then
+                    sortWords[own:lower()] = number
+                end
+            end
+        end
+    end
+    return sortWords[word]
+end
 
 function ns.IsTotem(unit)
     local ok, word, sort = pcall(UnitCreatureType, unit)
@@ -646,7 +685,7 @@ function ns.IsTotem(unit)
     end
     sort = PlainNumber(sort)
     if sort then
-        return sort == TOTEMS
+        return sort == TOTEMS, sort
     end
     word = PlainString(word)
     if not word or word == "" then
@@ -658,9 +697,9 @@ function ns.IsTotem(unit)
         totemWord = own and own ~= "" and own or false
     end
     if not totemWord then
-        return nil
+        return nil, SortOfWord(word)
     end
-    return word == totemWord
+    return word == totemWord, word == totemWord and TOTEMS or SortOfWord(word)
 end
 
 --------------------------------------------------------------------------------

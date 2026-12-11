@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.46 is an early draft. It loads and draws its icons in the real
+Version 0.5.47 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.46."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.47."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -94,6 +94,11 @@ kind a second time. A skill that hits every enemy is judged on the ones that
 can take its effect. An enemy's totem counts as immune to every skill from the
 start, because most skills do nothing to a totem. `/se immune` lists what was
 learned (see [Immune enemies](#immune-enemies)).
+
+A skill that only works on some sorts of creature, like Hibernate on beasts
+and dragonkin, has no icon while any other sort of creature is your target:
+the game would not let you cast it there (since 0.5.47, see
+[Skills for some sorts of creature](#skills-for-some-sorts-of-creature)).
 
 An effect that a unit carries only once, whoever put it there, counts when it
 is another player's. With another warrior's Demoralizing Shout on the enemy
@@ -859,7 +864,53 @@ and it stays until you clear the list: `/se immune forget <skill>` clears it
 for one skill, and `/se immune forget` for all of them. Totems are not
 listed. The list says under it for which skills they no longer count as
 immune, and clearing the list for a skill makes them count as immune to it
-again.
+again. Under that it names the skills that only work on certain types of
+enemy, if you have any (see
+[Skills for some sorts of creature](#skills-for-some-sorts-of-creature)).
+
+### Skills for some sorts of creature
+
+Some skills only work on creatures of certain sorts: Hibernate on beasts and
+dragonkin, a banishing spell on demons and elementals. The game does not let
+such a skill be cast at a creature of any other sort. Yet it calls the skill
+usable whatever you have targeted, so up to 0.5.46 Hibernate kept its icon on
+a humanoid, and the green check told you to cast what could not be cast.
+
+Since 0.5.47 the addon goes by two things the game does tell:
+
+- **Which sorts a skill works on** is read from the skill's description, where
+  that says so in so many words: "Only works on Beasts and Dragonkin.", and
+  likewise "Only works against", "Only usable on", "Only usable against",
+  "Only affects" and "Can only be used on", "Can only be used against", "Can
+  only be cast on"; "Usable against" or "Usable on" at the start of a
+  sentence; and a sentence that is nothing but the sorts and "only" ("Beasts
+  and Dragonkin only."). A sort that a description names in passing ("Scares
+  a beast") is not read as a rule, and a sentence that holds anything the
+  addon does not understand is left alone.
+- **What sort each creature is** the game says of every enemy: the same
+  answer that tells of totems (see [Immune enemies](#immune-enemies)).
+
+A creature of a sort the skill does not work on is nobody to use it on:
+
+- a skill for one enemy has no icon while such a creature is your target, as
+  with a target out of range. With **Every skill** chosen it shows the red X:
+  casting changes nothing;
+- a skill that hits every enemy around you is judged without such creatures,
+  and has no icon while no other enemy is within its reach;
+- nothing is expected of a cast there, as with a totem.
+
+A player is judged as before, because a druid's shape changes what sort the
+game counts them as. So is a creature whose sort the game keeps back, until it
+says.
+
+If the effect of such a skill is seen on a creature of another sort after
+all, its description was read wrongly, and that ends the rule for the skill,
+in later sessions too: at once when the effect is read off the creature (out
+of a fight), and otherwise the second time a cast is seen to land on one. That
+is kept with what else the addon learned of the skill, so **Forget what it
+saw** on the Skills tab, or `/se auto <skill>`, makes the skill go by its
+description again. `/se immune` names the skills the rule holds for, each with
+the words that were read.
 
 ### Misses the game names
 
@@ -1496,7 +1547,10 @@ the last 20 times the game said "Immune" with what that was taken for, a line
 for each thing learned from it, how the game named the kinds of the
 enemies you met (by number, by name only, or not at all), and how often it
 said what sort of creature an enemy is, with how many of them were totems
-(`sorts`). A cast's own line
+and how many came with the game's number for the sort, the words by which a
+skill on your bars was read to work on some sorts only (`only`), and how often
+such a skill began having a creature before it that it does not work on
+(`unfit`), all under `sorts`. A cast's own line
 ends with the words the game said of its targets in that moment. And what the
 game said when asked whether an enemy is within the range of a skill
 (`reach`): how often it said yes, no or nothing, of your target, your soft
@@ -1777,6 +1831,15 @@ Since 0.5.33 the record says what the game was left to decide, and since
   client does not say during a fight what sort of creature an enemy is, a
   totem put down in the fight is judged like any enemy, as before 0.5.28. The
   record says what your client does (`combat`, under `sorts`).
+- **Which sorts of creature a skill works on is only known where its
+  description says so, in English and in one of a few wordings** (see
+  [Skills for some sorts of creature](#skills-for-some-sorts-of-creature)). A
+  skill whose description puts it another way ("Scares a beast") keeps its
+  icon on every creature, as all such skills did before 0.5.47, and so does
+  every such skill on a client in another language. A player keeps the icon
+  whatever they are, and so does a creature whose sort the game does not
+  tell. The record keeps the words that were read for each skill on your
+  bars, so it shows whether yours were understood (`combat`, under `sorts`).
 - **How far off an enemy stands is only known through the ranges of your own
   skills, through whether it stands within trading distance, and through
   what a cast shows** (see [Enemies out of reach](#enemies-out-of-reach)).
