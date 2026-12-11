@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.45 is an early draft. It loads and draws its icons in the real
+Version 0.5.46 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.45."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.46."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -965,9 +965,14 @@ guesses went.
 - A debuff aimed at one enemy is judged against your target (or the enemy the
   game's soft targeting has picked).
 - A debuff that hits everything around you is judged against the enemies that
-  are in your fight and have a nameplate showing, plus your target. While no
-  enemy has a nameplate, the few enemies the game names in another way take
-  their place (see [Without enemy nameplates](#without-enemy-nameplates)).
+  are already fighting you or your party and have a nameplate showing, and
+  against the enemy you have selected, whether that one is fighting yet or
+  not. Nobody else counts: an enemy near you that is not fighting yet is
+  left out until you select it or it joins the fight. The enemy the game's
+  soft targeting picks for you is not one you selected, so since 0.5.46 it
+  counts like any other enemy, once it is in the fight. While no enemy has a
+  nameplate, the few enemies the game names in another way take their place
+  (see [Without enemy nameplates](#without-enemy-nameplates)).
 - An enemy near you that is fighting somebody else is not in your fight (see
   [Whose fight it is](#whose-fight-it-is)).
 - A debuff that hits everything around you leaves out the enemies that stand
@@ -1054,6 +1059,52 @@ skill's reach (6 yards off, for a roar of 10) is left out when nothing on the
 bars tells it apart from one 25 yards off. That seldom lasts: an enemy so near
 is usually on its way to you or away from you.
 
+**Within trading distance (since 0.5.46).** The ranges of your skills only
+tell apart the distances they happen to have, and a skill that reaches as far
+as your arm says "within range" of every enemy but your target (see the
+druid below). The game has one more question of this kind, and it names the
+enemy it is asked about: whether you stand near enough to trade with
+somebody, which is 8 yards. It answers that for an enemy too. The addon asks
+it about every enemy in the fight and treats the answer as one more range,
+from 0 to 8 yards. An enemy the game puts out of trading distance is left
+out of a skill that reaches 8 or 10 yards around you, your target or not,
+and with nobody else near, that skill has no icon. An enemy within trading
+distance is within such a skill's reach.
+
+It is believed with more care than a skill's range, because the game answers
+this question with nothing at all for "no", and nothing at all is also what
+a game would answer that keeps the answer to itself:
+
+- It is only asked in a fight, and only about an enemy you can attack. About
+  anybody else the game does not let an addon ask it in a fight.
+- Nothing it says is believed until the game has said both yes and no in a
+  fight.
+- What it says of an enemy that is not your target is believed once it has
+  said "no" of such an enemy in the same moment as "yes" of another enemy,
+  and has also said "yes" of an enemy that was not your target. A game that
+  only answered for your target would never do the last.
+- All of that is kept with your settings for the version of the game, so the
+  next session believes it from the first answer.
+- Should the game refuse the question, the addon hears the refusal and does
+  not ask again on that version of the game. The game may show its one line
+  about an addon's action having failed when that happens.
+- A very large creature can be within reach of your arm while its middle is
+  out of trading distance. Where a skill that reaches no further than your
+  arm says "within range" and the question says "not near", the skill is
+  believed, and the answer is counted in the record (`large`).
+
+The price: an enemy between 8 and 10 yards off is left out of a skill that
+reaches 10 yards, and so is a large creature that you have not targeted and
+whose middle is more than 8 yards off. This is the one part of the addon
+that could not be tried in the real game before it was released: whether the
+game answers the question in a fight on this client shows in the record
+(`near`, under `ranges`).
+
+**A proof is kept (since 0.5.46).** That a skill has told two enemies apart
+(see the first of the three things below) is kept with your settings for
+the version of the game. The next session believes what that skill says of
+every enemy from its first answer.
+
 How far a skill reaches is read out of its description ("all enemies within
 10 yards"), from the game's spell data, and for the well known ones that say it
 nowhere from a list (Thunder Clap: 8 yards). A skill whose reach is not known
@@ -1110,15 +1161,15 @@ always gets the same answer tells nothing. Since 0.5.39 that is kept with
 your settings for the version of the game it was heard on, so the next
 session believes it from its first answer.
 
-**A druid in bear form (0.5.44).** The game does call Maul an attack, and
-answers for it. Of your target the answer is right. Of every other enemy the
-action bar says "within range", however far off it stands, so that range is
-never believed of them, and nothing else on a bear's bars reaches so short a
-way. Until a skill is found that tells such enemies apart, an enemy you have
-not targeted counts for a roar as it always did: one that the roar went past
-counts again a moment later, and the roar may show the half circle where the
-only enemy without it stands out of its reach. To find that skill, the notes
-now keep what each of the first four skills of a range says of enemies other
+**A druid in bear form (0.5.44 to 0.5.46).** The game does call Maul an
+attack, and answers for it. Of your target the answer is right. Of every
+other enemy the action bar says "within range", however far off it stands,
+so that range is never believed of them, and nothing else on a bear's bars
+reaches so short a way. With 0.5.44 an enemy you had not targeted therefore
+counted for a roar however far off it stood, and the roar kept its icon with
+nobody within its reach. Since 0.5.46 the question whether an enemy stands
+within trading distance tells of such an enemy (see above). The notes still
+keep what each of the first four skills of a range says of enemies other
 than your target, asked in both ways the game offers: of the button on the
 action bar, and of the skill itself.
 
@@ -1127,7 +1178,9 @@ does tell them apart. Feral Charge said "out of range" of enemies other than
 the target 211 times and "within range" 18 times. It reaches from 8 to 25
 yards, so since 0.5.45 an enemy it reaches is left out of a roar of 10 yards
 (see above). Of an enemy it does not reach it tells nothing, too near or too
-far: that one counts as before.
+far: before 0.5.46 that one counted, and since then the question about
+trading distance speaks of it. What Feral Charge has proven is now kept for
+the next session, which believes it from its first answer.
 
 **What a cast of the skill itself tells (since 0.5.34).** The ranges of your
 skills only tell apart the distances they happen to have. A druid in bear
@@ -1460,7 +1513,12 @@ the others, the skills that were asked with whether each has ever answered
 (`skills`), whether they are skills the game does not call attacks
 (`unsure`), and what each of its first four skills said of enemies other
 than your target, asked of the action bar (`bar`) and of the skill itself
-(`book`), each counted as yes, no or silent (`said`, since 0.5.44). And whose
+(`book`), each counted as yes, no or silent (`said`, since 0.5.44). The
+question whether an enemy stands within trading distance has its own entry
+there (`near`, since 0.5.46), and `large` counts how often it said "not near"
+of an enemy that a shorter range put within reach. With your settings are
+kept which skills have told enemies apart (`told`) and whether the game
+refused that question (`shut`), each for the version of the game. And whose
 fight the enemies
 near you were in (`fight`): how many were in yours (`yours`) and how many in
 a fight with somebody else and left out for it (`theirs`), each counted once
@@ -1720,15 +1778,21 @@ Since 0.5.33 the record says what the game was left to decide, and since
   totem put down in the fight is judged like any enemy, as before 0.5.28. The
   record says what your client does (`combat`, under `sorts`).
 - **How far off an enemy stands is only known through the ranges of your own
-  skills and through what a cast shows** (see
-  [Enemies out of reach](#enemies-out-of-reach)). With nothing but melee
-  skills on the bars an enemy 6 yards off and one 30 yards off look the same,
-  and neither is left out of a skill that reaches 8 yards until that skill
-  has been cast once and gone past one of them. So the yellow half circle
-  can still show for an enemy out of reach until the first cast, and in a
-  group, where a cast going past an enemy is not gone by. It also shows
-  where the game answers for no skill on your bars that would say when such
-  an enemy has come near: the enemy counts then, as it did before 0.5.34.
+  skills, through whether it stands within trading distance, and through
+  what a cast shows** (see [Enemies out of reach](#enemies-out-of-reach)).
+  Where the game does not answer the question about trading distance, or
+  refuses it, and there is nothing but melee skills on the bars, an enemy 6
+  yards off and one 30 yards off look the same, and neither is left out of a
+  skill that reaches 8 yards until that skill has been cast once and gone
+  past one of them. So the yellow half circle can still show there for an
+  enemy out of reach until the first cast, and in a group, where a cast
+  going past an enemy is not gone by. It also shows where the game answers
+  for nothing that would say when such an enemy has come near: the enemy
+  counts then, as it did before 0.5.34. Where the question is answered, an
+  enemy between 8 and 10 yards off is left out of a skill that reaches 10
+  yards, and the question is not believed of enemies other than your target
+  until the game has told two of them apart once, which the first fight
+  with two enemies at different distances does.
   And an enemy that a cast went past stays left out until something puts it
   within reach again: one that has since come nearer than the skill reaches,
   but no nearer than your other skills can tell (between 5 and 10 yards off,

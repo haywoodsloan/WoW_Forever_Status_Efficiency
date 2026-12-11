@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.45"
+ns.VERSION = "0.5.46"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1942,6 +1942,55 @@ function ns.UnitInReachBy(slot, spellID, unit)
     local bar, book = C_ActionBar, C_Spell
     return AskReach(bar and bar.IsActionInRange or IsActionInRange, slot, unit),
         AskReach(book and book.IsSpellInRange, spellID, unit)
+end
+
+--------------------------------------------------------------------------------
+-- Within trading distance
+--
+-- The ranges of your skills say how far off an enemy is only for the
+-- distances those skills happen to have, and a skill that goes as far as
+-- your arm answers "within range" of every enemy but your target. The game
+-- has one more question of this kind that names its unit: whether you stand
+-- near enough to trade with it, 8 yards as skills count them. It answers
+-- the same for an enemy, with whom there is no trading.
+--
+-- It is only put in a fight, where it is needed, and there only of a unit
+-- you can attack: of anybody else the game does not let an addon ask it in
+-- a fight (since its patch 10.2). Should the game refuse it all the same,
+-- the refusal is heard (see Reach.Shut in Core.lua) and the question is
+-- never put again.
+--------------------------------------------------------------------------------
+
+ns.NEAR_YARDS = 8 -- what "near enough to trade" comes to, counted as the range of a skill is
+
+local TRADE = 2 -- the game's number for that distance
+local nearShut = false
+
+--- True while the question can be put: the call is there, and the game has
+--- not refused it.
+function ns.NearOpen()
+    return not nearShut and type(CheckInteractDistance) == "function"
+end
+
+--- The game refused the question: it is not put again in this session.
+function ns.NearShut()
+    nearShut = true
+end
+
+--- Whether a unit stands within trading distance of you: true, false, or nil
+--- when the game does not say (you are in no fight, the unit is not one you
+--- can attack, the call is not there, fails, was refused, or keeps its
+--- answer secret). The game answers 1 or true for yes and nothing at all
+--- for no.
+function ns.UnitNear(unit)
+    if not (ns.NearOpen() and ns.InCombat()) or Flag(UnitCanAttack, "player", unit) ~= true then
+        return nil
+    end
+    local near, known = Call(CheckInteractDistance, unit, TRADE)
+    if nearShut or not known then
+        return nil -- (a refusal is heard in the middle of the call)
+    end
+    return near == true or near == 1
 end
 
 --- The colour a part of a button is drawn in, when that can be read.

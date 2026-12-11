@@ -1339,20 +1339,29 @@ function commands.debug()
         print("  Enemies out of reach: no skill on your bars has a range to ask the game about, so every enemy "
             .. "counts as within reach.")
     else
-        local told = {}
+        local told, by = {}, nil
         for i = 1, #ranges do
             local doubt = ""
-            if ranges[i].unsure then
-                doubt = " (asked of a skill the game does not call an attack)"
-            elseif not ranges[i].proven then
-                doubt = " (believed of your target only so far)"
+            if ranges[i].near then
+                -- The one question that is no skill's (see "Within trading distance" in Compat.lua).
+                by = format("whether an enemy stands within trading distance, %s yards%s", ranges[i].most,
+                    ranges[i].proven and "" or " (believed of your target at most, so far)")
+            else
+                if ranges[i].unsure then
+                    doubt = " (asked of a skill the game does not call an attack)"
+                elseif not ranges[i].proven then
+                    doubt = " (believed of your target only so far)"
+                end
+                told[#told + 1] = format("%s to %s yards%s", ranges[i].least, ranges[i].most, doubt)
             end
-            told[i] = format("%s to %s yards%s", ranges[i].least, ranges[i].most, doubt)
+        end
+        if #told > 0 then
+            by = "skills that reach " .. table.concat(told, ", ") .. (by and ", and by " .. by or "")
         end
         local mine, others, soft = reach.target, reach.plate, reach.softenemy
-        print(format("  Enemies out of reach: told by skills that reach %s. Asked about your target, the game "
+        print(format("  Enemies out of reach: told by %s. Asked about your target, the game "
             .. "answered %d times and said nothing %d times; about other enemies, %d and %d times.",
-            table.concat(told, ", "), mine.yes + mine.no, mine.silent,
+            by, mine.yes + mine.no, mine.silent,
             others.yes + others.no + soft.yes + soft.no, others.silent + soft.silent))
         local left = {}
         for name, times in pairs(reach.left) do

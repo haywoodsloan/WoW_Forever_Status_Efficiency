@@ -2442,6 +2442,30 @@ end
 -- 0.5.39 that is kept with the settings (`voices`, by spell id, for the
 -- version of the game it was heard on), so a new session believes it from
 -- the first answer.
+--
+-- Since 0.5.46 there is one more thing to ask, on every bar: whether an
+-- enemy stands within trading distance, eight yards (see "Within trading
+-- distance" in Compat.lua). It is no skill's range, and it names its unit,
+-- so it tells of an enemy that is not your target where a skill reaching as
+-- far as your arm calls every such enemy within range. It stands among the
+-- ranges as one from 0 to 8 yards, and is believed with more care than any
+-- of them, since the game answers nothing at all for "no", which is also
+-- what a game would answer that keeps the answer to itself: only in a
+-- fight, only once the game has said both yes and no there, and of an enemy
+-- that is not your target only once it has also said "yes" of such an
+-- enemy. A "no" of an enemy that a shorter range puts within reach is a
+-- creature so large that its middle is further off than its side: that
+-- answer is dropped and counted (`large`), and the question stays. Should
+-- the game refuse the question, it is not put again on that version of the
+-- game (Reach.Shut, `shut` with the settings).
+--
+-- Also since 0.5.46, that a skill has told enemies apart is kept with the
+-- settings (`told`, by spell id, for the version of the game), so the next
+-- session believes it of every enemy from its first answer. And the enemy
+-- the game picks for you while you have selected nobody counts for a skill
+-- that hits all around you only once it is in your fight, like any other
+-- enemy (Refresh): its player asked that only the enemies already fighting
+-- you or your party count, and the one you selected.
 --------------------------------------------------------------------------------
 
 -- What the rest of this file needs of it: Reach.Ask starts a round of asking,
@@ -2457,9 +2481,9 @@ do
     local SAID_SKILLS = 4 -- skills of one range whose answers about enemies other than your target are kept in the saved report
     local PROBE_SKILLS = 2 -- skills of one range asked about a unit before that range is given up for it, once one of them is known to answer
 
-    local probes = {} -- the ranges the skills on the bars have: { least, most, name, proven, heard, unsure, [1..n] = bar entry }
+    local probes = {} -- the ranges the skills on the bars have: { least, most, name, proven, heard, unsure, [1..n] = bar entry }, and the one that is no skill's (near = true)
     local probesAt -- the reading of the bars they were listed from
-    local proven = {} -- range name -> true once it said no of an enemy that is not your target and yes of another at once: the game heeds whom it is asked about
+    local proven = {} -- range name -> true once it said no of an enemy that is not your target and yes of another at once: the game heeds whom it is asked about. And `nearby`: the question that is no skill's has said yes of an enemy that is not your target
     local liars = {} -- spell id -> true for a skill that said "out of range" of an enemy inside its range
     local heard = {} -- spell id -> true for a skill the game has answered about: asked before the others of its range
     local voices = {} -- spell id -> "yes", "no" or "both": what the game has answered for a skill it does not call an attack (both: kept in ns.db.voices)
@@ -2602,6 +2626,13 @@ do
             -- Where no attack on the bars has the range, the ones in store are asked.
             probes[i] = #order[i][1] > 0 and order[i][1] or order[i][2]
         end
+        -- And the one question that is no skill's: whether an enemy is near
+        -- enough to trade with. Like a skill that is no attack, it is only
+        -- believed once the game has said both yes and no for it.
+        if ns.NearOpen() and Kept("shut").near ~= BuildKey() then
+            probes[#probes + 1] = { least = 0, most = ns.NEAR_YARDS, name = "near", proven = proven.near, unsure = true,
+                near = true, { info = { id = "near", name = "Trading distance" } } }
+        end
     end
 
     --- Starts a round of asking: all of it happens in one moment, so a range
@@ -2645,7 +2676,11 @@ do
             -- answered; from then on the first few are enough.
             for c = 1, probe.heard and min(#probe, max(PROBE_SKILLS, probe.heard)) or #probe do
                 asked = probe[c]
-                answer = ns.UnitInReach(asked.slot, asked.info.id, unit)
+                if probe.near then
+                    answer = ns.UnitNear(unit)
+                else
+                    answer = ns.UnitInReach(asked.slot, asked.info.id, unit)
+                end
                 line.skills[asked.info.name] = line.skills[asked.info.name] or answer ~= nil
                 if answer ~= nil then
                     if not heard[asked.info.id] then
@@ -2659,7 +2694,7 @@ do
             end
             local said = answer == nil and "silent" or answer and "yes" or "no"
             tally[said] = tally[said] + 1
-            if not mine then
+            if not (mine or probe.near) then
                 NoteSaid(line, probe, unit)
             end
             line = mine and line.target or line.others
@@ -2682,12 +2717,26 @@ do
                 end
                 if answer then
                     probeYes[probe] = true
+                    if probe.near and not mine then
+                        proven.nearby = true
+                    end
                 elseif not mine then
                     probeNo[probe] = true -- (a no of your target is no proof: every client answers about your target)
                 end
-                if not probe.proven and probeYes[probe] and probeNo[probe] then
+                -- Proven: by a no of an enemy that is not your target and a
+                -- yes of another, in this round. The question that is no
+                -- skill's answers nothing at all for "no", and so would a
+                -- game that kept the answer about anybody but your target
+                -- to itself: its "no" proves nothing until it has also
+                -- said "yes" of such an enemy. What has told enemies apart
+                -- before, on this version of the game, is believed from its
+                -- first answer.
+                local told = Kept("told")
+                if not probe.proven and (told[asked.info.id] == BuildKey()
+                    or (probeYes[probe] and probeNo[probe] and (proven.nearby or not probe.near))) then
                     probe.proven = true
                     proven[probe.name] = true
+                    told[asked.info.id] = BuildKey()
                     if type(report.proven) == "table" then
                         report.proven[probe.name] = true
                     end
@@ -2719,11 +2768,19 @@ do
                     -- it cannot be used on that enemy at all, or it does not
                     -- say what it is taken to say. Not asked again.
                     answers[i] = nil
-                    local liar = askedOf[i].info
-                    liars[liar.id] = true
-                    probesAt = nil
-                    Keep(report.notes, format("%s %s said an enemy was out of its range that your other skills put "
-                        .. "inside it: not asked again", Stamp(ns.Now()), liar.name))
+                    if probe.near then
+                        -- Within reach of your arm and not near enough to
+                        -- trade with: a creature so large that its side is
+                        -- nearer than its middle. Nothing is wrong with
+                        -- the question, only with this answer.
+                        report.large = (report.large or 0) + 1
+                    else
+                        local liar = askedOf[i].info
+                        liars[liar.id] = true
+                        probesAt = nil
+                        Keep(report.notes, format("%s %s said an enemy was out of its range that your other skills "
+                            .. "put inside it: not asked again", Stamp(ns.Now()), liar.name))
+                    end
                 end
             end
             -- What a "no" adds: the enemy is beyond that skill's longest
@@ -2896,6 +2953,18 @@ do
             return false
         end
         return true
+    end
+
+    --- The game refused a call of this addon's. The only one it ever may is
+    --- the question whether an enemy is within trading distance, which in a
+    --- fight is open for units you can attack and for nobody else. It is not
+    --- put again on this version of the game: a refused call answers nothing,
+    --- which reads like "not near", and each one may show a line in chat.
+    function Reach.Shut(call)
+        ns.NearShut()
+        Kept("shut").near = BuildKey()
+        Keep(ReachReport().notes, format("%s the game refused a call (%s): whether an enemy is within trading "
+            .. "distance is not asked again", Stamp(ns.Now()), ns.PlainString(call) or "not named"))
     end
 
     --- What is known of reach, for /se debug: the ranges the skills on the bars
@@ -3525,9 +3594,15 @@ local function Refresh(now)
     primaryKey = nil
     if primaryUnit then
         primaryKey = Look(primaryUnit, now, calm, "debuff", calm and probe.open or probe.hidden)
-        AddToFight(primaryUnit, primaryKey)
         if ns.IsEngaged(primaryUnit) then
             engagedKeys[primaryKey] = true
+        end
+        -- For a skill that hits all around you, the enemy you have selected
+        -- counts whether it is fighting yet or not. The one the game picks
+        -- for you counts as every other enemy does: once it is in your
+        -- fight, or your party's.
+        if primaryUnit == "target" or engagedKeys[primaryKey] then
+            AddToFight(primaryUnit, primaryKey)
         end
     end
 
@@ -4735,6 +4810,15 @@ function handlers.UNIT_TARGET(unit)
         end
     end
 end
+
+--- The game refused something an addon did, and names the addon.
+function handlers.ADDON_ACTION_BLOCKED(addon, call)
+    if ns.PlainString(addon) == ADDON_NAME then
+        Reach.Shut(call)
+    end
+end
+
+handlers.ADDON_ACTION_FORBIDDEN = handlers.ADDON_ACTION_BLOCKED
 
 handlers.ACTIONBAR_SLOT_CHANGED = ns.MarkBarsDirty
 handlers.ACTIONBAR_PAGE_CHANGED = ns.MarkBarsDirty

@@ -226,6 +226,23 @@
 --                  "secret": the colours come back secret. "dim": every picture
 --                  is drawn grey whatever the skill. "red icon": out of reach
 --                  turns the picture red, as some bar addons have it.
+--   interact       how the client answers whether a unit stands near enough
+--                  to trade with (CheckInteractDistance). Nil: 1 for one
+--                  within 8 yards and nothing at all for anyone else, and
+--                  in a fight only of a unit you can attack: asked of
+--                  anyone else there it refuses, which is an event that
+--                  names the addon (ADDON_ACTION_BLOCKED) and no answer.
+--                  "none": there is no such call. "blocked": in a fight it
+--                  refuses whoever is asked about. "secret": in a fight the
+--                  answer is a secret value. "flat": nothing, whoever is
+--                  asked about, as on a client that quietly keeps the
+--                  answer to itself. "target": that, of everyone but your
+--                  target. "true": true and false in place of 1 and
+--                  nothing. (world.options.interact may be set in the
+--                  middle of a scenario.) A unit whose distance a scenario
+--                  never said stands next to you; `girth` on a unit is how
+--                  many yards further off its middle is than its side,
+--                  which is what this question goes by.
 --   spellData      the game's own data the addon is given (ns.SpellData, from
 --                  Data.lua): spell id -> code. Nil: none, so that made-up
 --                  skills with real ids are judged as before. "real": the
@@ -615,6 +632,41 @@ function Mock.new(options)
     function env.UnitCanAttack(_, unit)
         local mob = Resolve(unit)
         return Answer(mob ~= nil and mob.hostile == true, unit)
+    end
+
+    -- Whether a unit stands near enough to look over (1), to trade with (2),
+    -- to duel (3) or to follow (4): so many yards. See `interact` above.
+    local INTERACT = { 28, 8, 7, 28, 7 }
+    if options.interact ~= "none" then
+        function env.CheckInteractDistance(unit, index)
+            if type(unit) ~= "string" or not INTERACT[index] then
+                error("CheckInteractDistance: bad argument", 2)
+            end
+            local asked = world.nearAsked
+            if not asked then
+                asked = {}
+                world.nearAsked = asked
+            end
+            asked[unit] = (asked[unit] or 0) + 1
+            local mob = Resolve(unit)
+            local mode = world.options.interact
+            if world.combat and (mode == "blocked" or not (mob and mob.hostile == true)) then
+                world.nearRefused = (world.nearRefused or 0) + 1
+                world:fire("ADDON_ACTION_BLOCKED", "StatusEfficiency", "CheckInteractDistance()")
+                return nil
+            end
+            if mode == "flat" or (mode == "target" and mob ~= world.tokens.target) then
+                return nil
+            end
+            local near = mob ~= nil and (mob.distance or 0) + (mob.girth or 0) <= INTERACT[index]
+            if mode == "secret" and world.combat then
+                return Secret(near and 1 or nil)
+            end
+            if mode == "true" then
+                return near
+            end
+            return near and 1 or nil
+        end
     end
 
     -- A unit's attack speed, attack power and armor, with what its effects
@@ -1365,6 +1417,7 @@ function Mock.new(options)
         CVAR_UPDATE = true, UPDATE_MOUSEOVER_UNIT = true, PLAYER_FOCUS_CHANGED = true, UNIT_TARGET = true,
         FORBIDDEN_NAME_PLATE_UNIT_ADDED = true,
         UNIT_ATTACK_SPEED = true, UNIT_ATTACK_POWER = true, UNIT_RESISTANCES = true,
+        ADDON_ACTION_BLOCKED = true, ADDON_ACTION_FORBIDDEN = true,
     }
     if options.unknownEvents then
         for event in pairs(options.unknownEvents) do
