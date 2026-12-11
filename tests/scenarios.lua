@@ -25900,7 +25900,9 @@ local BEAST, DRAGONKIN, DEMON, UNDEAD, HUMANOID = 1, 2, 3, 6, 7
 --- second. Whatever else is named goes on the buttons after those: Glare
 --- blinds every undead and demon around you, and Lullaby and Dirge have
 --- descriptions that name a sort while the game lets them land on anybody:
---- Lullaby on your target, Dirge on every enemy around you.
+--- Lullaby on your target, Dirge on every enemy around you. With `unsaid`
+--- no description says which sorts its skill works on (a client in another
+--- language, say): then only the game's own data can (`spellData`).
 local function Grove(options, ...)
     local w = World(options)
     w:addSpell(HIBERNATE, {
@@ -25925,6 +25927,11 @@ local function Grove(options, ...)
         description = "Slows the attacks of every enemy around you by 20% for 20 sec. Only works on Undead.",
         effect = { area = true, duration = 20 },
     })
+    if options and options.unsaid then
+        for _, spell in ipairs({ HIBERNATE, GLARE, LULL, DIRGE }) do
+            w.spells[spell].description = w.spells[spell].description:gsub(" Only works on [^.]+%.", "")
+        end
+    end
     w:addButton("ActionButton1", 1, HIBERNATE)
     w:addButton("ActionButton2", 2, REND)
     for i = 1, select("#", ...) do
@@ -26378,9 +26385,9 @@ test("sorts: /se immune names the skills that only work on certain types of enem
     Meet(w, "Boar")
     w:drain()
     local list = Answer(w, "immune")
-    check(list:find("Some skills only work on certain types of enemy, as their descriptions say. An icon never tells "
-        .. "you to use one of them on any other type: Glare (\"only works on undead and demons\") and Hibernate "
-        .. "(\"only works on beasts and dragonkin\").", 1, true), list)
+    check(list:find("Some skills only work on certain types of enemy, as the game's own data says or their "
+        .. "descriptions do. An icon never tells you to use one of them on any other type: Glare (\"only works on "
+        .. "undead and demons\") and Hibernate (\"only works on beasts and dragonkin\").", 1, true), list)
     Clean(w)
 
     -- And under the list, once there is one.
@@ -26389,9 +26396,9 @@ test("sorts: /se immune names the skills that only work on certain types of enem
     w:drain()
     Answer(w, "immune rend")
     list = Answer(w, "immune")
-    check(list:find("\n  Some skills only work on certain types of enemy, as their descriptions say. An icon never "
-        .. "tells you to use one of them on any other type: Hibernate (\"only works on beasts and dragonkin\").",
-        1, true), list)
+    check(list:find("\n  Some skills only work on certain types of enemy, as the game's own data says or their "
+        .. "descriptions do. An icon never tells you to use one of them on any other type: Hibernate (\"only works "
+        .. "on beasts and dragonkin\").", 1, true), list)
     -- A skill that has left the bars is no longer named once the game says that your skills have changed.
     w:addButton("ActionButton1", 1, HEROIC)
     w:fire("ACTIONBAR_SLOT_CHANGED", 1)
@@ -26500,6 +26507,207 @@ test("sorts: where the game keeps back in a fight whether a unit is a player, it
     w:advance(5)
     eq(w.sortsAsked, asked, "and that was the last time it was asked")
     Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- The same from the game's own data (0.5.49): its tables name the sorts of
+-- creature each spell can be cast at, as a figure in the skill's code.
+--------------------------------------------------------------------------------
+
+local ELEMENTAL, CRITTER = 4, 8
+
+test("sorts: the game's own data says which sorts of creature a skill works on, where its description does not",
+    function()
+    local w, ns = Grove({ saved = Framed(), unsaid = true, spellData = { [HIBERNATE] = "E20k3" } })
+    local kobold = Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil, "the game does not let Hibernate be cast at a humanoid: nobody to use it on")
+    eq(w:icon("ActionButton2"), "check", "which says nothing of Rend")
+    local boar = Meet(w, "Boar")
+    eq(w:icon("ActionButton1"), "check", "a beast")
+    Meet(w, "Whelp", { sort = DRAGONKIN })
+    eq(w:icon("ActionButton1"), "check", "and a dragonkin")
+    local report = ns.db.report
+    eq(report.combat.sorts.only.Hibernate, "the game's data: beasts and dragonkin", "kept for the saved report")
+    eq(report.combat.sorts.only.Rend, nil)
+    w:target(kobold)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), nil)
+    eq(w:cast(HIBERNATE), false, "\"Invalid target\"")
+    w:target(boar)
+    w:advance(0.3)
+    w:cast(HIBERNATE)
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the boar sleeps")
+    eq(report.spells.Hibernate.only, "the game's data: beasts and dragonkin", "kept with what is known of a cast skill")
+    w:drain()
+    local list = Answer(w, "immune")
+    check(list:find("Some skills only work on certain types of enemy, as the game's own data says or their "
+        .. "descriptions do. An icon never tells you to use one of them on any other type: Hibernate (beasts and "
+        .. "dragonkin).", 1, true), list)
+    Clean(w)
+
+    -- Without the data, and with a description that does not say so, the skill is judged on everybody.
+    local w2 = Grove({ saved = Framed(), unsaid = true })
+    Meet(w2, "Kobold", { sort = HUMANOID })
+    eq(w2:icon("ActionButton1"), "check", "nothing says that a humanoid cannot be put to sleep")
+    Clean(w2)
+end)
+
+test("sorts: where the game's data and a description both name sorts, the data is gone by", function()
+    -- The data has Hibernate for beasts, dragonkin and demons; its description names the first two.
+    local w, ns = Grove({ saved = Framed(), spellData = { [HIBERNATE] = "E20k7" } })
+    Meet(w, "Imp", { sort = DEMON })
+    eq(w:icon("ActionButton1"), "check", "a demon, as the data has it")
+    Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton1"), nil)
+    eq(ns.db.report.combat.sorts.only.Hibernate, "the game's data: beasts, dragonkin and demons")
+    Clean(w)
+
+    -- And for beasts alone.
+    local w2 = Grove({ saved = Framed(), spellData = { [HIBERNATE] = "E20k1" } })
+    Meet(w2, "Whelp", { sort = DRAGONKIN })
+    eq(w2:icon("ActionButton1"), nil, "no dragonkin, whatever the description says")
+    Meet(w2, "Boar")
+    eq(w2:icon("ActionButton1"), "check")
+    Clean(w2)
+
+    -- Data that has the skill and names no sort for it leaves the description to say.
+    local w3, ns3 = Grove({ saved = Framed(), spellData = { [HIBERNATE] = "E20" } })
+    Meet(w3, "Kobold", { sort = HUMANOID })
+    eq(w3:icon("ActionButton1"), nil, "its description says beasts and dragonkin")
+    eq(ns3.db.report.combat.sorts.only.Hibernate, "only works on beasts and dragonkin")
+    local list = Answer(w3, "immune")
+    check(list:find("Hibernate (\"only works on beasts and dragonkin\")", 1, true), list)
+    Clean(w3)
+end)
+
+test("sorts: the figure in the game's data, sort by sort", function()
+    local codes = {
+        [9501] = "E35k64", [9502] = "E50k193", [9503] = "E30k12", [9504] = "A20r10k36", [9505] = "E6k16384",
+        [9506] = "E20k0", [9507] = "E20", [9508] = "E20k", [9509] = "S600k1", [9510] = "F30k1", [9511] = "P10k1",
+        [9512] = "Nk1", [9513] = "E1tk64", [9514] = "E30x5r10k3", [9515] = "E15k512", [9516] = "Eik2",
+    }
+    local _, ns = Bar({ spellData = codes }, REND)
+    local function Sorts(id)
+        local data = ns.Spells:Data({ id = id })
+        if not (data and data.sorts) then
+            return nil
+        end
+        local numbers = {}
+        for number in pairs(data.sorts) do
+            numbers[#numbers + 1] = number
+        end
+        table.sort(numbers)
+        return table.concat(numbers, " ")
+    end
+    eq(Sorts(9501), "7", "humanoids")
+    eq(Sorts(9502), "1 7 8", "beasts, humanoids and critters")
+    eq(Sorts(9503), "3 4", "demons and elementals")
+    eq(Sorts(9504), "3 6", "a skill that hits all around you: demons and undead")
+    eq(Sorts(9505), "15", "the last sort the game numbers")
+    eq(Sorts(9506), nil, "a figure of nothing")
+    eq(Sorts(9507), nil, "no figure")
+    eq(Sorts(9508), nil, "nor a letter with no figure after it")
+    eq(Sorts(9509), nil, "a buff on you: the figure would be about your pet")
+    eq(Sorts(9510), nil, "a buff on a friend")
+    eq(Sorts(9511), nil, "a buff on your group")
+    eq(Sorts(9512), nil, "a skill that leaves nothing")
+    eq(ns.Spells:Data({ id = 9512 }).nothing, true)
+    eq(Sorts(9513), "7", "after the mark for an effect a second spell puts on")
+    eq(Sorts(9514), "1 2")
+    local stacked = ns.Spells:Data({ id = 9514 })
+    eq(stacked.duration, 30, "and what else the code says is read as before")
+    eq(stacked.stacks, 5)
+    eq(stacked.reach, 10)
+    eq(Sorts(9515), "10", "a sort without a name here")
+    eq(Sorts(9516), "2")
+    eq(ns.Spells:Data({ id = 9516 }).duration, ns.Spells.MAX_DURATION, "one that lasts until it is taken off")
+    eq(ns.Spells:Data({ id = 9599 }), nil, "a spell the data does not have")
+end)
+
+test("sorts: the sorts the game's data gives are named in words, for one skill and for one that hits all around you",
+    function()
+    local w, ns = Grove({ saved = Glaring(), unsaid = true,
+        spellData = { [LULL] = "E30k193", [GLARE] = "A20k36", [DIRGE] = "A20k544", [HIBERNATE] = "E20k280" } },
+        LULL, GLARE, DIRGE)
+    Meet(w, "Kobold", { sort = HUMANOID })
+    local only = ns.db.report.combat.sorts.only
+    eq(only.Lullaby, "the game's data: beasts, humanoids and critters")
+    eq(only.Glare, "the game's data: demons and undead")
+    eq(only.Dirge, "the game's data: undead and creatures of type 10")
+    eq(only.Hibernate, "the game's data: elementals, giants and mechanicals", "in the game's order, whatever "
+        .. "order a table gives them in")
+    eq(w:icon("ActionButton3"), "check", "Lullaby works on a humanoid")
+    eq(w:icon("ActionButton4"), nil, "Glare has nobody: a kobold is neither a demon nor undead")
+    Meet(w, "Rabbit", { sort = CRITTER })
+    eq(w:icon("ActionButton3"), "check", "and on a critter")
+    Meet(w, "Sprite", { sort = ELEMENTAL })
+    eq(w:icon("ActionButton3"), nil, "not on an elemental")
+    local ghoul = w:addMob("Ghoul", { sort = UNDEAD })
+    w:showPlate(ghoul)
+    w:target(ghoul)
+    w:advance(0.3)
+    eq(w:icon("ActionButton4"), "check", "an undead for Glare")
+    eq(w:icon("ActionButton5"), "check", "and for Dirge")
+    w:drain()
+    local list = Answer(w, "immune")
+    check(list:find("Dirge (undead and creatures of type 10), Glare (demons and undead), Hibernate (elementals, "
+        .. "giants and mechanicals) and Lullaby (beasts, humanoids and critters).", 1, true), list)
+    Clean(w)
+end)
+
+test("sorts: an effect seen on a creature of another sort ends it for a skill the game's data names, too", function()
+    local w, ns = Grove({ saved = Framed(), unsaid = true, spellData = { [LULL] = "E30k1" } }, LULL)
+    local kobold = Meet(w, "Kobold", { sort = HUMANOID })
+    eq(w:icon("ActionButton3"), nil, "the data has it for beasts")
+    eq(ns.db.report.combat.sorts.only.Lullaby, "the game's data: beasts")
+    w:applyAura(kobold, "Lullaby", 30, true)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), "cross", "it has Lullaby")
+    eq(OfSorts(ns, "Lullaby").passes, true)
+    Meet(w, "Bandit", { sort = HUMANOID })
+    eq(w:icon("ActionButton3"), "check", "the next humanoid can take one, as far as is known now")
+    check(not Answer(w, "immune"):find("Lullaby", 1, true), "it is no longer named among the skills for some types")
+    -- Forgetting what was seen of the skill brings the data's word back, once the effect is out of sight.
+    w:advance(31)
+    w:slash("auto lullaby")
+    w:drain()
+    w:advance(0.3)
+    eq(OfSorts(ns, "Lullaby"), nil)
+    eq(w:icon("ActionButton3"), nil, "for beasts again")
+    Clean(w)
+end)
+
+test("sorts: Data.lua names the sorts for Hibernate and its like, and for nothing that is no debuff", function()
+    local w = World({ spellData = "real" })
+    local ns = w:load(Proven())
+    local function Figure(id)
+        local code = ns.SpellData[id]
+        return code and tonumber(code:match("k(%d+)$")) or nil
+    end
+    for _, id in ipairs({ 2637, 18657, 18658 }) do
+        eq(Figure(id), 3, "Hibernate: beasts and dragonkin")
+    end
+    for _, id in ipairs({ 2070, 6770, 11297 }) do
+        eq(Figure(id), 64, "Sap: humanoids")
+    end
+    eq(Figure(118), 193, "Polymorph: beasts, humanoids and critters")
+    eq(Figure(710), 12, "Banish: demons and elementals")
+    eq(Figure(9484), 32, "Shackle Undead")
+    eq(Figure(1513), 1, "Scare Beast")
+    eq(Figure(20066), 64, "Repentance")
+    for _, id in ipairs({ 772, 6343, 99, 8921, 7386 }) do
+        check(ns.SpellData[id], "in the data: " .. id)
+        eq(Figure(id), nil, "a skill for every sort: " .. id)
+    end
+    local figured = 0
+    for id, code in pairs(ns.SpellData) do
+        if code:find("k", 1, true) then
+            figured = figured + 1
+            check(code:match("^[AE][%d%.]*[ix%dr%.t]*k%d+$"), "only a debuff has the figure, at the end: " .. id .. " " .. code)
+        end
+    end
+    eq(figured, 39)
 end)
 
 return tests

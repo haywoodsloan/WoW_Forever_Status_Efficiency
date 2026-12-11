@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.48 is an early draft. It loads and draws its icons in the real
+Version 0.5.49 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.48."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.49."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -540,7 +540,10 @@ For each skill the data says:
   you, on you, on a friend, or on you and your group;
 - how long it lasts, or that it lasts until it is taken off (a stance, a form,
   an aura);
-- how often it stacks, and how far an area effect reaches.
+- how often it stacks, and how far an area effect reaches;
+- for a debuff, which sorts of creature it can be put on, where that is not
+  every sort (since 0.5.49, see
+  [Skills for some sorts of creature](#skills-for-some-sorts-of-creature)).
 
 Where the addon has better word, that comes first. A length read off a unit
 wins, and so does the tooltip's, because talents can change a length and the
@@ -878,7 +881,16 @@ a humanoid, and the green check told you to cast what could not be cast.
 
 Since 0.5.47 the addon goes by two things the game does tell:
 
-- **Which sorts a skill works on** is read from the skill's description, where
+- **Which sorts a skill works on.** Since 0.5.49 that comes from the game's
+  own spell tables first (see
+  [The game's own spell data](#the-games-own-spell-data)): they name the
+  sorts each spell can be cast at, in every language and however the
+  description words it. They have Hibernate for beasts and dragonkin, Sap,
+  Repentance and Mind Soothe for humanoids, Polymorph for beasts, humanoids
+  and critters, Banish for demons and elementals, Subjugate Demon for demons,
+  Shackle Undead and Turn Undead for undead, and Scare Beast and Soothe
+  Animal for beasts. For a skill the tables do not have, or name no sort
+  for, it is read from the skill's description, where
   that says so in so many words: "Only works on Beasts and Dragonkin.", and
   likewise "Only works against", "Only usable on", "Only usable against",
   "Only affects" and "Can only be used on", "Can only be used against", "Can
@@ -904,13 +916,15 @@ game counts them as. So is a creature whose sort the game keeps back, until it
 says.
 
 If the effect of such a skill is seen on a creature of another sort after
-all, its description was read wrongly, and that ends the rule for the skill,
+all, its description was read wrongly, or the tables are of another version
+of the game, and that ends the rule for the skill,
 in later sessions too: at once when the effect is read off the creature (out
 of a fight), and otherwise the second time a cast is seen to land on one. That
 is kept with what else the addon learned of the skill, so **Forget what it
-saw** on the Skills tab, or `/se auto <skill>`, makes the skill go by its
-description again. `/se immune` names the skills the rule holds for, each with
-the words that were read.
+saw** on the Skills tab, or `/se auto <skill>`, makes the skill go by the
+tables or its description again. `/se immune` names the skills the rule holds
+for, each with the sorts the tables give, or with the words that were read
+from its description, in quotes.
 
 ### Misses the game names
 
@@ -1859,15 +1873,18 @@ Since 0.5.33 the record says what the game was left to decide, and since
   client does not say during a fight what sort of creature an enemy is, a
   totem put down in the fight is judged like any enemy, as before 0.5.28. The
   record says what your client does (`combat`, under `sorts`).
-- **Which sorts of creature a skill works on is only known where its
-  description says so, in English and in one of a few wordings** (see
-  [Skills for some sorts of creature](#skills-for-some-sorts-of-creature)). A
-  skill whose description puts it another way ("Scares a beast") keeps its
-  icon on every creature, as all such skills did before 0.5.47, and so does
-  every such skill on a client in another language. A player keeps the icon
-  whatever they are, and so does a creature whose sort the game does not
-  tell. The record keeps the words that were read for each skill on your
-  bars, so it shows whether yours were understood (`combat`, under `sorts`).
+- **Which sorts of creature a skill works on is only known where the game's
+  spell tables say so, or the skill's description does, in English and in
+  one of a few wordings** (see
+  [Skills for some sorts of creature](#skills-for-some-sorts-of-creature)).
+  The tables are those of one build of the game, and they are only gone by
+  for a debuff on an enemy. A skill they do not have, whose description puts
+  it another way ("Scares a beast") or is in another language, keeps its
+  icon on every creature, as all such skills did before 0.5.47. A player
+  keeps the icon whatever they are, and so does a creature whose sort the
+  game does not tell. The record keeps what was gone by for each skill on
+  your bars: the sorts the tables give, or the words that were read
+  (`combat`, under `sorts`).
 - **How far off an enemy stands is only known through the ranges of your own
   skills, through whether it stands within trading distance, and through
   what a cast shows** (see [Enemies out of reach](#enemies-out-of-reach)).

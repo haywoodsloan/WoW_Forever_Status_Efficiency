@@ -343,6 +343,13 @@ close), whose answers count (never one about your target, never the
 question about trading distance), how many enemies it takes, what clears a
 skill for good, and the order of asking.
 
+With 0.5.49 came more "sorts:" entries: the sorts of creature a skill works
+on are taken from the game's own data first (a figure in the skill's code in
+Data.lua), and from its description only where the data is silent. They
+break how the figure is read, that it only counts for a debuff, which of the
+two is gone by, how the sorts are named in words, and what the saved report
+and /se immune say of it.
+
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
 
@@ -7113,10 +7120,10 @@ MUTATIONS = [
      '        sorts.only[name] = read\n',
      ''),
     ('sorts: a skill on the bars that only works on some sorts is not noted', 'Core.lua',
-     '            if info.sortsRead then\n                ns.NoteOnly(info.name, info.sortsRead)\n            end\n',
+     '            if info.sortsRead then\n                ns.NoteOnly(info.name, Spells:SortsKept(info))\n            end\n',
      ''),
     ('sorts: what is known of a cast skill leaves out the words about sorts', 'Core.lua',
-     '            only = info.sortsRead, -- the words that say which sorts of creature it works on\n',
+     "            only = Spells:SortsKept(info), -- the words that say which sorts of creature it works on, or the game's data\n",
      ''),
     ('sorts: every look at a creature a skill does not work on is counted', 'Core.lua',
      '        if some and not unfitFor[name] then\n',
@@ -7290,8 +7297,8 @@ MUTATIONS = [
      '    for name, only in pairs(sortsOf) do\n        if not AnySort(name) then\n',
      '    for name, only in pairs(sortsOf) do\n        if true then\n'),
     ('sorts: the skills for some sorts are named in the wrong order', 'Spells.lua',
-     '    for name, only in pairs(sortsOf) do\n        if not AnySort(name) then\n            list[#list + 1] = { name = name, read = only.sortsRead }\n        end\n    end\n    sort(list, function(a, b)\n        return a.name < b.name\n',
-     '    for name, only in pairs(sortsOf) do\n        if not AnySort(name) then\n            list[#list + 1] = { name = name, read = only.sortsRead }\n        end\n    end\n    sort(list, function(a, b)\n        return a.name > b.name\n'),
+     '    for name, only in pairs(sortsOf) do\n        if not AnySort(name) then\n            list[#list + 1] = { name = name, read = only.sortsRead, data = only.sortsData }\n        end\n    end\n    sort(list, function(a, b)\n        return a.name < b.name\n',
+     '    for name, only in pairs(sortsOf) do\n        if not AnySort(name) then\n            list[#list + 1] = { name = name, read = only.sortsRead, data = only.sortsData }\n        end\n    end\n    sort(list, function(a, b)\n        return a.name > b.name\n'),
     ('sorts: something saved that the addon did not write ends it for a skill', 'Spells.lua',
      '    return type(entry) == "table" and entry.passes == true\n',
      '    return type(entry) == "table" and entry.passes ~= nil\n'),
@@ -7317,7 +7324,7 @@ MUTATIONS = [
      '    if SortNote() then\n        print("  " .. SortNote())\n    end\n',
      ''),
     ('sorts: /se immune names such a skill without the words of its description', 'Commands.lua',
-     '        said[i] = format("%s (\\"%s\\")", list[i].name, list[i].read)\n',
+     '        said[i] = format(list[i].data and "%s (%s)" or "%s (\\"%s\\")", list[i].name, list[i].read)\n',
      '        said[i] = list[i].name\n'),
     # ---- 0.5.48: which skill speaks for a range. One that says yes of every enemy but your target is not
     # asked again once two enemies that believed skills put beyond its range show it, and one that has told
@@ -7403,6 +7410,71 @@ MUTATIONS = [
     ('voice: a skill that is given away is listed all the same', 'Core.lua',
      ' and liars[info.id] ~= true\n',
      '\n'),
+    # ---- 0.5.49: the sorts of creature a skill works on, from the game's own data (the figure after "k" in
+    # Data.lua) before its description.
+    ("sorts: the figure of the game's data is not read", 'Spells.lua',
+     '                    sorts = DATA_KIND[letter] == "debuff" and SortsFigured(tonumber(code:match("k(%d+)")) or 0) or nil,\n',
+     ''),
+    ('sorts: the figure is read for a buff as well', 'Spells.lua',
+     '                    sorts = DATA_KIND[letter] == "debuff" and SortsFigured(tonumber(code:match("k(%d+)")) or 0) or nil,\n',
+     '                    sorts = SortsFigured(tonumber(code:match("k(%d+)")) or 0),\n'),
+    ('sorts: every sort up to the highest in the figure is taken', 'Spells.lua',
+     '        if figure % 2 >= 1 then\n            sorts = sorts or {}\n',
+     '        if figure >= 1 then\n            sorts = sorts or {}\n'),
+    ('sorts: the figure is counted from the second sort', 'Spells.lua',
+     '    local number = 1\n    while figure >= 1 do\n',
+     '    local number = 2\n    while figure >= 1 do\n'),
+    ('sorts: the figure is not halved from one sort to the next', 'Spells.lua',
+     '        figure = floor(figure / 2)\n        number = number + 1\n',
+     '        figure = floor(figure / 4)\n        number = number + 1\n'),
+    ("sorts: the sorts the game's data gives are not gone by", 'Spells.lua',
+     '        if figured then\n            info.sorts, info.sortsRead, info.sortsData = figured, SortsNamed(figured), true\n            sortsOf[info.name] = info\n        end\n',
+     ''),
+    ("sorts: a skill the game's data names sorts for is not kept among the skills for some sorts", 'Spells.lua',
+     '        if figured then\n            info.sorts, info.sortsRead, info.sortsData = figured, SortsNamed(figured), true\n            sortsOf[info.name] = info\n        end\n',
+     '        if figured then\n            info.sorts, info.sortsRead, info.sortsData = figured, SortsNamed(figured), true\n        end\n'),
+    ("sorts: the sorts of the game's data are kept as if a description had said them", 'Spells.lua',
+     '        if figured then\n            info.sorts, info.sortsRead, info.sortsData = figured, SortsNamed(figured), true\n            sortsOf[info.name] = info\n        end\n',
+     '        if figured then\n            info.sorts, info.sortsRead, info.sortsData = figured, SortsNamed(figured), false\n            sortsOf[info.name] = info\n        end\n'),
+    ("sorts: a description is read although the game's data names the sorts", 'Spells.lua',
+     '            if not figured then\n                info.sorts, info.sortsRead = Spells.ParseSorts(text)\n                sortsOf[info.name] = info.sorts and info or nil\n            end\n',
+     '            if true then\n                info.sorts, info.sortsRead = Spells.ParseSorts(text)\n                sortsOf[info.name] = info.sorts and info or nil\n            end\n'),
+    ("sorts: a description is not read where the game's data names no sort", 'Spells.lua',
+     '            if not figured then\n                info.sorts, info.sortsRead = Spells.ParseSorts(text)\n                sortsOf[info.name] = info.sorts and info or nil\n            end\n',
+     ''),
+    ("sorts: the saved report does not mark sorts as the game's data", 'Spells.lua',
+     '    return info.sortsData and "the game\'s data: " .. info.sortsRead or info.sortsRead\n',
+     '    return info.sortsRead\n'),
+    ("sorts: the list of skills for some sorts does not say which the game's data names", 'Spells.lua',
+     '{ name = name, read = only.sortsRead, data = only.sortsData }',
+     '{ name = name, read = only.sortsRead }'),
+    ("sorts: /se immune quotes the sorts of the game's data like the words of a description", 'Commands.lua',
+     '        said[i] = format(list[i].data and "%s (%s)" or "%s (\\"%s\\")", list[i].name, list[i].read)\n',
+     '        said[i] = format("%s (\\"%s\\")", list[i].name, list[i].read)\n'),
+    ('sorts: /se immune does not quote the words of a description', 'Commands.lua',
+     '        said[i] = format(list[i].data and "%s (%s)" or "%s (\\"%s\\")", list[i].name, list[i].read)\n',
+     '        said[i] = format("%s (%s)", list[i].name, list[i].read)\n'),
+    ('sorts: the sorts of the data are named in no order', 'Spells.lua',
+     '    sort(numbers)\n    for i = 1, #numbers do\n',
+     '    for i = 1, #numbers do\n'),
+    ('sorts: several sorts are named without an "and" before the last', 'Spells.lua',
+     '    return concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]\n',
+     '    return concat(names, ", ")\n'),
+    ('sorts: one sort alone is named with an "and" before it', 'Spells.lua',
+     '    if #names == 1 then\n        return names[1]\n    end\n    return concat(',
+     '    return concat('),
+    ('sorts: a sort without a name is not told by its number', 'Spells.lua',
+     'SORT_NAMES[numbers[i]] or "creatures of type " .. numbers[i]\n',
+     'SORT_NAMES[numbers[i]] or "creatures"\n'),
+    ('sorts: beasts and dragonkin are named the wrong way round', 'Spells.lua',
+     'local SORT_NAMES = { "beasts", "dragonkin", ',
+     'local SORT_NAMES = { "dragonkin", "beasts", '),
+    ("sorts: Hibernate has no figure in the game's data", 'Data.lua',
+     '[2637]="E20k3",',
+     '[2637]="E20",'),
+    ("sorts: Sap is for another sort in the game's data", 'Data.lua',
+     '[2070]="E35k64",',
+     '[2070]="E35k32",'),
 ]
 
 

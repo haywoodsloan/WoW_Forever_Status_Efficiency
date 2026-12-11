@@ -8,8 +8,9 @@ The tables are the game client's own (DB2) files, as wago.tools publishes them
 for each build of the game: https://wago.tools/db2/<Table>/csv?build=<build>,
 saved as <Table>.csv. Product "wowf" is WoW Forever; its newest build is in
 https://wago.tools/api/builds. Needed: SpellName, SpellEffect, SpellMisc,
-SpellDuration, SpellAuraOptions, SpellRadius, SkillLineAbility, SkillLine,
-Talent, and builds.json (the build list, for the build number) if there is one.
+SpellDuration, SpellAuraOptions, SpellRadius, SpellTargetRestrictions,
+SkillLineAbility, SkillLine, Talent, and builds.json (the build list, for the
+build number) if there is one.
 
 Each skill gets one short code (see "The game's own data" in Spells.lua):
 
@@ -23,8 +24,15 @@ Each skill gets one short code (see "The game's own data" in Spells.lua):
 
 then the effect's length in seconds (none: not known), and "i" for one that
 lasts until it is taken off, "x<n>" for one that stacks n times, "r<yards>" for
-how far an area effect reaches, and "t" where the effect is put on by a second
-spell the skill sets off (its name may differ from the skill's).
+how far an area effect reaches, "t" where the effect is put on by a second
+spell the skill sets off (its name may differ from the skill's), and
+"k<number>" for a debuff that only goes on some sorts of creature: the
+table's own figure (SpellTargetRestrictions.TargetCreatureType), which is 1
+for beasts, 2 for dragonkin, 4 for demons, 8 for elementals, 16 for giants,
+32 for undead, 64 for humanoids, 128 for critters and so on (two to the power
+of the sort's number in CreatureType, less one), added up. Hibernate has 3.
+It is only written for a debuff on an enemy: of a skill for your pet the
+figure says what the pet must be, which is nothing the addon judges.
 
 "r" is the radius the tables give the effect, measured from where it starts:
 from you for a shout, from where it lands for a skill that is thrown or aimed
@@ -149,6 +157,19 @@ KNOWN = {
     "Mark of the Wild": "F",
 }
 
+# And the sorts of creature a skill is certain to work on alone, as the tables
+# figure them (see "k" above): 0 for a skill that works on every sort.
+KNOWN_SORTS = {
+    "Hibernate": 3,  # beasts and dragonkin
+    "Sap": 64,  # humanoids
+    "Shackle Undead": 32,
+    "Rend": 0,
+    "Moonfire": 0,
+    "Sunder Armor": 0,
+    "Thunder Clap": 0,
+    "Demoralizing Roar": 0,
+}
+
 CODE_KIND = {"E": "debuff", "A": "debuff", "S": "buff", "F": "buff", "P": "buff"}
 
 
@@ -203,6 +224,10 @@ class Tables:
             if num(r.get("DifficultyID")) == 0:
                 self.stacks[num(r["SpellID"])] = num(r["CumulativeAura"])
         self.radii = {num(r["ID"]): num(r["Radius"]) for r in rows(folder, "SpellRadius")}
+        self.sorts = {}
+        for r in rows(folder, "SpellTargetRestrictions"):
+            if num(r.get("DifficultyID")) == 0 and num(r["TargetCreatureType"]) > 0:
+                self.sorts[num(r["SpellID"])] = num(r["TargetCreatureType"])
         self.skill_lines = {num(r["ID"]): r for r in rows(folder, "SkillLine")}
         self.abilities = rows(folder, "SkillLineAbility")
         self.talents = rows(folder, "Talent")
@@ -336,6 +361,8 @@ def code_for(tables, spell):
             code += "r%g" % max(yards)
         if all(a["triggered"] for a in chosen):
             code += "t"
+        if letter in "AE" and tables.sorts.get(spell):
+            code += "k%d" % tables.sorts[spell]
         return code
     return None
 
@@ -374,6 +401,15 @@ def check_known(tables, codes):
             got = codes[spell][0]
             if got != letter:
                 problems.append("%s (%d): %s, should be %s" % (name, spell, codes[spell], letter))
+    for name, sorts in KNOWN_SORTS.items():
+        ids = [s for s, n in tables.names.items() if n == name and s in codes]
+        if not ids:
+            problems.append("%s: no rank of it was found" % name)
+        for spell in ids:
+            found = re.search(r"k(\d+)$", codes[spell])
+            got = int(found.group(1)) if found else 0
+            if got != sorts:
+                problems.append("%s (%d): %s, should work on the sorts %d" % (name, spell, codes[spell], sorts))
     return problems
 
 

@@ -632,7 +632,7 @@ local function ScanBars(now)
             barNames[info.name] = true
             barInfo[info.name] = info
             if info.sortsRead then
-                ns.NoteOnly(info.name, info.sortsRead)
+                ns.NoteOnly(info.name, Spells:SortsKept(info))
             end
         end
         Layout(entry)
@@ -1184,7 +1184,7 @@ local function NoteSpell(info, kind, source)
             aim = (info.harmful == true and "enemy" or "") .. (info.helpful == true and "friend" or "")
                 .. (info.selfOnly == true and "self" or ""),
             around = info.reachRead, -- the words that say how far around you it reaches
-            only = info.sortsRead, -- the words that say which sorts of creature it works on
+            only = Spells:SortsKept(info), -- the words that say which sorts of creature it works on, or the game's data
         }
         spells[info.name] = entry
     end

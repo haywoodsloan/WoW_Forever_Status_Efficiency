@@ -770,10 +770,11 @@ local function SortNote()
     end
     local said = {}
     for i = 1, #list do
-        said[i] = format("%s (\"%s\")", list[i].name, list[i].read)
+        -- The types the game's data gives, or the description in its own words.
+        said[i] = format(list[i].data and "%s (%s)" or "%s (\"%s\")", list[i].name, list[i].read)
     end
-    return "Some skills only work on certain types of enemy, as their descriptions say. An icon never tells you to "
-        .. "use one of them on any other type: " .. Row(said) .. "."
+    return "Some skills only work on certain types of enemy, as the game's own data says or their descriptions do. "
+        .. "An icon never tells you to use one of them on any other type: " .. Row(said) .. "."
 end
 
 --- /se immune: what was learned of immune creatures, by skill.

@@ -44,7 +44,7 @@ ns.Spells = Spells
 
 local type, tonumber, tostring, pairs, next = type, tonumber, tostring, pairs, next
 local floor, max, min = math.floor, math.max, math.min
-local sort = table.sort
+local sort, concat = table.sort, table.concat
 
 local DEFAULT_DURATION = 12 -- seconds, when nothing better is known
 local MAX_DURATION = 3600
@@ -99,15 +99,37 @@ Spells.MIN_DURATION = MIN_DURATION
 --
 -- "i" marks an effect that lasts until it is taken off, "x5" one that can
 -- stack five times, "r10" an area effect that reaches 10 yards, and "t" one
--- that a second spell set off by the skill puts on.
+-- that a second spell set off by the skill puts on. "k3" marks a debuff
+-- that only goes on some sorts of creature, in the tables' own figure: 1
+-- for beasts, 2 for dragonkin, 4 for demons, 8 for elementals and so on
+-- (two to the power of the game's number for the sort, less one), added
+-- up. 3 is beasts and dragonkin, which is Hibernate.
 --------------------------------------------------------------------------------
 
 local DATA_KIND = { E = "debuff", A = "debuff", S = "buff", F = "buff", P = "buff" }
 
+--- The sorts of creature such a figure stands for: a table with the game's
+--- number for each as a key, or nil for none.
+local function SortsFigured(figure)
+    local sorts
+    local number = 1
+    while figure >= 1 do
+        if figure % 2 >= 1 then
+            sorts = sorts or {}
+            sorts[number] = true
+        end
+        figure = floor(figure / 2)
+        number = number + 1
+    end
+    return sorts
+end
+
 --- What the game's own data says of a spell: { nothing = true } for one that
---- leaves nothing, or { kind, area, duration, stacks, reach }, or nil when the
---- data does not have the spell. Whether a buff can go on a friend as well is
---- left to what the client says of the spell, as before.
+--- leaves nothing, or { kind, area, duration, stacks, reach, sorts }, or nil
+--- when the data does not have the spell. Whether a buff can go on a friend as
+--- well is left to what the client says of the spell, as before. `sorts` is
+--- only ever there for a debuff: of a buff the figure would say what your pet
+--- has to be, or your friend.
 function Spells:Data(info)
     local data = info.data
     if data == nil then
@@ -125,6 +147,7 @@ function Spells:Data(info)
                     duration = code:find("i", 2, true) and MAX_DURATION or seconds,
                     stacks = tonumber(code:match("x(%d+)")),
                     reach = tonumber(code:match("r([%d%.]+)")),
+                    sorts = DATA_KIND[letter] == "debuff" and SortsFigured(tonumber(code:match("k(%d+)")) or 0) or nil,
                 }
             end
         end
@@ -517,10 +540,37 @@ end
 -- The sorts are the game's own, by its number for each (see ns.SORT_WORDS
 -- in Compat.lua), and what sort a creature is the game says (ns.IsTotem).
 --
+-- Since 0.5.49 the game's own data comes first (see "The game's own data"
+-- above): its tables name the sorts each spell can be cast at, and
+-- Hibernate's entry says beasts and dragonkin. The description is only read
+-- for a skill the data does not have, or has nothing of the kind for.
+--
 -- Should the effect of such a skill be seen on a creature of another sort
--- after all, the description was read wrongly: the rule ends for the skill
--- (Spells:SortTook), until what was learned of it is forgotten.
+-- after all, the description was read wrongly, or the data is of another
+-- version of the game: the rule ends for the skill (Spells:SortTook), until
+-- what was learned of it is forgotten.
 --------------------------------------------------------------------------------
+
+-- The sorts by name, for what is said and kept of a skill whose sorts the
+-- game's data gives (a description is quoted in its own words).
+local SORT_NAMES = { "beasts", "dragonkin", "demons", "elementals", "giants", "undead", "humanoids", "critters",
+    "mechanicals", [11] = "totems", [15] = "aberrations" }
+
+--- The sorts in a table like the ones above, in words: "beasts and dragonkin".
+local function SortsNamed(sorts)
+    local numbers, names = {}, {}
+    for number in pairs(sorts) do
+        numbers[#numbers + 1] = number
+    end
+    sort(numbers)
+    for i = 1, #numbers do
+        names[i] = SORT_NAMES[numbers[i]] or "creatures of type " .. numbers[i]
+    end
+    if #names == 1 then
+        return names[1]
+    end
+    return concat(names, ", ", 1, #names - 1) .. " and " .. names[#names]
+end
 
 -- The words a description says it with, wherever they stand in a sentence.
 local ONLY = { "only works on ", "only works against ", "only usable on ", "only usable against ", "only affects ",
@@ -662,14 +712,25 @@ local function Load(info, now)
         end
         info.passive = ns.SpellIsPassive(id)
         info.range, info.least = ns.SpellRange(id)
+        -- Which sorts of creature it works on: the game's own data says, for
+        -- a skill it has. Its description is only read where the data is
+        -- silent.
+        local data = Spells:Data(info)
+        local figured = data and data.sorts
+        if figured then
+            info.sorts, info.sortsRead, info.sortsData = figured, SortsNamed(figured), true
+            sortsOf[info.name] = info
+        end
         local text = ns.SpellDescription(id)
         if text and text ~= "" then
             info.tooltipDuration, info.tooltipRead, info.tooltipPassed = Spells.ParseDuration(text)
             info.tooltipStacks, info.stacksRead = Spells.ParseStacks(text)
             info.ownRead = Spells.ParseOwn(text)
             info.tooltipReach, info.reachRead = Spells.ParseReach(text)
-            info.sorts, info.sortsRead = Spells.ParseSorts(text)
-            sortsOf[info.name] = info.sorts and info or nil
+            if not figured then
+                info.sorts, info.sortsRead = Spells.ParseSorts(text)
+                sortsOf[info.name] = info.sorts and info or nil
+            end
             info.described = true
             info.done = true
         end
@@ -1606,15 +1667,23 @@ function Spells:Misfit(name, number)
     return only ~= nil and not only.sorts[number] and not AnySort(name)
 end
 
+--- What is kept in the saved report of the sorts a spell works on alone:
+--- the words of its description, or the sorts the game's data gives, marked
+--- as that. Nil for a spell that works on every sort.
+function Spells:SortsKept(info)
+    return info.sortsData and "the game's data: " .. info.sortsRead or info.sortsRead
+end
+
 --- The spells the addon has looked at that only work on some sorts of
---- creature, by name: { { name, read } ... } with the words of the
---- description that say so. One whose effect was seen on another sort after
---- all is not among them.
+--- creature, by name: { { name, read, data } ... } with the words of the
+--- description that say so, or with `data` the sorts the game's data gives,
+--- in words. One whose effect was seen on another sort after all is not
+--- among them.
 function Spells:SortSpells()
     local list = {}
     for name, only in pairs(sortsOf) do
         if not AnySort(name) then
-            list[#list + 1] = { name = name, read = only.sortsRead }
+            list[#list + 1] = { name = name, read = only.sortsRead, data = only.sortsData }
         end
     end
     sort(list, function(a, b)
