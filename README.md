@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.47 is an early draft. It loads and draws its icons in the real
+Version 0.5.48 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.47."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.48."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -1167,7 +1167,10 @@ Three things could make such a proof wrong, and each is watched for:
 - **A game that answers about your target whoever it is asked about, or
   that calls every other enemy within range.** What a range says of anybody
   but your target is only believed once it has said "out of range" of such
-  an enemy in the same moment as "within range" of another enemy. Before
+  an enemy in the same moment as "within range" of another enemy. Since
+  0.5.48 a skill that calls every other enemy within range is also found
+  out and no longer asked, so that the next skill of its range can speak
+  (see the druid below). Before
   0.5.44 any two different answers in one moment were enough, a "no" of your
   target and a "yes" of somebody else among them. The notes of a druid
   showed that this proves nothing: asked of the action bar, Maul was within
@@ -1212,7 +1215,7 @@ always gets the same answer tells nothing. Since 0.5.39 that is kept with
 your settings for the version of the game it was heard on, so the next
 session believes it from its first answer.
 
-**A druid in bear form (0.5.44 to 0.5.46).** The game does call Maul an
+**A druid in bear form (0.5.44 to 0.5.48).** The game does call Maul an
 attack, and answers for it. Of your target the answer is right. Of every
 other enemy the action bar says "within range", however far off it stands,
 so that range is never believed of them, and nothing else on a bear's bars
@@ -1232,6 +1235,31 @@ yards, so since 0.5.45 an enemy it reaches is left out of a roar of 10 yards
 far: before 0.5.46 that one counted, and since then the question about
 trading distance speaks of it. What Feral Charge has proven is now kept for
 the next session, which believes it from its first answer.
+
+The notes of the evening of 2026-12-10 show more. Asked about enemies other
+than the target, Maul said "within range" 1,124 times and never "out of
+range", through the action bar and through the skill itself alike. Bash and
+Swipe, on the same bars and with the same range, said "out of range" 247
+times and "within range" 877 times. They tell such enemies apart, and were
+never asked for the range's answer, because Maul came first and always had
+one.
+
+Since 0.5.48 a skill that says yes of everybody gives itself away. It does
+so where it calls an enemy within range that a skill which is believed puts
+beyond its range: one that Feral Charge reaches is at least 8 yards off, and
+so is one that a skill with a longer range does not reach. Once that has
+happened with two different enemies, and the skill has never said "out of
+range" of anybody but your target, it is not asked again in that session.
+The next skill of its range is asked in its place (Bash, on those bars), and
+is believed once it has told two enemies apart, like any other. A skill that
+has done so is asked first for its range in every later session on that
+version of the game, so those start with the one that tells. Whether an
+enemy stands within trading distance never counts against a skill here: that
+question goes by the middle of a creature, and your arm by its side. The
+record keeps a line for each skill that is no longer asked. Bars with
+nothing else that puts an enemy some way off (no charge, no longer range)
+are not helped by this: there, only the question about trading distance
+tells.
 
 **What a cast of the skill itself tells (since 0.5.34).** The ranges of your
 skills only tell apart the distances they happen to have. A druid in bear

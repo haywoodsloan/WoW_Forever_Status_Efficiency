@@ -2543,6 +2543,15 @@ end
 -- that hits all around you only once it is in your fight, like any other
 -- enemy (Refresh): its player asked that only the enemies already fighting
 -- you or your party count, and the one you selected.
+--
+-- Since 0.5.48 a skill that calls every enemy but your target within range
+-- no longer stands in the way of the others of its range. The notes of a
+-- druid showed Maul doing so through the action bar and through the skill
+-- itself, while Bash and Swipe, of the same range, told such enemies apart
+-- and were never asked. Such a skill is found out by the skills that are
+-- believed (see FarAtLeast) and not asked again in that session, and a skill
+-- that has told enemies apart on this version of the game is asked first
+-- for its range (Enlist).
 --------------------------------------------------------------------------------
 
 -- What the rest of this file needs of it: Reach.Ask starts a round of asking,
@@ -2562,7 +2571,7 @@ do
     local probes = {} -- the ranges the skills on the bars have: { least, most, name, proven, heard, unsure, [1..n] = bar entry }, and the one that is no skill's (near = true)
     local probesAt -- the reading of the bars they were listed from
     local proven = {} -- range name -> true once it said no of an enemy that is not your target and yes of another at once: the game heeds whom it is asked about. And `nearby`: the question that is no skill's has said yes of an enemy that is not your target
-    local liars = {} -- spell id -> true for a skill that said "out of range" of an enemy inside its range
+    local liars = {} -- spell id -> true for a skill that said "out of range" of an enemy inside its range, or "within range" of two that were beyond it. Before that: the first enemy it called within range that your believed skills put beyond it, or false once it said "out of range" of an enemy that is not your target
     local heard = {} -- spell id -> true for a skill the game has answered about: asked before the others of its range
     local voices = {} -- spell id -> "yes", "no" or "both": what the game has answered for a skill it does not call an attack (both: kept in ns.db.voices)
     local reachLo = {} -- unit key -> how many yards off it is at the least, this pass; false when not known
@@ -2645,14 +2654,21 @@ do
     end
 
     --- Puts a button on a list of those to ask, behind the ones that have
-    --- answered before.
+    --- answered before. One that has told enemies apart on this version of
+    --- the game comes before all of those: it speaks for its range.
     local function Enlist(list, entry)
         for c = 1, #list do
             if list[c].info == entry.info then
                 return -- the same skill on two buttons
             end
         end
-        if heard[entry.info.id] then
+        local id = entry.info.id
+        if Kept("told")[id] == BuildKey() then
+            heard[id] = true -- (it answered then)
+            list.heard = (list.heard or 0) + 1
+            list.told = (list.told or 0) + 1
+            tinsert(list, list.told, entry)
+        elseif heard[id] then
             list.heard = (list.heard or 0) + 1
             tinsert(list, list.heard, entry)
         else
@@ -2675,7 +2691,7 @@ do
         for i = 1, #entries do
             local entry = entries[i]
             local info = entry.info
-            if info and entry.slot and type(info.range) == "number" and not liars[info.id]
+            if info and entry.slot and type(info.range) == "number" and liars[info.id] ~= true
                 and (info.harmful == true or (info.helpful ~= true and info.selfOnly ~= true)) then
                 local most = info.range > 0 and info.range or MELEE
                 local least = type(info.least) == "number" and info.least or 0
@@ -2746,10 +2762,11 @@ do
         local lo, hi = 0, math.huge
         local any = false
         local mine = unit == "target"
+        local atLeast, beyond = 0, 0 -- yards: what the skills that are believed of it say alone
         for i = 1, #probes do
             local probe = probes[i]
             local line = RangeLine(report, probe)
-            local answer, asked
+            local answer, asked, claim
             -- Every skill of this range is tried until one of them has
             -- answered; from then on the first few are enough.
             for c = 1, probe.heard and min(#probe, max(PROBE_SKILLS, probe.heard)) or #probe do
@@ -2800,6 +2817,7 @@ do
                     end
                 elseif not mine then
                     probeNo[probe] = true -- (a no of your target is no proof: every client answers about your target)
+                    liars[asked.info.id] = false -- it does not call everybody within range
                 end
                 -- Proven: by a no of an enemy that is not your target and a
                 -- yes of another, in this round. The question that is no
@@ -2823,19 +2841,51 @@ do
                     -- Not believed yet: of anybody but your target, or at
                     -- all (a skill that is no attack, and has only ever
                     -- been given this one answer).
+                    claim = answer and not (mine or probe.near)
                     answer = nil
                 elseif answer then
                     -- Within this skill's range: no nearer than its shortest, no further than its longest.
                     any = true
                     lo, hi = max(lo, probe.least), min(hi, probe.most)
+                    atLeast = max(atLeast, probe.least)
                 else
                     any = true
+                    if probe.least == 0 and not probe.near then
+                        beyond = max(beyond, probe.most)
+                    end
                 end
             end
-            answers[i], askedOf[i] = answer, asked
+            answers[i], askedOf[i], probe.claim = answer, asked, claim
         end
         for i = #probes + 1, #answers do
             answers[i], askedOf[i] = nil, nil
+        end
+        -- A skill that calls every enemy but your target within range (seen
+        -- of a druid's Maul, asked of the action bar and of the skill itself)
+        -- is never believed, and stands in the way of the next skill of its
+        -- range, which may tell them apart (Bash and Swipe did, on those
+        -- bars). It gives itself away where it says "within range" of an
+        -- enemy that a skill which is believed puts beyond its range: one
+        -- that such a skill only reaches from some way off, or one that a
+        -- longer range does not reach. Of two different enemies, and only
+        -- while it has never said "out of range" of anybody but your
+        -- target: then it is not asked again in this session. Whether an
+        -- enemy is within trading distance is no witness here: that goes by
+        -- the middle of a creature, and your arm by its side.
+        for i = 1, #probes do
+            if probes[i].claim and (atLeast > probes[i].most or beyond >= probes[i].most) then
+                local yea = askedOf[i].info
+                local first = liars[yea.id]
+                if first == nil then
+                    liars[yea.id] = key
+                elseif first and first ~= key then
+                    liars[yea.id] = true
+                    probesAt = nil
+                    Keep(report.notes, format("%s %s said two enemies were within its range that your other skills "
+                        .. "put beyond it, and never that one was out of range: not asked again", Stamp(ns.Now()),
+                        yea.name))
+                end
+            end
         end
         local result = false
         if any and lo <= hi then

@@ -332,6 +332,17 @@ report, how an effect seen on another sort after all ends it for the skill,
 and what /se immune says of it. The "totem:" entries on the lines that
 changed with it were brought up to date.
 
+The entries labelled "voice:" came with 0.5.48: which skill speaks for a
+range. One that calls every enemy but your target within range (a druid's
+Maul) is not asked again once it has said so of two enemies that a skill
+which is believed puts beyond its range, and a skill that has told enemies
+apart is asked before the others of its range. They break who counts as a
+witness (a skill that reaches an enemy from some way off, a longer range
+that does not reach it; never trading distance, never a "no" of a skill too
+close), whose answers count (never one about your target, never the
+question about trading distance), how many enemies it takes, what clears a
+skill for good, and the order of asking.
+
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
 
@@ -7308,6 +7319,90 @@ MUTATIONS = [
     ('sorts: /se immune names such a skill without the words of its description', 'Commands.lua',
      '        said[i] = format("%s (\\"%s\\")", list[i].name, list[i].read)\n',
      '        said[i] = list[i].name\n'),
+    # ---- 0.5.48: which skill speaks for a range. One that says yes of every enemy but your target is not
+    # asked again once two enemies that believed skills put beyond its range show it, and one that has told
+    # enemies apart is asked before the others.
+    ('voice: a skill that told enemies apart is not asked before the others', 'Core.lua',
+     '        if Kept("told")[id] == BuildKey() then\n            heard[id] = true -- (it answered then)\n',
+     '        if false then\n            heard[id] = true -- (it answered then)\n'),
+    ('voice: a skill that told enemies apart on another version of the game is asked first', 'Core.lua',
+     '        if Kept("told")[id] == BuildKey() then\n',
+     '        if Kept("told")[id] then\n'),
+    ('voice: a skill asked first for having told enemies apart is not known to have answered', 'Core.lua',
+     '            heard[id] = true -- (it answered then)\n',
+     ''),
+    ('voice: a skill asked first for having told enemies apart is not counted among those that answered', 'Core.lua',
+     '            heard[id] = true -- (it answered then)\n            list.heard = (list.heard or 0) + 1\n',
+     '            heard[id] = true -- (it answered then)\n'),
+    ('voice: the skills that told enemies apart are not counted', 'Core.lua',
+     '            list.told = (list.told or 0) + 1\n',
+     ''),
+    ('voice: a skill that told enemies apart goes behind those that only answered', 'Core.lua',
+     '            tinsert(list, list.told, entry)\n',
+     '            tinsert(list, list.heard, entry)\n'),
+    ('voice: a skill that says no of an enemy other than your target is given away all the same', 'Core.lua',
+     '                    liars[asked.info.id] = false -- it does not call everybody within range\n',
+     ''),
+    ('voice: a no of your target shows that a skill does not say yes of everybody', 'Core.lua',
+     '                elseif not mine then\n                    probeNo[probe] = true -- (a no of your target is no proof: every client answers about your target)\n                    liars[asked.info.id] = false -- it does not call everybody within range\n                end\n',
+     '                elseif not mine then\n                    probeNo[probe] = true -- (a no of your target is no proof: every client answers about your target)\n                    liars[asked.info.id] = false -- it does not call everybody within range\n                else\n                    liars[asked.info.id] = false\n                end\n'),
+    ('voice: what a skill says of your target gives it away', 'Core.lua',
+     '                    claim = answer and not (mine or probe.near)\n',
+     '                    claim = answer and not probe.near\n'),
+    ('voice: the question about trading distance is given away like a skill', 'Core.lua',
+     '                    claim = answer and not (mine or probe.near)\n',
+     '                    claim = answer and not mine\n'),
+    ('voice: what a skill said without being believed is not kept', 'Core.lua',
+     '            answers[i], askedOf[i], probe.claim = answer, asked, claim\n',
+     '            answers[i], askedOf[i] = answer, asked\n'),
+    ('voice: what a skill said of one enemy is taken to be said of the next', 'Core.lua',
+     '            answers[i], askedOf[i], probe.claim = answer, asked, claim\n',
+     '            answers[i], askedOf[i], probe.claim = answer, asked, claim or probe.claim\n'),
+    ('voice: a skill that reaches an enemy from some way off is no witness of how far off it is', 'Core.lua',
+     '                    atLeast = max(atLeast, probe.least)\n',
+     ''),
+    ('voice: a longer range that does not reach an enemy is no witness', 'Core.lua',
+     '                    if probe.least == 0 and not probe.near then\n                        beyond = max(beyond, probe.most)\n                    end\n',
+     ''),
+    ('voice: trading distance is a witness against a skill', 'Core.lua',
+     '                    if probe.least == 0 and not probe.near then\n                        beyond = max(beyond, probe.most)\n                    end\n',
+     '                    if probe.least == 0 then\n                        beyond = max(beyond, probe.most)\n                    end\n'),
+    ('voice: an enemy too close for a skill is taken to be beyond it', 'Core.lua',
+     '                    if probe.least == 0 and not probe.near then\n                        beyond = max(beyond, probe.most)\n                    end\n',
+     '                    if not probe.near then\n                        beyond = max(beyond, probe.most)\n                    end\n'),
+    ('voice: an enemy just where a range begins is beyond one that ends there', 'Core.lua',
+     '            if probes[i].claim and (atLeast > probes[i].most or beyond >= probes[i].most) then\n',
+     '            if probes[i].claim and (atLeast >= probes[i].most or beyond >= probes[i].most) then\n'),
+    ('voice: an enemy beyond a range is not beyond one that ends where it does', 'Core.lua',
+     '            if probes[i].claim and (atLeast > probes[i].most or beyond >= probes[i].most) then\n',
+     '            if probes[i].claim and (atLeast > probes[i].most or beyond > probes[i].most) then\n'),
+    ('voice: a skill is given away with nothing that says otherwise', 'Core.lua',
+     '            if probes[i].claim and (atLeast > probes[i].most or beyond >= probes[i].most) then\n',
+     '            if probes[i].claim then\n'),
+    ('voice: one enemy is enough to give a skill away', 'Core.lua',
+     '                elseif first and first ~= key then\n',
+     '                elseif first then\n'),
+    ('voice: a skill that has said no of somebody is given away by a second enemy', 'Core.lua',
+     '                elseif first and first ~= key then\n',
+     '                elseif first ~= key then\n'),
+    ('voice: the first enemy a skill was wrong about is not kept', 'Core.lua',
+     '                if first == nil then\n                    liars[yea.id] = key\n',
+     '                if first == nil then\n                    first = key\n'),
+    ('voice: a skill that is given away is asked again', 'Core.lua',
+     '                    liars[yea.id] = true\n                    probesAt = nil\n',
+     '                    probesAt = nil\n'),
+    ('voice: the skills to ask are not listed again once one is given away', 'Core.lua',
+     '                    liars[yea.id] = true\n                    probesAt = nil\n',
+     '                    liars[yea.id] = true\n'),
+    ('voice: nothing is noted when a skill is given away', 'Core.lua',
+     '                    Keep(report.notes, format("%s %s said two enemies were within its range that your other skills "\n                        .. "put beyond it, and never that one was out of range: not asked again", Stamp(ns.Now()),\n                        yea.name))\n',
+     ''),
+    ('voice: a skill that was wrong about one enemy is not asked again', 'Core.lua',
+     ' and liars[info.id] ~= true\n',
+     ' and not liars[info.id]\n'),
+    ('voice: a skill that is given away is listed all the same', 'Core.lua',
+     ' and liars[info.id] ~= true\n',
+     '\n'),
 ]
 
 

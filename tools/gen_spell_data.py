@@ -118,7 +118,7 @@ WORKINGS_AURAS = {
 
 CLASS_SKILLS = 7  # SkillLine.CategoryID of the class skill lines
 
-# Skills whose answer is certain from play (Sloan's saved files, 2026-11-26 to
+# Skills whose answer is certain from play (its player's saved files, 2026-11-26 to
 # 2026-12-09) or plainly from what the skill is. Name -> the letter it must
 # get, or None for one that must be left out. Checked against every rank
 # found under that name.

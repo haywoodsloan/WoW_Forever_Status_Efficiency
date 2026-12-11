@@ -2050,7 +2050,7 @@ test("reports: other players' effects do not earn a skill that leaves nothing an
 end)
 
 test("reports: while your group fights, a skill that lands the moment it is used is judged by that moment", function()
-    -- Sloan, 2026-12-09, of the rule above: "Surely we can do better than
+    -- The addon's player, 2026-12-09, of the rule above: "Surely we can do better than
     -- this?" An effect of yours shows on the enemy in the very frame your
     -- cast is announced, for every skill used at arm's length and for a
     -- spell that does not fly. The others' effects fall in that one frame
@@ -16431,7 +16431,7 @@ end)
 
 test("reach: a roar has no icon while its only enemy is beyond your paws, though a spell of thirty yards reaches "
     .. "it (0.5.39)", function()
-    -- Sloan's bear: Maul says whether an enemy is within reach of your paws, Hex (in Moonfire's place) whether it
+    -- A druid in bear form: Maul says whether an enemy is within reach of your paws, Hex (in Moonfire's place) whether it
     -- is within thirty yards. An enemy between the two could be anywhere from five to thirty yards off.
     local w, ns = Warband({ bar = { DEMO, MAUL, HEX } })
     local boar = Foe(w, "Boar", 3)
@@ -16977,7 +16977,7 @@ end)
 
 test("reach: an enemy that only a skill of eight to twenty-five yards reaches is left out of a shout that reaches "
     .. "ten (0.5.45)", function()
-    -- Seen on Sloan's bear (2026-12-10): the game calls Maul within range of
+    -- Seen on a druid in bear form (2026-12-10): the game calls Maul within range of
     -- every enemy but your target, so nothing of five yards is ever believed
     -- of the others, while Feral Charge does tell them apart. An enemy it
     -- reaches is eight to twenty-five yards off. Here Rend answers as Maul
@@ -17048,7 +17048,7 @@ end)
 
 test("reach: a cast with its only enemy left out as too far, though that is not proven, is not held against the "
     .. "skill (0.5.45)", function()
-    -- Sloan's bear again: Maul cannot reach the boar and Hex can, so it is
+    -- The bear again: Maul cannot reach the boar and Hex can, so it is
     -- five to thirty yards off, and a shout that reaches ten has no icon.
     -- Used all the same it leaves nothing there, which says nothing of the
     -- shout. It has only the list of well known area debuffs to speak for
@@ -17891,6 +17891,376 @@ test("near: a cast that goes past an enemy within trading distance does not put 
     eq(report.reach.passed, 1, "of an enemy within reach, silence is a miss the game did not name")
     eq(w:icon("ActionButton1"), "partial", "the mage counts, and has nothing")
     Clean(w)
+end)
+
+--------------------------------------------------------------------------------
+-- Which skill speaks for a range
+--
+-- Several skills on the bars can have the same range, and the game does not
+-- answer alike for all of them: seen on a druid in bear form, Maul said
+-- "within range" of every enemy but the target through the action bar and
+-- through the skill itself, while Bash and Swipe on the same bars told those
+-- enemies apart.
+--------------------------------------------------------------------------------
+
+--- A bear's bars as the game answers for them, with more on them: the roar,
+--- then the skill that says yes of every enemy but your target (Maul; here
+--- Rend, see Unheeded), one of the same range that tells enemies apart (Bash
+--- or Swipe; here Mortal Strike) and one that only reaches from some way off
+--- (Feral Charge; here Charge). The game has no question about trading
+--- distance unless `interact` says so.
+local function Paws(options)
+    options = options or {}
+    options.bar = options.bar or { DEMO, REND, MORTAL, CHARGE }
+    if options.interact == nil then
+        options.interact = "none"
+    end
+    local w, ns = Bear(options)
+    w.spells[MORTAL].melee = true
+    return w, ns
+end
+
+--- Whether a skill is among those asked about its range.
+local function Asks(ns, range, skill)
+    local ranges = ns.ReachProbe()
+    for i = 1, #ranges do
+        if ranges[i].name == range then
+            for c = 1, #ranges[i] do
+                if ranges[i][c].info.name == skill then
+                    return c
+                end
+            end
+        end
+    end
+    return nil
+end
+
+test("voice: a skill that says yes of every enemy is not asked again, and the next one of its range speaks for it",
+    function()
+    local w, ns = Paws()
+    local bandit = Unheeded(w, "Bandit", 20)
+    local archer = Unheeded(w, "Bandit Archer", 30)
+    w:enterCombat()
+    w:advance(0.5)
+    local report = ns.db.report
+    eq(Believed(ns, "8-25"), true, "Charge reaches the bandit and not the archer")
+    eq(Believed(ns, "0-5"), false, "Rend says yes of both, as it does of everybody")
+    eq(Asks(ns, "0-5", "Rend"), 1, "Rend said yes of the bandit, which Charge puts at least eight yards off: once")
+    eq(w:icon("ActionButton1"), "check", "the archer counts: nothing tells of it")
+    eq(report.reach.left["Demoralizing Shout"], 1, "the bandit is where Charge gets to")
+
+    -- A second enemy where Charge gets to, and Rend says yes of that one too.
+    local mage = Unheeded(w, "Bandit Mage", 22)
+    w:advance(0.5)
+    eq(Asks(ns, "0-5", "Rend"), nil, "not asked again")
+    eq(Asks(ns, "0-5", "Mortal Strike"), 1, "Mortal Strike is")
+    check(Last(report.reach.notes):find("Rend said two enemies were within its range that your other skills put "
+        .. "beyond it, and never that one was out of range: not asked again", 1, true), Last(report.reach.notes))
+    eq(Believed(ns, "0-5"), false, "Mortal Strike says no of all three, which proves nothing yet")
+    eq(w:icon("ActionButton1"), "check", "the archer still counts")
+
+    -- The bandit comes up to you: Mortal Strike says yes of it and no of the others.
+    bandit.distance = 3
+    w:advance(0.5)
+    eq(Believed(ns, "0-5"), true)
+    eq(ns.db.told[MORTAL], BUILD, "kept for this version of the game")
+    eq(ns.db.told[REND], nil)
+    eq(w:icon("ActionButton1"), "check", "the bandit is within reach")
+    bandit.distance = 20
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "nobody the shout could hit, the archer thirty yards off included: no icon")
+    Clean(w)
+
+    -- The next session asks Mortal Strike first, and believes it from its first answer.
+    local w2, ns2 = Paws({ saved = w.env.StatusEfficiencyDB })
+    Unheeded(w2, "Bandit Archer", 30)
+    w2:enterCombat()
+    w2:advance(0.5)
+    eq(Asks(ns2, "0-5", "Mortal Strike"), 1, "before Rend, which stands before it on the bars")
+    eq(Asks(ns2, "0-5", "Rend"), 2)
+    eq(Believed(ns2, "0-5"), true)
+    eq(w2:icon("ActionButton1"), nil, "out of reach from the start")
+    Clean(w2)
+end)
+
+--- True when the saved report holds a line about a skill that is not asked again.
+local function Dropped(report)
+    for _, note in ipairs(report.reach.notes) do
+        if note:find("not asked again", 1, true) then
+            return note
+        end
+    end
+    return nil
+end
+
+test("voice: one enemy alone does not give such a skill away, however often it is asked about", function()
+    local w, ns = Paws()
+    local bandit = Unheeded(w, "Bandit", 20)
+    Unheeded(w, "Bandit Archer", 30)
+    -- Two more next to you: too close for Charge, which says no of them as
+    -- it does of the archer. That puts neither beyond Rend's five yards.
+    Unheeded(w, "Wolf", 3)
+    Unheeded(w, "Boar", 4)
+    w:enterCombat()
+    w:advance(5)
+    local report = ns.db.report
+    eq(Believed(ns, "8-25"), true)
+    eq(Asks(ns, "0-5", "Rend"), 1, "the bandit, time and again: one enemy")
+    eq(Dropped(report), nil)
+
+    -- Your target is no witness either: of your target every skill answers rightly.
+    local mage = Unheeded(w, "Bandit Mage", 22)
+    w:target(mage)
+    w:advance(0.5)
+    eq(Asks(ns, "0-5", "Rend"), 1, "Rend says no of the mage, which is your target")
+    eq(report.reach.ranges["0-5"].target.no > 0, true)
+    w:target(bandit)
+    w:advance(0.5)
+    eq(Asks(ns, "0-5", "Rend"), nil, "and yes of it once it is not: the second enemy")
+    check(Dropped(report), "noted")
+    Clean(w)
+end)
+
+test("voice: a skill that has said no of an enemy other than your target does not say yes of everybody", function()
+    -- Rend answers rightly here. Two enemies far off: it says no of both,
+    -- which proves nothing by itself, and Charge tells them apart.
+    local w, ns = Paws()
+    local bandit = Foe(w, "Bandit", 20)
+    local archer = Foe(w, "Bandit Archer", 30)
+    w:enterCombat()
+    w:advance(0.5)
+    local report = ns.db.report
+    eq(Believed(ns, "8-25"), true)
+    eq(Believed(ns, "0-5"), false, "every answer was a no")
+    -- They are gone from sight, and Rend says yes of two others that Charge
+    -- reaches (creatures so large, say, that your arm gets to them from
+    -- where a charge starts).
+    w:hidePlate(bandit)
+    w:hidePlate(archer)
+    Unheeded(w, "Ogre", 12)
+    Unheeded(w, "Giant", 14)
+    w:advance(0.5)
+    eq(report.reach.ranges["0-5"].others.yes > 1, true)
+    eq(Believed(ns, "0-5"), false, "every answer was a yes")
+    eq(Asks(ns, "0-5", "Rend"), 1, "still asked")
+    eq(Dropped(report), nil)
+    Clean(w)
+
+    -- And one that said yes of an enemy beyond its range first, and no of
+    -- another after: the first is forgotten.
+    local w2, ns2 = Paws()
+    local first = Unheeded(w2, "Bandit", 20)
+    local scout = Unheeded(w2, "Bandit Scout", 40)
+    w2:enterCombat()
+    w2:advance(0.5)
+    local report2 = ns2.db.report
+    eq(Believed(ns2, "8-25"), true, "Charge reaches the bandit and not the scout")
+    eq(report2.reach.ranges["0-5"].others.no, 0, "Rend has said yes of the bandit, and never no")
+    w2:hidePlate(first)
+    w2:hidePlate(scout)
+    local far = Foe(w2, "Bandit Archer", 30)
+    w2:setRange(2, nil, far.plate) -- (the nameplate the bandit had: of the archer Rend answers rightly)
+    w2:advance(0.5)
+    eq(report2.reach.ranges["0-5"].others.no > 0, true, "now it said no of the archer, the only enemy in sight")
+    eq(Believed(ns2, "0-5"), false)
+    w2:hidePlate(far)
+    w2:showPlate(first)
+    w2:setRange(2, true, first.plate)
+    Unheeded(w2, "Bandit Mage", 22)
+    w2:advance(0.5)
+    eq(Believed(ns2, "0-5"), false, "every answer was a yes again")
+    eq(Asks(ns2, "0-5", "Rend"), 1, "it does not say yes of everybody: asked as before")
+    eq(Dropped(report2), nil)
+    Clean(w2)
+end)
+
+test("voice: a longer range that does not reach an enemy gives such a skill away as well", function()
+    -- No charge on these bars: Intimidating Shout reaches ten yards.
+    local w, ns = Paws({ bar = { DEMO, REND, MORTAL, INTIMIDATE } })
+    Unheeded(w, "Wolf", 8)
+    Unheeded(w, "Bandit", 20)
+    w:enterCombat()
+    w:advance(0.5)
+    local report = ns.db.report
+    eq(Believed(ns, "0-10"), true, "the shout reaches the wolf and not the bandit")
+    eq(Asks(ns, "0-5", "Rend"), 1, "the bandit is one enemy, and of the wolf nothing says that Rend is wrong")
+    Unheeded(w, "Bandit Mage", 22)
+    w:advance(0.5)
+    eq(Asks(ns, "0-5", "Rend"), nil, "more than ten yards off, both, and within five by Rend")
+    eq(Asks(ns, "0-5", "Mortal Strike"), 1)
+    check(Dropped(report), "noted")
+    eq(Believed(ns, "0-5"), false, "Mortal Strike says no of all three")
+    eq(w:icon("ActionButton1"), "check", "the wolf is within the shout's ten yards")
+    Clean(w)
+end)
+
+test("voice: whether an enemy is within trading distance is no witness against a skill", function()
+    -- The game answers the question here, and Rend says yes of everybody.
+    -- A creature so large that your arm gets to it stands out of trading
+    -- distance too, so that says nothing against Rend.
+    local w, ns = Paws({ bar = { DEMO, REND, MORTAL }, interact = false })
+    local wolf = Unheeded(w, "Wolf", 3)
+    Unheeded(w, "Bandit", 20)
+    Unheeded(w, "Bandit Mage", 22)
+    w:enterCombat()
+    w:advance(3)
+    local report = ns.db.report
+    eq(report.reach.proven.near, true)
+    eq(Asks(ns, "0-5", "Rend"), 1, "still asked")
+    eq(Dropped(report), nil)
+    eq(w:icon("ActionButton1"), "check", "the wolf is within reach")
+    wolf.distance = 20
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "and with nobody within trading distance the shout has no icon")
+    Clean(w)
+end)
+
+test("voice: a skill that told enemies apart on another version of the game is asked in its place on the bars",
+    function()
+    local w, ns = Paws()
+    Unheeded(w, "Bandit", 3)
+    Unheeded(w, "Bandit Mage", 20)
+    Unheeded(w, "Bandit Archer", 22)
+    w:enterCombat()
+    w:advance(1)
+    eq(Asks(ns, "0-5", "Rend"), nil)
+    eq(ns.db.told[MORTAL], BUILD, "it said yes of the bandit and no of the others")
+    Clean(w)
+
+    local w2, ns2 = Paws({ saved = w.env.StatusEfficiencyDB, clientBuild = "70999" })
+    Unheeded(w2, "Bandit Archer", 30)
+    w2:enterCombat()
+    w2:advance(0.5)
+    eq(Asks(ns2, "0-5", "Rend"), 1, "as the bars have them")
+    eq(Asks(ns2, "0-5", "Mortal Strike"), 2)
+    eq(Believed(ns2, "0-5"), false)
+    eq(w2:icon("ActionButton1"), "check", "the archer counts, as nothing is believed of it")
+    Clean(w2)
+end)
+
+test("voice: what a skill says of your target never gives it away", function()
+    -- Maul here is a skill the game calls neither an attack nor a help, and
+    -- it has only ever been given one answer, so it is not believed of
+    -- anybody yet. It says yes of your target, twenty yards off, where
+    -- Charge gets to.
+    local w, ns = Paws({ bar = { DEMO, MAUL, CHARGE } })
+    local wolf = Foe(w, "Wolf", 20)
+    local bandit = Foe(w, "Bandit", 22)
+    w:setRange(2, true)
+    w:setRange(2, true, wolf.plate)
+    w:setRange(2, true, bandit.plate)
+    w:target(wolf)
+    w:enterCombat()
+    w:advance(0.5)
+    w:target(bandit)
+    w:advance(0.5)
+    local report = ns.db.report
+    check(report.reach.ranges["0-5"].target.yes > 1, "it said yes of both while each was your target")
+    eq(report.reach.ranges["0-5"].target.no + report.reach.ranges["0-5"].others.no, 0, "and never no")
+    eq(report.reach.ranges["8-25"].target.yes > 1, true, "Charge said yes of both as well")
+    eq(Believed(ns, "8-25"), false, "which proves nothing of anybody but your target")
+    check(Asks(ns, "0-5", "Maul"), "still asked")
+    eq(Dropped(report), nil)
+    Clean(w)
+end)
+
+test("voice: the question about trading distance is no skill to give away", function()
+    -- Two enemies that Intimidating Shout puts more than ten yards off, and
+    -- the game says of both that they stand within trading distance
+    -- (creatures whose middle is nearer than their side, say). The
+    -- question is not believed yet, having only ever said yes.
+    local w, ns = Paws({ bar = { DEMO, INTIMIDATE }, interact = false })
+    Foe(w, "Wolf", 8)
+    Foe(w, "Bandit", 20).girth = -15
+    Foe(w, "Bandit Mage", 22).girth = -15
+    w:enterCombat()
+    w:advance(3)
+    local report = ns.db.report
+    eq(Believed(ns, "0-10"), true)
+    eq(Believed(ns, "near"), false)
+    eq(report.reach.ranges.near.others.yes > 2, true)
+    eq(report.reach.ranges.near.others.no, 0)
+    eq(Dropped(report), nil, "nothing is noted of it")
+    eq(Believed(ns, "near"), false, "and it is asked as before")
+    Clean(w)
+end)
+
+--- Gives a skill on the bars another range, and has the addon read its bars again.
+local function Ranged(w, spell, least, most)
+    w.spells[spell].minRange, w.spells[spell].range = least, most
+    w:fire("SPELLS_CHANGED")
+    w:advance(0.6)
+end
+
+test("voice: an enemy just where one skill's range ends and another's begins is within both", function()
+    -- A dart that reaches eight yards, and Charge, which starts there. The
+    -- dart says yes of everybody. Of two enemies eight yards off Charge
+    -- says yes as well, and nothing is wrong with that.
+    local w, ns = Paws({ bar = { DEMO, DART, CHARGE } })
+    Ranged(w, DART, nil, 8)
+    eq(Believed(ns, "0-8"), false, "the dart's range is asked about")
+    Unheeded(w, "Bandit", 8)
+    Unheeded(w, "Bandit Mage", 8)
+    Unheeded(w, "Bandit Archer", 30)
+    w:enterCombat()
+    w:advance(3)
+    local report = ns.db.report
+    eq(Believed(ns, "8-25"), true)
+    eq(Asks(ns, "0-8", "Throwing Dart"), 1, "still asked")
+    eq(Dropped(report), nil)
+    Clean(w)
+
+    -- And where a longer range ends is beyond every range that ends there:
+    -- a skill of eight to ten yards that says yes of two enemies which
+    -- Intimidating Shout, ten yards, does not reach.
+    local w2, ns2 = Paws({ bar = { DEMO, CHARGE, INTIMIDATE } })
+    Ranged(w2, CHARGE, 8, 10)
+    eq(Believed(ns2, "8-10"), false)
+    Unheeded(w2, "Wolf", 9)
+    Unheeded(w2, "Bandit", 20)
+    w2:enterCombat()
+    w2:advance(0.5)
+    eq(Believed(ns2, "0-10"), true)
+    eq(Asks(ns2, "8-10", "Charge"), 1, "one enemy so far")
+    Unheeded(w2, "Bandit Mage", 22)
+    w2:advance(0.5)
+    eq(Asks(ns2, "8-10", "Charge"), nil, "not asked again")
+    check(Dropped(ns2.db.report), "noted")
+    Clean(w2)
+end)
+
+test("voice: a skill that has told enemies apart is asked before one that has only answered, wherever they are "
+    .. "on the bars", function()
+    -- Rend told two enemies apart in an earlier session.
+    local w = Paws({ bar = { DEMO, REND } })
+    Foe(w, "Bandit", 3)
+    Foe(w, "Bandit Mage", 20)
+    w:enterCombat()
+    w:advance(0.5)
+    local told = w.env.StatusEfficiencyDB.told
+    eq(told[REND], BUILD)
+    Clean(w)
+
+    -- Mortal Strike answers first in the next one, with Rend not on the
+    -- bars. Then Rend is put on a button after it, or before it.
+    for _, slot in ipairs({ 4, 2 }) do
+        local saved = Seasoned()
+        saved.told = { [REND] = told[REND] }
+        local w2, ns2 = Paws({ bar = { DEMO, HEX, MORTAL, HEX }, saved = saved })
+        Foe(w2, "Bandit", 30)
+        w2:enterCombat()
+        w2:advance(0.6)
+        eq(Asks(ns2, "0-5", "Mortal Strike"), 1, "it answers, and is asked first from now on")
+        eq(Believed(ns2, "0-5"), false)
+        w2:addButton("ActionButton" .. slot, slot, REND)
+        w2:fire("ACTIONBAR_SLOT_CHANGED", slot)
+        w2:advance(0.6)
+        eq(Asks(ns2, "0-5", "Rend"), 1, "Rend on button " .. slot .. " comes first")
+        eq(Asks(ns2, "0-5", "Mortal Strike"), 2, "and Mortal Strike after it")
+        eq(Believed(ns2, "0-5"), true, "believed from its first answer")
+        eq(w2:icon("ActionButton1"), nil, "the bandit is out of the shout's reach")
+        Clean(w2)
+    end
 end)
 
 --------------------------------------------------------------------------------
@@ -25151,7 +25521,7 @@ test("data: an area debuff that is thrown further than it spreads is not taken t
     Clean(w)
 end)
 
-test("data: Data.lua, made from WoW Forever's own spell tables, knows the skills on Sloan's bars", function()
+test("data: Data.lua, made from WoW Forever's own spell tables, knows the skills seen on a warrior's and a druid's bars", function()
     -- What the game's tables say of the skills seen on a warrior's and a
     -- druid's bars (2026-11-26 to 2026-12-09), and what play showed of them.
     local w = World({ spellData = "real" })
