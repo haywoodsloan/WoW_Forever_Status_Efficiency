@@ -2772,8 +2772,10 @@ do
     --- reach covers at least half of what is left open: 5 to 10 yards off is
     --- within 8 yards, 5 to 30 yards off is not within 10, and more than 5
     --- yards off is within nothing. Where none of them that reaches no
-    --- further than the skill says anything of it, it is true: it counts as
-    --- it always did.
+    --- further than the skill says anything of it, and nothing puts it any
+    --- way off, it is true: it counts as it always did. (Since 0.5.45 one
+    --- that a skill with a shortest range reaches is some way off: 8 to 25
+    --- yards off is not within 10, whatever else is silent about it.)
     function Reach.Within(unit, key, reach)
         local lo = FarAtLeast(unit, key)
         local hi = reachHi[key] or math.huge
@@ -2787,8 +2789,8 @@ do
             return false
         end
         local tell = reachTell[key]
-        if not tell or tell > reach then
-            return true -- nothing that reaches no further has spoken of it
+        if lo == 0 and (not tell or tell > reach) then
+            return true -- nothing that reaches no further has spoken of it, and nothing puts it any way off
         end
         return reach * 2 >= lo + hi
     end
@@ -3739,7 +3741,10 @@ local function Snapshot(info, area, now, late, kind)
     local calm = not ns.AurasSecret()
     -- An enemy that stands further off than an area spell reaches is marked
     -- for it (`far`, with how far off it is at the least): nothing is to be
-    -- expected of the cast there.
+    -- expected of the cast there. So is one that the ranges of your skills
+    -- do not put within its reach, short of proving it out of reach (`away`:
+    -- see Reach.Within). The icon leaves that one out, and what the cast
+    -- does not do there is not held against the spell either.
     local reach = area and kind ~= "buff" and Spells:Reach(info) or nil
     if reach then
         Reach.Ask()
@@ -3774,6 +3779,7 @@ local function Snapshot(info, area, now, late, kind)
             passed = reach and Reach.Passed(unit, key, reach) or nil,
             near = reach and Reach.Near(unit, key, reach) or nil,
             spared = ImmuneTo(key, name, now) or nil,
+            away = reach and not Reach.Within(unit, key, reach) or nil,
         }, unit)
     end
     if area then
@@ -3792,6 +3798,7 @@ local function Snapshot(info, area, now, late, kind)
                         passed = reach and Reach.Passed(token, key, reach) or nil,
                         near = reach and Reach.Near(token, key, reach) or nil,
                         spared = ImmuneTo(key, name, now) or nil,
+                        away = reach and not Reach.Within(token, key, reach) or nil,
                     }, token)
                 end
             end
@@ -3812,6 +3819,7 @@ local function Snapshot(info, area, now, late, kind)
                         passed = reach and Reach.Passed(token, key, reach) or nil,
                         near = reach and Reach.Near(token, key, reach) or nil,
                         spared = ImmuneTo(key, name, now) or nil,
+                        away = reach and not Reach.Within(token, key, reach) or nil,
                     }, token)
                 end
             end

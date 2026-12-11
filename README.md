@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.44 is an early draft. It loads and draws its icons in the real
+Version 0.5.45 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.44."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.45."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -543,6 +543,15 @@ tooltip shows the one you have. A stack count the game gives while you play
 wins over the data's, and so does the reach the tooltip gives. `/se list` and
 the Skills tab say when a skill has its icon, or has none, because of the
 data, and the **Lasts** box says when its length came from there.
+
+How far an area effect reaches is measured in the tables from where the
+effect starts. For a shout, a stomp or a clap that is you. For a skill that is
+thrown or cast at an enemy further off than it spreads (a rogue's Distract:
+thrown 30 yards, spreading 10) it is the place where it lands, which says
+nothing of how near to you an enemy has to be. So since 0.5.45 the data's
+figure is only taken as a reach around you for a skill with no range of its
+own, or none longer than that figure. Any other leaves no enemy out, like a
+skill whose reach is not known.
 
 What the data cannot say for sure is left out, and such a skill is judged in
 play as before: a skill whose effect the game's server works out by itself,
@@ -1033,6 +1042,13 @@ counts. An enemy that no skill reaching as short a distance as the skill
 itself has said anything about counts as it always did: on bars whose
 shortest range is 30 yards, nothing tells whether an enemy is within 10.
 
+Since 0.5.45 that only holds while nothing puts the enemy any way off. A skill
+that cannot be used up close says more than how far it gets: Charge and Feral
+Charge reach from 8 to 25 yards, so an enemy they reach is at least 8 yards
+off. A roar of 10 yards covers 2 of the 17 yards that leaves open, so the
+enemy is left out, whatever else is silent about it. When it comes nearer
+than 8 yards the charge no longer reaches it, and it counts again.
+
 The price is that an enemy just beyond melee range and well inside the
 skill's reach (6 yards off, for a roar of 10) is left out when nothing on the
 bars tells it apart from one 25 yards off. That seldom lasts: an enemy so near
@@ -1074,7 +1090,12 @@ Three things could make such a proof wrong, and each is watched for:
   it was right.
 
 A cast with an enemy out of reach is not expected to show on that enemy, and
-that it does not is never held against the skill. The record's `reach` part
+that it does not is never held against the skill. Since 0.5.45 the same goes
+for an enemy that is left out without proof (5 to 30 yards off, for a roar of
+10). Before, a roar used while its icon was hidden for want of anybody near
+was counted as a roar that left nothing, and three of those in a row cost it
+its icon. Such a cast is not taken to land on that enemy either. Its line in
+the record says "out of reach" of both. The record's `reach` part
 says what your game answered (see
 [Checking it against your client](#checking-it-against-your-client)).
 
@@ -1100,6 +1121,13 @@ only enemy without it stands out of its reach. To find that skill, the notes
 now keep what each of the first four skills of a range says of enemies other
 than your target, asked in both ways the game offers: of the button on the
 action bar, and of the skill itself.
+
+The notes of the evening of 2026-12-09 show one skill on a bear's bars that
+does tell them apart. Feral Charge said "out of range" of enemies other than
+the target 211 times and "within range" 18 times. It reaches from 8 to 25
+yards, so since 0.5.45 an enemy it reaches is left out of a roar of 10 yards
+(see above). Of an enemy it does not reach it tells nothing, too near or too
+far: that one counts as before.
 
 **What a cast of the skill itself tells (since 0.5.34).** The ranges of your
 skills only tell apart the distances they happen to have. A druid in bear

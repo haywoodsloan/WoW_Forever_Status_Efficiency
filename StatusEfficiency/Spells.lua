@@ -11,8 +11,11 @@
 --   1. You said so with /se track, /se buff or /se debuff (or said the opposite
 --      with /se ignore).
 --   2. The addon has seen an effect of yours carrying the spell's own name: a
---      debuff on an enemy, or a buff on you. That also settles which of the two
---      the spell leaves, whatever it can be cast on.
+--      debuff on an enemy, or a buff on you. Where the game's own data does
+--      not know the spell, that also settles which of the two it leaves,
+--      whatever it can be cast on. Where the data does know it, the data
+--      says where its effect goes (see KindOf), and an effect of the other
+--      sort seen under the spell's name does not change that.
 --   3. The game's own data says it leaves an effect, and where. Where that data
 --      says the spell leaves nothing at all, nothing below can give it an icon:
 --      what other players' effects do while you cast it is no evidence.
@@ -1159,7 +1162,9 @@ end
 -- far that is comes from the skill's description where it says ("all
 -- enemies within 10 yards"), else from the game's own data, and from the list
 -- of well known area debuffs for one of those. For any other skill it is not
--- known, and no enemy is ever left out of its count.
+-- known, and no enemy is ever left out of its count. Nor for one that is
+-- thrown further than the data says it spreads (since 0.5.45): that figure
+-- is measured from where the skill lands, not from where you stand.
 --
 -- That figure can be too small: a talent, another version of the game. A
 -- cast that shows on an enemy taken to be out of reach says so. One such
@@ -1178,6 +1183,13 @@ function Spells:Reach(info)
     if not reach then
         local data = self:Data(info)
         reach = data and data.area and data.reach
+        if reach and type(info.range) == "number" and info.range > reach then
+            -- Thrown, or cast at an enemy, further than its effect spreads:
+            -- the data's figure is then how far it spreads around the place
+            -- it lands, and says nothing of how near to you an enemy has to
+            -- be. A shout or a stomp has no range of its own.
+            reach = nil
+        end
     end
     if not reach then
         IsSeed(info.name)

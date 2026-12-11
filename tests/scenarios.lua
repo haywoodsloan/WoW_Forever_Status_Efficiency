@@ -16643,6 +16643,9 @@ test("reach: a game that answers about your target whoever it is asked about lea
     w:advance(0.5)
     eq(w:icon("ActionButton1"), "partial", "the mage is counted: nothing is known of how far off it is")
     eq(next(ns.db.report.reach.proven), nil, "every enemy got the same answers")
+    local said = ns.db.report.reach.ranges["0-5"].said["Rend"]
+    check(said.bar.yes > 0, "the notes put the action bar's answer down to the action bar on this client too (0.5.45)")
+    eq(said.bar.silent, 0)
     w:slash("debug")
     local debug = w:drain()
     check(debug:find("Enemies out of reach: told by skills that reach 0 to 5 yards (believed of your target only so "
@@ -16962,6 +16965,326 @@ test("reach: the notes keep what each skill of a range says of enemies other tha
     eq(said["Sunder Armor"], nil, "four skills of a range are enough")
     eq(ns.db.report.reach.ranges["0-5"].skills["Mortal Strike"], nil, "the icons go by Rend, as before")
     check(bandit ~= nil)
+    Clean(w)
+end)
+
+test("reach: an enemy that only a skill of eight to twenty-five yards reaches is left out of a shout that reaches "
+    .. "ten (0.5.45)", function()
+    -- Seen on Sloan's bear (2026-12-10): the game calls Maul within range of
+    -- every enemy but your target, so nothing of five yards is ever believed
+    -- of the others, while Feral Charge does tell them apart. An enemy it
+    -- reaches is eight to twenty-five yards off. Here Rend answers as Maul
+    -- did, and Charge is the skill that tells.
+    local w, ns = Warband({ bar = { DEMO, REND, CHARGE } })
+    local bandit = Foe(w, "Bandit", 3)
+    local wolf = Foe(w, "Wolf", 3)
+    local mage = Foe(w, "Bandit Mage", 20)
+    for _, mob in ipairs({ bandit, wolf, mage }) do
+        w:setRange(2, true, mob.plate)
+    end
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    local report = ns.db.report
+    eq(report.reach.proven["0-5"], nil, "Rend never says no of an enemy that is not your target")
+    eq(report.reach.proven["8-25"], true, "Charge is too close to the wolf and reaches the mage, at once")
+    eq(report.reach.left["Demoralizing Shout"], 1, "the mage is more likely beyond ten yards than within them")
+    eq(w:icon("ActionButton1"), "check", "the bandit and the wolf could do with it")
+    w:cast(DEMO)
+    w:advance(3)
+    eq(#bandit.auras, 1)
+    eq(#wolf.auras, 1)
+    eq(#mage.auras, 0, "twenty yards off: the shout does not get there")
+    eq(w:icon("ActionButton1"), "cross", "both it could reach have it: the mage is no reason for the half circle")
+
+    -- The mage walks up. Charge no longer reaches it, and that alone says
+    -- nothing of where it stands: it counts as it always did.
+    mage.distance = 4
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "partial", "nothing believed says how far off the mage is, and it lacks the shout")
+    eq(report.reach.left["Demoralizing Shout"], 1)
+
+    -- And off again, to where Charge reaches it.
+    mage.distance = 15
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross")
+    eq(report.reach.left["Demoralizing Shout"], 2)
+    Clean(w)
+end)
+
+test("reach: a skill that reaches twenty yards counts an enemy that is eight to twenty-five yards off (0.5.45)",
+    function()
+    -- The other half of the rule: what is left open is covered for the most
+    -- part by a skill that reaches this far.
+    local w, ns = Warband({ bar = { DEMO, REND, CHARGE } })
+    w.spells[DEMO].effect.radius = 20
+    w.spells[DEMO].description = "Reduces the melee attack power of all enemies within 20 yards by 86 for 45 sec."
+    w:fire("SPELLS_CHANGED") -- the description is read again
+    w:advance(0.5)
+    local bandit = Foe(w, "Bandit", 3)
+    local wolf = Foe(w, "Wolf", 3)
+    local mage = Foe(w, "Bandit Mage", 18)
+    for _, mob in ipairs({ bandit, wolf, mage }) do
+        w:setRange(2, true, mob.plate)
+    end
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(ns.Spells:Reach(ns.Spells:Get(DEMO, ns.Now())), 20)
+    eq(ns.db.report.reach.proven["8-25"], true)
+    eq(ns.db.report.reach.left["Demoralizing Shout"], nil, "nobody is left out")
+    w:cast(DEMO, { hits = { bandit, wolf } }) -- the mage shrugs it off
+    w:advance(3)
+    eq(w:icon("ActionButton1"), "partial", "the mage counts, and lacks it")
+    Clean(w)
+end)
+
+test("reach: a cast with its only enemy left out as too far, though that is not proven, is not held against the "
+    .. "skill (0.5.45)", function()
+    -- Sloan's bear again: Maul cannot reach the boar and Hex can, so it is
+    -- five to thirty yards off, and a shout that reaches ten has no icon.
+    -- Used all the same it leaves nothing there, which says nothing of the
+    -- shout. It has only the list of well known area debuffs to speak for
+    -- it: three casts that leave nothing would cost it its icon.
+    local w, ns = Warband({ bar = { DEMO, MAUL, HEX }, saved = Proven() })
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    boar.distance = 20
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "nothing puts the boar within ten yards")
+    w:cast(HEX) -- the game is heard to report what changes on the boar
+    w:advance(3)
+    for _ = 1, 4 do
+        w:cast(DEMO)
+        w:advance(3)
+    end
+    local report = ns.db.report
+    check(Last(report.casts):find("Demoralizing Shout (debuff, hidden, waited for a report): out of reach", 1, true),
+        Last(report.casts))
+    eq(report.verdicts["out of reach"], 4)
+    eq(report.verdicts.silent, nil)
+    local learned = ns.db.learned["Demoralizing Shout"]
+    eq(learned and learned.casts or 0, 0, "nothing was learned of it from those casts")
+    boar.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "it still has its icon, and the boar was never taken to carry it")
+    Clean(w)
+end)
+
+test("reach: where casts are taken to land for want of reports, one is not taken to land on an enemy left out as "
+    .. "too far (0.5.45)", function()
+    -- A client that never reports a unit's effects changing: every cast is taken to have landed.
+    local quiet = { doubt = { player = BUILD, target = BUILD, softenemy = BUILD, plate = BUILD } }
+    local w = Warband({ bar = { DEMO, MAUL, HEX }, auraEvents = false, saved = quiet })
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    boar.distance = 20
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(0.5)
+    boar.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "cast with the boar taken to be out of reach: not taken to be on it")
+    boar.distance = 20
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(4) -- and not once the cast has been judged either
+    boar.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "nor when the wait for the cast is over")
+    w:cast(DEMO)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "cross", "cast within reach: taken to be on it")
+    w:advance(4)
+    eq(w:icon("ActionButton1"), "cross", "and it stays so")
+    Clean(w)
+end)
+
+test("reach: casts with every enemy left out as too far, your target and the others, are not held against the "
+    .. "skill (0.5.45)", function()
+    local w, ns = Warband({ bar = { DEMO, CHARGE } })
+    local bandit = Foe(w, "Bandit", 3)
+    local wolf = Foe(w, "Wolf", 3)
+    local mage = Foe(w, "Bandit Mage", 20)
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    local report = ns.db.report
+    eq(report.reach.proven["8-25"], true, "Charge is too close to the wolf and reaches the mage, at once")
+    -- The shout shows on all three once: the game is heard to report what
+    -- changes on your target and on the others.
+    mage.distance = 3
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(3)
+    eq(#mage.auras, 1)
+    local learned = ns.db.learned["Demoralizing Shout"]
+    local casts, hits = learned.casts, learned.hits
+    -- They back off to where Charge reaches each of them: eight to
+    -- twenty-five yards, more likely beyond ten than within.
+    bandit.distance, wolf.distance, mage.distance = 15, 15, 15
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "nobody is taken to be within ten yards")
+    for _ = 1, 4 do
+        w:cast(DEMO)
+        w:advance(3)
+    end
+    check(Last(report.casts):find("out of reach x3", 1, true), Last(report.casts))
+    eq(report.verdicts.silent, nil, "the silence of none of them is counted")
+    eq(report.reach.passed, nil, "and none was passed over: the shout showed on nobody")
+    learned = ns.db.learned["Demoralizing Shout"]
+    eq(learned.casts, casts, "nothing was learned of the shout from those casts")
+    eq(learned.hits, hits)
+    Clean(w)
+end)
+
+test("reach: in a group, a cast with its only enemy left out as too far is not held against the skill either "
+    .. "(0.5.45)", function()
+    -- With somebody in your group, a unit's silence is never put down to
+    -- the cast having gone past it: it tells against the skill, or nothing.
+    local w, ns = Warband({ bar = { DEMO, MAUL, HEX }, saved = Proven() })
+    w:addPartyMember("Healer")
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    w:cast(HEX) -- the game is heard to report what changes on the boar
+    w:advance(3)
+    boar.distance = 20
+    w:advance(0.5)
+    for _ = 1, 4 do
+        w:cast(DEMO)
+        w:advance(3)
+    end
+    local report = ns.db.report
+    check(Last(report.casts):find("): out of reach", 1, true), Last(report.casts))
+    eq(report.verdicts["out of reach"], 4)
+    eq(report.verdicts.silent, nil)
+    local learned = ns.db.learned["Demoralizing Shout"]
+    eq(learned and learned.casts or 0, 0, "nothing was learned of it from those casts")
+    Clean(w)
+end)
+
+test("reach: where the game hides nothing, nothing new on an enemy left out as too far is not held against the "
+    .. "skill (0.5.45)", function()
+    local w, ns = Warband({ bar = { DEMO, MAUL, HEX }, saved = Proven(), secrets = false })
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check")
+    boar.distance = 20 -- Maul has now been heard to say yes and no: it is believed
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), nil, "nothing puts the boar within ten yards")
+    for _ = 1, 4 do
+        w:cast(DEMO)
+        w:advance(3)
+    end
+    -- (On this client its effects are counted before and after: nothing was expected among them.)
+    check(Last(ns.db.report.casts):find("Demoralizing Shout (debuff, open, waited for a report): out of reach", 1,
+        true), Last(ns.db.report.casts))
+    local learned = ns.db.learned["Demoralizing Shout"]
+    eq(learned and learned.casts or 0, 0, "nothing was learned of it from those casts")
+    boar.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "it still has its icon")
+    Clean(w)
+end)
+
+test("reach: a skill you asked an icon for is not taken to land on an enemy left out as too far, and its silence "
+    .. "is not counted (0.5.45)", function()
+    local w, ns = Warband({ bar = { DEMO, MAUL, HEX }, saved = Proven() })
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    w:slash("track demoralizing shout")
+    w:cast(HEX) -- the game is heard to report what changes on the boar
+    w:advance(3)
+    -- Judged like any other skill at first. It leaves nothing three times,
+    -- and from then on it is taken to land whatever is seen: you said it
+    -- leaves something.
+    for _ = 1, 3 do
+        w:cast(DEMO, { hits = {} })
+        w:advance(3)
+    end
+    w:cast(DEMO, { hits = {} })
+    w:advance(3)
+    eq(w:icon("ActionButton1"), "cross", "taken to land on the boar next to you, with nothing to see")
+    w:advance(46)
+    eq(w:icon("ActionButton1"), "check")
+    local report = ns.db.report
+    local assumed = report.verdicts.assumed
+    local casts = ns.db.learned["Demoralizing Shout"].casts
+    check(assumed ~= nil and casts ~= nil)
+
+    boar.distance = 20
+    w:advance(0.5)
+    for _ = 1, 2 do
+        w:cast(DEMO, { hits = {} })
+        w:advance(3)
+    end
+    check(Last(report.casts):find("): out of reach", 1, true), Last(report.casts))
+    eq(report.verdicts["out of reach"], 2)
+    eq(report.verdicts.assumed, assumed, "taken to land where nothing shows, but not on an enemy left out as too far")
+    eq(ns.db.learned["Demoralizing Shout"].casts, casts, "nothing was learned of it from those casts")
+    boar.distance = 3
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "check", "the boar was not taken to carry it")
+    Clean(w)
+end)
+
+test("reach: an enemy left out as too far that goes out of sight during the wait is not taken to carry the "
+    .. "effect (0.5.45)", function()
+    local w = Warband({ bar = { DEMO, MAUL, HEX }, saved = Proven() })
+    local boar = Foe(w, "Boar", 3)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    w:cast(HEX) -- the game is heard to report what changes on the boar
+    w:advance(3)
+    boar.distance = 20
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(0.1)
+    w:hidePlate(boar) -- before the cast is judged
+    w:target(nil)
+    w:advance(3)
+    w:showPlate(boar)
+    w:target(boar)
+    boar.distance = 3
+    w:advance(0.5)
+    eq(#boar.auras, 1, "Hex, and no shout")
+    eq(w:icon("ActionButton1"), "check", "the shout never got there, and nobody says it did")
+    Clean(w)
+end)
+
+test("reach: with no nameplates, a cast is not taken to land on an enemy under your mouse that is left out as too "
+    .. "far (0.5.45)", function()
+    local w, ns = Warband({ bar = { DEMO, CHARGE } })
+    local bandit = Foe(w, "Bandit", 3)
+    local wolf = Foe(w, "Wolf", 3)
+    local mage = Foe(w, "Bandit Mage", 20)
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    eq(ns.db.report.reach.proven["8-25"], true)
+    w:setPlates(false) -- a slip of the finger in the middle of the fight
+    w:mouseover(mage)
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(4)
+    eq(#bandit.auras, 1)
+    eq(#wolf.auras, 1)
+    eq(#mage.auras, 0, "twenty yards off: the shout does not get there")
+    eq(w:icon("ActionButton1"), "cross", "the bandit has it, and the mage is left out")
+    mage.distance = 3 -- it walks up: nothing says how near it is now, so it counts
+    w:advance(0.5)
+    eq(w:icon("ActionButton1"), "partial", "the mage was not taken to have it")
     Clean(w)
 end)
 
@@ -23863,6 +24186,35 @@ end
 -- skill is ever cast. Scenarios bring the entries they need (`spellData`).
 local DATA_NOTHING = "It has no icon because the game's spell data says it leaves no buff or debuff behind."
 
+test("data: /se list says once how to give an icon to a skill that has none (0.5.45)", function()
+    local function Listed(...)
+        local w = World({ spellData = { [921] = "N", [922] = "N" } })
+        w:addSpell(921, {
+            name = "Starbolt", harmful = true, range = 30,
+            description = "Hurls a bolt of starlight at the enemy, causing 40 Nature damage.",
+        })
+        w:addSpell(922, { name = "Hollow Strike", harmful = true, description = "Strikes at the enemy's guard." })
+        for i = 1, select("#", ...) do
+            w:addButton("ActionButton" .. i, i, (select(i, ...)))
+        end
+        w:load()
+        local list = Answer(w, "list")
+        Clean(w)
+        return list
+    end
+    local HEAD = SAID .. "The skills on your action bars:\n"
+    local ADD = " an icon anyway, type /se track <skill>, or /se buff <skill> if its effect is a buff on you. The "
+        .. "Skills tab of /se options does the same with clicks."
+    local ONE = "  1 other skill has no icon because the game's spell data says it leaves no buff or debuff behind."
+    local TWO = "  2 other skills have no icon because the game's spell data says they leave no buff or debuff behind."
+    local QUIET = "  1 other skill has no icon because it does not seem to leave a buff or a debuff behind. To give it"
+        .. ADD
+    eq(Listed(921), HEAD .. ONE .. " To give it" .. ADD)
+    eq(Listed(921, 922), HEAD .. TWO .. " To give one of them" .. ADD)
+    eq(Listed(921, HEROIC), HEAD .. ONE .. "\n" .. QUIET, "said once, by the line that comes last")
+    eq(Listed(921, 922, HEROIC), HEAD .. TWO .. "\n" .. QUIET)
+end)
+
 test("data: a skill the game's data says leaves nothing never earns an icon, whatever its casts seem to do", function()
     -- Wrath in a party (2026-12-08): others' effects came and went on the
     -- enemy all through the fight and earned the nuke an icon by counts. The
@@ -23901,7 +24253,8 @@ test("data: a skill the game's data says leaves nothing never earns an icon, wha
     w:slash("list")
     local list = w:drain()
     check(list:find("2 other skills have no icon because the game's spell data says they leave no buff or debuff "
-        .. "behind.", 1, true), list)
+        .. "behind. To give one of them an icon anyway, type /se track <skill>, or /se buff <skill> if its effect is a "
+        .. "buff on you. The Skills tab of /se options does the same with clicks.", 1, true), list)
     check(not list:find("Starbolt", 1, true), "neither is named: " .. list)
     local view = w:openSettings().view
     eq(Pane(w, view, "Starbolt").why:GetText(), DATA_NOTHING)
@@ -24060,6 +24413,51 @@ test("data: area debuffs, buffs, stacks and effects that last until taken off, a
     local _, _, _, after = ns.Spells:Tracking(Get(931))
     eq(after, "demoted", "three casts that left nothing")
     eq(w:icon("ActionButton6"), nil)
+    Clean(w)
+end)
+
+test("data: an area debuff that is thrown further than it spreads is not taken to reach only that far around you "
+    .. "(0.5.45)", function()
+    -- The game's tables give one figure for how far an area effect spreads,
+    -- whether that is around you (a shout) or around the place the skill
+    -- lands (a pouch thrown thirty yards). Only the first says how near an
+    -- enemy has to be to you.
+    local w = World({ spellData = { [934] = "A10r10", [935] = "A30r10", [936] = "A6r10" } })
+    w.spells[REND].melee = true
+    w:addSpell(934, {
+        name = "Flash Powder", harmful = false, helpful = false, range = 30,
+        description = "Throws a pouch of powder that blinds the enemies where it lands.",
+        effect = { area = true, duration = 10 },
+    })
+    w:addSpell(935, {
+        name = "War Cry", harmful = false, helpful = false,
+        description = "Lets out a terrible cry.",
+        effect = { area = true, duration = 30 },
+    })
+    -- Aimed at an enemy no further off than it spreads: around you, near enough.
+    w:addSpell(936, {
+        name = "Sweeping Chains", harmful = true, range = 10,
+        description = "Whips chains around the target and the enemies near it.",
+        effect = { area = true, duration = 6 },
+    })
+    w:addButton("ActionButton1", 1, 934)
+    w:addButton("ActionButton2", 2, 935)
+    w:addButton("ActionButton3", 3, REND)
+    local ns = w:load(Seasoned())
+    local boar = w:addMob("Boar", { distance = 20, engaged = true })
+    w:showPlate(boar)
+    w:target(boar)
+    w:enterCombat()
+    w:advance(0.5)
+    local function Get(id)
+        return ns.Spells:Get(id, ns.Now())
+    end
+    eq(ns.Spells:Reach(Get(934)), nil, "ten yards around where it lands, which may be thirty yards from you")
+    eq(ns.Spells:Reach(Get(935)), 10, "a cry spreads from where you stand")
+    eq(ns.Spells:Reach(Get(936)), 10, "and what is aimed no further than it spreads is taken as the data has it")
+    eq(w:icon("ActionButton3"), nil, "Rend does not reach the boar, twenty yards off")
+    eq(w:icon("ActionButton1"), "check", "the pouch does, and the boar could do with it")
+    eq(w:icon("ActionButton2"), nil, "the cry has nobody within its ten yards")
     Clean(w)
 end)
 

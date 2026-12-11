@@ -1303,6 +1303,7 @@ function Tracker:Succeeded(snapshot, spell, now)
         if spell.area then
             unit = { pre = not snapshot.late and was.pre or nil, engaged = was.engaged, far = was.far,
                 spared = was.spared, passed = was.passed, near = was.near }
+            unit.away = was.away
         elseif key == snapshot.primary then
             unit = { pre = not snapshot.late and was.pre or nil, engaged = true, spared = was.spared }
         end
@@ -1391,6 +1392,10 @@ function Tracker:Succeeded(snapshot, spell, now)
             -- Out of the spell's reach, as far as can be told, or taken to
             -- be immune to it: it is not taken to land there, and a timer
             -- running there is left alone.
+        elseif unit.away then
+            -- Not put within the spell's reach by anything that is known
+            -- (see Reach.Within in Core.lua), and left out by the icon for
+            -- that: it is not taken to land there either.
         elseif spell.tracked then
             if rec then
                 if unit.engaged then
@@ -2147,6 +2152,11 @@ local function Finish(cast, now, engaged)
                     end
                 end
                 verdict = "kept off"
+            elseif unit.away then
+                -- Nothing new of yours, where nothing put the unit within
+                -- the spell's reach when it was cast (see "Left out as too
+                -- far" below): nothing was to be expected there.
+                verdict = "out of reach"
             else
                 -- Whatever changed on the unit, it was not a new effect of yours.
                 clean = true
@@ -2207,6 +2217,8 @@ local function Finish(cast, now, engaged)
                     if cast.alone and cast.tracked and not unit.near then
                         over = over or {}
                         over[#over + 1] = key -- told against the spell only if it was not passed over: see below
+                    elseif unit.away then
+                        verdict = "out of reach" -- (see "Left out as too far" below)
                     else
                         quiet = true
                     end
@@ -2238,7 +2250,9 @@ local function Finish(cast, now, engaged)
                 -- Nothing can be held against the cast: nobody reports on the
                 -- unit, or reports are not proven yet, or you asked for the
                 -- spell to be tracked. It is taken to have landed.
-                if silent then
+                if silent and unit.away then
+                    verdict = "out of reach" -- (see "Left out as too far" below)
+                elseif silent then
                     quiet = true -- told against the spell, though not against this cast
                     verdict = "assumed"
                 else
@@ -2250,6 +2264,9 @@ local function Finish(cast, now, engaged)
                 if mine then
                     rec.weak = true
                     verdict = verdict == "unknown" and "assumed" or verdict
+                elseif unit.away then
+                    -- Not taken to land there when it was cast, and not now.
+                    verdict = verdict == "unknown" and "out of reach" or verdict
                 elseif cast.tracked and cast.area and not (rec and IsLive(rec, now)) then
                     -- An area spell with nothing to go on for this unit: if it
                     -- is in the fight, take it as hit.
@@ -2342,7 +2359,22 @@ local function Finish(cast, now, engaged)
             tally.silent = tally.silent > #over and tally.silent - #over or nil
             tally["passed over"] = #over
         else
-            quiet = true
+            -- The cast showed on nobody, so nothing says that it went past
+            -- them. Their silence tells against the spell, but for the ones
+            -- that nothing put within its reach when it was cast (see "Left
+            -- out as too far" below).
+            local away = 0
+            for i = 1, #over do
+                if cast.units[over[i]].away then
+                    away = away + 1
+                else
+                    quiet = true
+                end
+            end
+            if away > 0 then
+                tally.silent = tally.silent > away and tally.silent - away or nil
+                tally["out of reach"] = (tally["out of reach"] or 0) + away
+            end
         end
     end
 
@@ -2396,6 +2428,17 @@ local function Finish(cast, now, engaged)
     -- there than it would have on a unit that has your own effect. The other
     -- units the cast went to still tell what they tell.
     --
+    -- Left out as too far. An enemy that the ranges of your skills do not
+    -- put within the spell's reach, short of proving it out of reach, is
+    -- left out when the spell's icon is judged (Reach.Within in Core.lua),
+    -- and with nobody else near the icon is hidden. A cast made all the
+    -- same is expected to leave nothing there. So such a unit's silence, or
+    -- its showing nothing new where its effects can be counted, tells
+    -- nothing against the spell (`away`, verdict "out of reach"). Three
+    -- casts of a shout at an enemy still walking up used to cost the shout
+    -- its icon. Where the cast showed on somebody else, the unit is passed
+    -- over as before.
+    --
     -- Lasting facts. A change on a unit in the moment of a cast is enough to
     -- put the cast's effect in the books: if it was somebody else's, the
     -- next cast or the next reading puts that right. What is kept with the
@@ -2442,6 +2485,9 @@ local function Lose(cast, key, unit)
     end
     if unit.spared or (cast.area and (not unit.engaged or unit.far or unit.passed)) then
         return -- (nor on an enemy that was out of the spell's reach, or taken to be immune to it)
+    end
+    if cast.area and unit.away then
+        return -- (nor on one that nothing put within its reach)
     end
     local name = cast.name
     local rec = Live(key, name, cast.time)

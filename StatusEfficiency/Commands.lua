@@ -1113,15 +1113,18 @@ function commands.list()
             quiet = quiet + 1
         end
     end
-    -- What the Skills tab says of each of them (WHY.nothing in Options.lua).
-    if nothing == 1 then
-        print("  1 other skill has no icon because the game's spell data says it leaves no buff or debuff behind.")
-    elseif nothing > 1 then
-        print(format("  %d other skills have no icon because the game's spell data says they leave no buff or debuff "
-            .. "behind.", nothing))
-    end
     local ADD = " an icon anyway, type /se track <skill>, or /se buff <skill> if its effect is a buff on you. The "
         .. "Skills tab of /se options does the same with clicks."
+    -- What the Skills tab says of each of them (WHY.nothing in Options.lua).
+    -- How to give one an icon all the same is said once: here, where no
+    -- line follows that says it.
+    if nothing == 1 then
+        print("  1 other skill has no icon because the game's spell data says it leaves no buff or debuff behind."
+            .. (quiet == 0 and (" To give it" .. ADD) or ""))
+    elseif nothing > 1 then
+        print(format("  %d other skills have no icon because the game's spell data says they leave no buff or debuff "
+            .. "behind.", nothing) .. (quiet == 0 and (" To give one of them" .. ADD) or ""))
+    end
     if quiet == 1 then
         print("  1 other skill has no icon because it does not seem to leave a buff or a debuff behind. To give it"
             .. ADD)

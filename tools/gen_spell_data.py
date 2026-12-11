@@ -26,6 +26,12 @@ lasts until it is taken off, "x<n>" for one that stacks n times, "r<yards>" for
 how far an area effect reaches, and "t" where the effect is put on by a second
 spell the skill sets off (its name may differ from the skill's).
 
+"r" is the radius the tables give the effect, measured from where it starts:
+from you for a shout, from where it lands for a skill that is thrown or aimed
+at an enemy. The tables read here do not tell the two apart, so the addon
+does: it takes the figure as a reach around you only for a skill whose own
+range is no longer than that (Spells:Reach in Spells.lua).
+
 A skill that does something the tables cannot say for sure (a "dummy" or
 "script" effect, which the server works out itself, a summon, a pet's effect,
 an area on the ground) and leaves no effect the tables do show is left out,
@@ -314,8 +320,6 @@ def code_for(tables, spell):
         chosen = [a for a in auras if a["where"] in places]
         if not chosen:
             continue
-        if letter == "E" and any(a["where"] == "enemies" for a in auras):
-            continue
         code = letter
         times = [a["seconds"] for a in chosen]
         if "i" in times:
@@ -354,7 +358,15 @@ def generate(folder):
 def check_known(tables, codes):
     problems = []
     for name, letter in KNOWN.items():
-        ids = [s for s, n in tables.names.items() if n == name and s in codes]
+        ranks = [s for s, n in tables.names.items() if n == name]
+        ids = [s for s in ranks if s in codes]
+        if letter is None:
+            # One that must be left out: no rank of it may have a code.
+            if not ranks:
+                problems.append("%s: no rank of it was found" % name)
+            for spell in ids:
+                problems.append("%s (%d): %s, should be left out" % (name, spell, codes[spell]))
+            continue
         if not ids:
             problems.append("%s: no rank of it was found" % name)
             continue

@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.44"
+ns.VERSION = "0.5.45"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -1940,7 +1940,8 @@ end
 --- from one that tells them apart.
 function ns.UnitInReachBy(slot, spellID, unit)
     local bar, book = C_ActionBar, C_Spell
-    return AskReach(bar and bar.IsActionInRange, slot, unit), AskReach(book and book.IsSpellInRange, spellID, unit)
+    return AskReach(bar and bar.IsActionInRange or IsActionInRange, slot, unit),
+        AskReach(book and book.IsSpellInRange, spellID, unit)
 end
 
 --- The colour a part of a button is drawn in, when that can be read.
