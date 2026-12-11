@@ -3584,9 +3584,11 @@ MUTATIONS = [
     ('reach: how far a skill reaches is not kept in the saved report', 'Core.lua',
      '    entry.reach = Spells:Reach(info)\n',
      ''),
+    # (Since 0.5.45 a far enemy is also one that nothing puts within reach, `away`, so the mistake
+    # only shows with both marks unheeded: dropping `far` alone changes nothing.)
     ('reach: a far enemy is taken to be hit where casts are taken to land', 'Tracker.lua',
-     '        elseif unit.far or unit.spared then\n',
-     '        elseif unit.spared then\n'),
+     "        elseif unit.far or unit.spared then\n            -- Out of the spell's reach, as far as can be told, or taken to\n            -- be immune to it: it is not taken to land there, and a timer\n            -- running there is left alone.\n        elseif unit.away then\n",
+     "        elseif unit.spared then\n            -- Out of the spell's reach, as far as can be told, or taken to\n            -- be immune to it: it is not taken to land there, and a timer\n            -- running there is left alone.\n        elseif false then\n"),
     ('reach: silence from an enemy out of reach is held against the skill', 'Tracker.lua',
      '        elseif unit.far and not unit.signal then\n',
      '        elseif false then\n'),
