@@ -9,8 +9,8 @@ for each build of the game: https://wago.tools/db2/<Table>/csv?build=<build>,
 saved as <Table>.csv. Product "wowf" is WoW Forever; its newest build is in
 https://wago.tools/api/builds. Needed: SpellName, SpellEffect, SpellMisc,
 SpellDuration, SpellAuraOptions, SpellRadius, SpellTargetRestrictions,
-SkillLineAbility, SkillLine, Talent, and builds.json (the build list, for the
-build number) if there is one.
+SpellCategories, SkillLineAbility, SkillLine, Talent, and builds.json (the
+build list, for the build number) if there is one.
 
 Each skill gets one short code (see "The game's own data" in Spells.lua):
 
@@ -33,6 +33,15 @@ for beasts, 2 for dragonkin, 4 for demons, 8 for elementals, 16 for giants,
 of the sort's number in CreatureType, less one), added up. Hibernate has 3.
 It is only written for a debuff on an enemy: of a skill for your pet the
 figure says what the pet must be, which is nothing the addon judges.
+
+"w" marks a debuff on the enemy a skill is cast at, where the same skill
+strikes that enemy for damage (SpellEffect.Effect 2, 17, 31, 58 or 121) and
+the effect has a nature of its own (SpellEffect.EffectMechanic: bleeding,
+being slowed and so on) while the skill as a whole has none
+(SpellCategories.Mechanic 0). A creature immune to that nature takes the hit
+and turns the effect away by itself, and the game says nothing of it: it says
+"immune" only of a whole skill turned away. A druid's Rake is one; a warrior's
+Rend, which is a bleeding as a whole, is not. It comes before "k".
 
 "r" is the radius the tables give the effect, measured from where it starts:
 from you for a shout, from where it lands for a skill that is thrown or aimed
@@ -80,6 +89,8 @@ AURA_EFFECTS = {
 }
 # Effects that only set off another spell, whose own effects then count.
 TRIGGER_EFFECTS = {32, 64, 142}  # trigger missile, trigger spell, trigger spell with value
+# Effects that strike the unit for damage.
+DAMAGE_EFFECTS = {2, 17, 31, 58, 121}  # school damage, weapon damage (no school, percent, plain, normalized)
 # Effects that are over the moment they happen and leave nothing on anyone.
 INSTANT_EFFECTS = {
     2,  # school damage
@@ -157,6 +168,18 @@ KNOWN = {
     "Mark of the Wild": "F",
 }
 
+# Skills that are certain to strike the enemy as they leave their effect,
+# where the effect alone can be turned away ("w" above), or not. Name -> True
+# or False, checked against every rank found under that name that gets an E.
+KNOWN_WORDLESS = {
+    "Rake": True,  # bleeding: a water elemental was seen to take the hit and not the effect (2026-12-15)
+    "Hamstring": True,  # being slowed
+    "Rend": False,  # a bleeding as a whole: the game says "immune"
+    "Moonfire": False,  # its effect has no nature of its own
+    "Mortal Strike": False,
+    "Sunder Armor": False,  # strikes for nothing
+}
+
 # And the sorts of creature a skill is certain to work on alone, as the tables
 # figure them (see "k" above): 0 for a skill that works on every sort.
 KNOWN_SORTS = {
@@ -228,6 +251,10 @@ class Tables:
         for r in rows(folder, "SpellTargetRestrictions"):
             if num(r.get("DifficultyID")) == 0 and num(r["TargetCreatureType"]) > 0:
                 self.sorts[num(r["SpellID"])] = num(r["TargetCreatureType"])
+        self.mechanics = {}
+        for r in rows(folder, "SpellCategories"):
+            if num(r.get("DifficultyID")) == 0:
+                self.mechanics[num(r["SpellID"])] = num(r["Mechanic"])
         self.skill_lines = {num(r["ID"]): r for r in rows(folder, "SkillLine")}
         self.abilities = rows(folder, "SkillLineAbility")
         self.talents = rows(folder, "Talent")
@@ -328,6 +355,22 @@ def read_spell(tables, spell, depth=0, seen=None):
     return auras, sure
 
 
+def wordless(tables, spell):
+    """True for a skill that strikes the enemy it is cast at and leaves an effect there whose own nature
+    (and not the skill's as a whole) a creature can be immune to: see "w" above."""
+    if tables.mechanics.get(spell, 0) != 0:
+        return False
+    strikes, apart = False, False
+    for effect in tables.effects.get(spell, []):
+        kind = num(effect["Effect"])
+        targets = {num(effect.get("ImplicitTarget_0")), num(effect.get("ImplicitTarget_1"))}
+        if kind in DAMAGE_EFFECTS and targets & TARGET_ENEMY:
+            strikes = True
+        elif kind in AURA_EFFECTS and landing(effect) == "enemy" and num(effect.get("EffectMechanic")) != 0:
+            apart = True
+    return strikes and apart
+
+
 def code_for(tables, spell):
     """The code of one skill, or None to leave it out."""
     if tables.attributes(spell) & ATTR0_PASSIVE:
@@ -361,6 +404,8 @@ def code_for(tables, spell):
             code += "r%g" % max(yards)
         if all(a["triggered"] for a in chosen):
             code += "t"
+        if letter == "E" and wordless(tables, spell):
+            code += "w"
         if letter in "AE" and tables.sorts.get(spell):
             code += "k%d" % tables.sorts[spell]
         return code
@@ -401,6 +446,15 @@ def check_known(tables, codes):
             got = codes[spell][0]
             if got != letter:
                 problems.append("%s (%d): %s, should be %s" % (name, spell, codes[spell], letter))
+    for name, apart in KNOWN_WORDLESS.items():
+        ids = [s for s, n in tables.names.items() if n == name and s in codes and codes[s].startswith("E")]
+        if not ids:
+            problems.append("%s: no rank of it was found" % name)
+        for spell in ids:
+            got = "w" in codes[spell]
+            if got != apart:
+                problems.append("%s (%d): %s, %s" % (name, spell, codes[spell],
+                                                    "should be marked w" if apart else "should not be marked w"))
     for name, sorts in KNOWN_SORTS.items():
         ids = [s for s, n in tables.names.items() if n == name and s in codes]
         if not ids:

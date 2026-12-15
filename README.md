@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.49 is an early draft. It loads and draws its icons in the real
+Version 0.5.50 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.49."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.50."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -543,7 +543,12 @@ For each skill the data says:
 - how often it stacks, and how far an area effect reaches;
 - for a debuff, which sorts of creature it can be put on, where that is not
   every sort (since 0.5.49, see
-  [Skills for some sorts of creature](#skills-for-some-sorts-of-creature)).
+  [Skills for some sorts of creature](#skills-for-some-sorts-of-creature));
+- for a debuff on the enemy you cast it at, whether the same skill also
+  strikes that enemy while the effect has a nature of its own that a creature
+  can be immune to by itself, such as bleeding or being slowed: a druid's Rake
+  or a warrior's Hamstring (since 0.5.50, see
+  [Immune enemies](#immune-enemies)).
 
 Where the addon has better word, that comes first. A length read off a unit
 wins, and so does the tooltip's, because talents can change a length and the
@@ -825,9 +830,35 @@ from it, when anything else in that moment could be the answer instead:
   enemy in that moment: one of the two words was for another attack;
 - two casts of yours went to that enemy in that moment.
 
+**Turned away without a word** (since 0.5.50). The game says "Immune" only
+when it turns a whole skill away. A skill that strikes an enemy and leaves an
+effect on it in one cast can land its hit while the creature turns the effect
+away by itself: a water elemental takes a druid's Rake and does not bleed. Of
+that the game says nothing but that the hit landed. The game's own spell data
+names the skills this can happen to: those that strike the enemy as they
+leave their effect, where the effect has a nature of its own (bleeding, being
+slowed) and the skill as a whole has none. A warrior's Rend, which is a
+bleeding as a whole, is not one of them: the game says "Immune" of it. For such
+a skill, cast at one enemy and reaching it the moment it is cast, it counts as
+the game's word that the enemy is immune when:
+
+- a hit landed on the enemy in the very moment of the cast (a miss, a dodge or
+  a parry has a word of its own, and stops this);
+- nothing else was said of the enemy in that moment, and no other cast of
+  yours went to it then;
+- the game is known to report changes on that enemy in this session, and no
+  change came there from the cast until six tenths of a second after it. A
+  change that comes even then may be the effect arriving late, so nothing is
+  learned from that cast.
+
+Then the cast is judged as if the game had said "Immune", with a hit landing in
+that moment: that enemy gets the red X, and its kind follows the rules above.
+A spell that flies to its target is never judged this way, since its hit only
+lands when it arrives.
+
 Nothing else passes for immunity. A cast that showed nothing may as well have
 missed, and several in a row may as well have missed in a row, so silence
-never turns an icon red.
+alone never turns an icon red.
 
 What kind of creature an enemy is comes from the game's own number for it,
 which is part of the name the game gives the enemy. Where a client hides that
@@ -1844,8 +1875,9 @@ Since 0.5.33 the record says what the game was left to decide, and since
   0.4.2. `/se debug` and the record (`combat`) say what your client does.
   The same goes for these, in each of which the green check stays where a red
   X would be right:
-  - a skill whose damage lands while only its effect is refused, if the game
-    does not announce the refusal;
+  - a skill whose damage lands while only its effect is refused, where the
+    game's data does not name it as such a skill (see
+    [Immune enemies](#immune-enemies)), or a skill the data does not have;
   - a spell that takes a while to reach its target, which is answered when it
     arrives and not when it is cast;
   - an "Immune" that came together with a miss (see

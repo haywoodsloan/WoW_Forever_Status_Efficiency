@@ -3386,6 +3386,16 @@ function Mock.new(options)
         return false
     end
 
+    --- True for a unit that turns an effect by this name away by itself while
+    --- it takes the hit of the skill that leaves it (mob.shrugs = true for
+    --- every effect, or a set of effect names): a creature immune to bleeding
+    --- that a skill both strikes and makes bleed. The game turns away only
+    --- that part of the skill, and says nothing of it.
+    local function Shrugs(mob, name)
+        local shrugs = mob.shrugs
+        return shrugs == true or (type(shrugs) == "table" and shrugs[name] == true)
+    end
+
     --- The game says what an attack or a spell just did to a unit: "IMMUNE",
     --- "MISS", "DODGE", "WOUND" and so on, with a `flag` for some of them
     --- ("CRITICAL"). It says so once for every unit token that points at
@@ -3450,7 +3460,10 @@ function Mock.new(options)
     --- after, in the same frame.
     ---
     --- A spell's effect = { duration, name, area, radius, extra, fromPlayer, buff,
-    --- replaces, toggle, shared, stacks, party, sorts }. `sorts` holds the
+    --- replaces, toggle, shared, stacks, party, sorts, strikes }. `strikes`
+    --- marks a skill that hits the enemy as it leaves its effect there: the
+    --- game says "WOUND" of each enemy the hit lands on, in the frame of the
+    --- cast, whether or not the effect goes on too (see Shrugs). `sorts` holds the
     --- game's numbers, as keys, for the sorts of creature a skill works on
     --- that does not work on every sort (see world.sortOf): cast at any other
     --- it returns false and nothing happens. `radius` is how many yards
@@ -3544,6 +3557,8 @@ function Mock.new(options)
                         self:said(mob, "IMMUNE")
                     elseif opts.miss then
                         self:said(mob, opts.word or "MISS")
+                    elseif effect.strikes then
+                        self:said(mob, "WOUND") -- its hit lands, whether or not its effect goes on as well
                     end
                 end
             end
@@ -3554,14 +3569,14 @@ function Mock.new(options)
             end
             local victims = Victims()
             for _, mob in ipairs(victims) do
-                if mob and not mob.dead and not (not effect.buff and Immune(mob, effect.name or data.name)) then
+                local name = effect.name or data.name
+                if mob and not mob.dead and not (not effect.buff and (Immune(mob, name) or Shrugs(mob, name))) then
                     if effect.replaces then
                         self:removeAura(mob, effect.replaces)
                     end
                     if mob.busy and mob.hostile and not effect.buff then
                         mob.engaged = true -- it was fighting somebody else: now it has a quarrel with you as well
                     end
-                    local name = effect.name or data.name
                     local up = false
                     for _, aura in ipairs(mob.auras) do
                         up = up or aura.name == name

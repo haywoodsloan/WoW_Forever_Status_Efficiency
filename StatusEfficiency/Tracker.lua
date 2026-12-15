@@ -483,9 +483,41 @@ end
 -- for as long as they are remembered once the game has said so again after
 -- that while.
 --
--- Nothing else passes for immunity. A cast that showed nothing may as well
--- have missed, and several in a row may as well have missed in a row: a red
--- X that is wrong does more harm than a green check that is.
+-- Nothing else passes for immunity, but for what follows. A cast that showed
+-- nothing may as well have missed, and several in a row may as well have
+-- missed in a row: a red X that is wrong does more harm than a green check
+-- that is.
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- Turned away without a word
+--
+-- The game says "immune" only of a whole skill turned away. A skill that
+-- strikes an enemy and leaves an effect on it in one cast can land its hit
+-- while the creature turns the effect away by itself, where the effect has a
+-- nature of its own: a water elemental takes a druid's Rake and does not
+-- bleed. Of that the game says nothing but that the hit landed ("WOUND").
+-- The game's own data names such skills (`wordless`, see Spells:Wordless):
+-- one whose effect would be turned away with the whole skill is not among
+-- them, and the game says "immune" of that as of any other.
+--
+-- For such a skill, cast at one enemy and reaching it the moment it is cast
+-- (Spells:AtOnce: no bolt that flies, whose hit lands later), this is taken
+-- as the game's word:
+--
+--   * a hit landed on the enemy in the very moment of the cast, which is the
+--     skill's own (a miss, a dodge or a parry has a word of its own);
+--   * nothing else was said of the enemy in that moment, no other cast of
+--     yours went to it then, and it stayed in sight;
+--   * its change reports are relied on and were heard in this session, and
+--     none came from the cast until a while after it (see ECHO): not even
+--     one too late to be the cast's, which may as well have been the effect
+--     arriving late as something else.
+--
+-- The cast is then judged as if the game had called the enemy immune to it
+-- in that moment, with a hit landing then as well: no shield is in the way.
+-- What is kept of the enemy and of its kind of creature follows the rules
+-- above.
 --------------------------------------------------------------------------------
 
 --- Keeps one of the game's words for what was done to a unit in the moment of
@@ -619,8 +651,10 @@ end
 --- after that while: a new occasion. The second answer is true when the unit
 --- looks to be behind a shield (see "Immune units"), and the third when a
 --- hit landed on it in the very moment of the word: it took the one and not
---- the other, which settles that it is no shield.
-local function Refuse(key, name, when)
+--- the other, which settles that it is no shield. With `struck` the cast's
+--- own hit landed there in that moment, and only its effect was turned away
+--- (see "Turned away without a word").
+local function Refuse(key, name, when, struck)
     local set = taken[key]
     if set and set[name] and set[name] ~= "loose" then
         return "passing"
@@ -657,6 +691,13 @@ local function Refuse(key, name, when)
             mark.till = when + IMMUNE_HOLD
         end
         return how, mark.shield == true
+    end
+    if struck then
+        -- A new occasion, on which the cast's own hit landed: no shield.
+        mark.shield, mark.open, mark.hit = nil, nil, nil
+        mark.till = huge
+        mark.counted = true
+        return how, false, true
     end
     -- A new occasion. What the game said of the unit around it: the hit that
     -- last landed before the word, and whether something else was turned
@@ -1240,9 +1281,26 @@ local function LandsLate(cast, unit, when, fresh)
     return fresh == false or (fresh == true and not unit.had)
 end
 
+--- True while a unit a cast went to shows what "Turned away without a word"
+--- takes for the game's word that the cast's effect was turned away there:
+--- the cast's hit landed in its moment, nothing else was said or seen of the
+--- cast there, the unit is still in sight, and no change has been reported
+--- on it since the cast. Whether its reports are relied on is for the caller.
+local function Unspoken(cast, key, unit)
+    if not cast.wordless or not unit.struck or not unit.watched or unit.lost then
+        return false
+    end
+    if unit.signal or unit.settled or unit.words or unit.refused or unit.shared or unit.far or unit.passed
+        or unit.spared or unit.away or unit.kept or unit.shut then
+        return false
+    end
+    local changed = lastChange[key]
+    return not (changed and changed >= cast.from)
+end
+
 --- A cast went off.
 --- spell = { name, info, tracked, area, duration, forced, wait, sharp, loose, atOnce, learning, most, patient,
----           counted, crowded, framed }
+---           counted, crowded, framed, wordless }
 ---   info      what Spells:Get gave for the spell
 ---   most      how many times over its effect can be on one unit, for one
 ---             that stacks
@@ -1267,6 +1325,9 @@ end
 ---             (see "Someone else's effects")
 ---   framed    for that reason it is judged by the frame of its cast alone:
 ---             `wait` is that short
+---   wordless  its hit lands apart from its effect, which can be turned
+---             away by itself with no word from the game (see "Turned away
+---             without a word")
 function Tracker:Succeeded(snapshot, spell, now)
     local name = spell.name
     local cast = {
@@ -1277,6 +1338,7 @@ function Tracker:Succeeded(snapshot, spell, now)
         learning = (not spell.tracked and spell.learning) or nil,
         counted = spell.counted or nil,
         crowded = spell.crowded or nil,
+        wordless = (spell.wordless and spell.tracked and spell.atOnce and not spell.area) or nil,
         area = spell.area,
         duration = spell.duration,
         most = spell.most,
@@ -1343,6 +1405,10 @@ function Tracker:Succeeded(snapshot, spell, now)
                 at = missedAt[key]
                 if at and now - at <= MOMENT and spell.atOnce then
                     Unreached(key, unit, at)
+                end
+                at = spoken[key] and spoken[key].hit
+                if at and now - at <= MOMENT then
+                    unit.struck = at -- a hit landed there in the moment of the cast
                 end
                 lastCast[key] = cast
             end
@@ -1742,6 +1808,13 @@ function Tracker:Hit(key, when)
     said.hit = when
     if not said.fresh then
         said.fresh = when
+    end
+    for i = #pending, 1, -1 do
+        local cast = pending[i]
+        local unit = cast.kind == "debuff" and cast.units[key]
+        if unit and not unit.struck and when - cast.time <= MOMENT and cast.time - when <= MOMENT then
+            unit.struck = when -- a hit landed there in the moment of the cast
+        end
     end
 end
 
@@ -2212,6 +2285,14 @@ local function Finish(cast, now, engaged)
                     end
                     ns.Log("%s: nothing on the unit changed, where another effect that will not go on with it was there",
                         name)
+                elseif silent and Unspoken(cast, key, unit) then
+                    -- Its hit landed there in the moment of the cast and its
+                    -- effect did not: turned away without a word.
+                    refused = true
+                    unit.refused = unit.struck
+                    unit.wordless = true
+                    said = said or {}
+                    said.WOUND = true
                 elseif silent then
                     verdict = "silent"
                     if cast.alone and cast.tracked and not unit.near then
@@ -2290,7 +2371,7 @@ local function Finish(cast, now, engaged)
                 Drop(key, name) -- taken to land when it was cast, or when the unit changed
             end
             if cast.tracked then
-                ns.NoteImmune(name, key, unit.refused, Refuse(key, name, unit.refused))
+                ns.NoteImmune(name, key, unit.refused, Refuse(key, name, unit.refused, unit.wordless))
             end
         end
         if missed then
@@ -2313,7 +2394,8 @@ local function Finish(cast, now, engaged)
         tally[verdict] = (tally[verdict] or 0) + 1
         if unit.refused and not unit.shared then
             -- What became of the game's word, for the saved report.
-            local how = (refused and "counted") or ((unit.settled or unit.signal) and "shown") or "mixed"
+            local how = (unit.wordless and "wordless") or (refused and "counted")
+                or ((unit.settled or unit.signal) and "shown") or "mixed"
             ns.NoteRefusal(how, cast, unit.refused, unit.early)
             if not (refused and cast.tracked) then
                 -- Not the answer to a skill with an icon: one more thing
@@ -2632,6 +2714,18 @@ function Tracker:Update(now, seen, engaged, direct)
         if not held and finishing and Lingers(cast, now) then
             held = true -- nothing has answered it yet: see "Landing late"
             cast.lingered = true
+        end
+        if not held and finishing and cast.wordless and now - cast.time < ECHO then
+            for key, unit in pairs(cast.units) do
+                if Unspoken(cast, key, unit) then
+                    -- Its hit landed and nothing else is known of it yet: a
+                    -- change that comes a little late is still to be heard
+                    -- of (see "Turned away without a word").
+                    held = true
+                    cast.lingered = true
+                    break
+                end
+            end
         end
         if not held and (finishing or not waiting) then
             Finish(cast, now, engaged)

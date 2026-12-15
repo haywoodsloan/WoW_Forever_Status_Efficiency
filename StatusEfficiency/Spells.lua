@@ -104,6 +104,12 @@ Spells.MIN_DURATION = MIN_DURATION
 -- for beasts, 2 for dragonkin, 4 for demons, 8 for elementals and so on
 -- (two to the power of the game's number for the sort, less one), added
 -- up. 3 is beasts and dragonkin, which is Hibernate.
+--
+-- "w" marks a debuff whose skill strikes the enemy in the same cast, where
+-- the effect has a nature of its own that a creature can be immune to by
+-- itself (bleeding, being slowed): a druid's Rake on a water elemental. The
+-- hit lands, the effect does not, and the game says nothing but that the
+-- hit landed (see "Turned away without a word" in Tracker.lua).
 --------------------------------------------------------------------------------
 
 local DATA_KIND = { E = "debuff", A = "debuff", S = "buff", F = "buff", P = "buff" }
@@ -125,11 +131,11 @@ local function SortsFigured(figure)
 end
 
 --- What the game's own data says of a spell: { nothing = true } for one that
---- leaves nothing, or { kind, area, duration, stacks, reach, sorts }, or nil
---- when the data does not have the spell. Whether a buff can go on a friend as
---- well is left to what the client says of the spell, as before. `sorts` is
---- only ever there for a debuff: of a buff the figure would say what your pet
---- has to be, or your friend.
+--- leaves nothing, or { kind, area, duration, stacks, reach, sorts, wordless },
+--- or nil when the data does not have the spell. Whether a buff can go on a
+--- friend as well is left to what the client says of the spell, as before.
+--- `sorts` and `wordless` are only ever there for a debuff: of a buff the
+--- figure would say what your pet has to be, or your friend.
 function Spells:Data(info)
     local data = info.data
     if data == nil then
@@ -148,12 +154,21 @@ function Spells:Data(info)
                     stacks = tonumber(code:match("x(%d+)")),
                     reach = tonumber(code:match("r([%d%.]+)")),
                     sorts = DATA_KIND[letter] == "debuff" and SortsFigured(tonumber(code:match("k(%d+)")) or 0) or nil,
+                    wordless = (DATA_KIND[letter] == "debuff" and code:find("w", 2, true) ~= nil) or nil,
                 }
             end
         end
         info.data = data
     end
     return data or nil
+end
+
+--- True for a skill that strikes an enemy and leaves its effect there in one
+--- cast, where the game's data says that the effect can be turned away by
+--- itself while the hit lands, with no word from the game ("w" above).
+function Spells:Wordless(info)
+    local data = self:Data(info)
+    return data ~= nil and data.wordless == true
 end
 
 --------------------------------------------------------------------------------

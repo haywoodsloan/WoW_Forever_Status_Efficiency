@@ -16126,6 +16126,307 @@ test("immune: two skills with icons turned away one after the other are two immu
 end)
 
 --------------------------------------------------------------------------------
+-- Turned away without a word (since 0.5.50)
+--
+-- A skill that strikes an enemy and leaves an effect on it in one cast, such
+-- as a druid's Rake, can land its hit while the creature turns the effect
+-- away by itself: a water elemental does not bleed. The game says "immune"
+-- only of a whole skill turned away, so of this it says nothing but that the
+-- hit landed. The game's data names such skills ("w").
+--------------------------------------------------------------------------------
+
+do
+    local RAKE = 1822
+
+    --- What a session finds saved when reports are known to arrive and Rake
+    --- has long been seen to show on its target in the very frame of its cast.
+    local function Clawed()
+        local saved = Proven()
+        saved.learned = { Rake = { casts = 12, hits = 12, prompt = 12, tardy = 0, instant = 12, lag = 0, timed = 5 } }
+        return saved
+    end
+
+    --- Rake and Rend on the first two buttons, nobody around yet, and the
+    --- game's data for Rake as `options.spellData` has it (by default: a
+    --- debuff of nine seconds whose hit lands apart). What the session finds
+    --- saved is `options.saved`, by default Clawed(). `options.more` lists
+    --- spells for the buttons after those.
+    local function Claws(options)
+        options = options or {}
+        options.saved = options.saved or Clawed()
+        options.spellData = options.spellData or { [RAKE] = "E9w" }
+        local w = World(options)
+        w:addSpell(RAKE, {
+            name = "Rake", harmful = true,
+            description = "Rake the target for 20 damage and an additional 66 damage over 9 sec.",
+            effect = { duration = 9, strikes = true },
+        })
+        w:addButton("ActionButton1", 1, RAKE)
+        w:addButton("ActionButton2", 2, REND)
+        for i, id in ipairs(options.more or {}) do
+            w:addButton("ActionButton" .. (2 + i), 2 + i, id)
+        end
+        local ns = w:load(options.saved)
+        -- A boar first, which bleeds: a change has been heard of in this
+        -- session, so that silence can be told from a client that reports
+        -- nothing.
+        local boar = Meet(w, "Boar")
+        w:cast(RAKE)
+        w:advance(0.5)
+        eq(w:icon("ActionButton1"), "cross", "the boar bleeds")
+        return w, ns, boar
+    end
+
+    --- A water elemental walks up, targeted: it takes Rake's hit and not its bleeding.
+    local function Elemental(w, fields)
+        fields = fields or {}
+        fields.shrugs = fields.shrugs or { Rake = true }
+        return Meet(w, "Befouled Water Elemental", fields)
+    end
+
+    test("wordless: a skill whose hit lands and whose effect does not, with no word from the game, gets the red X on "
+        .. "that enemy", function()
+        local w, ns = Claws()
+        local elemental = Elemental(w)
+        eq(w:icon("ActionButton1"), "check", "nothing is known of it yet")
+        w:cast(RAKE)
+        w:advance(0.3)
+        w:said(elemental, "WOUND") -- a swing of yours lands as well
+        w:advance(0.7)
+        eq(#elemental.auras, 0, "it does not bleed")
+        eq(w:icon("ActionButton1"), "cross", "casting it again would do nothing more")
+        check(Last(ns.db.report.casts):find("Rake (debuff, hidden, waited for a report): immune; the game said WOUND",
+            1, true), Last(ns.db.report.casts))
+        check(Last(ns.db.report.combat.immune):find("in the moment of Rake, whose hit landed on it and whose effect "
+            .. "did not, with no word from the game: taken as turned away", 1, true), Last(ns.db.report.combat.immune))
+        -- Fighting alone, its own hit landing in that very moment settles it for the kind.
+        eq(Kept(ns, "Rake", elemental).seen, 1)
+        eq(Kept(ns, "Rake", elemental).proven, true)
+        check(Last(Learned(ns)):find("Rake on Befouled Water Elemental: a hit landed on it in that very moment, so it "
+            .. "is behind no shield: its kind is counted on as immune from now on", 1, true), Last(Learned(ns)))
+        eq(w:icon("ActionButton2"), "check", "which says nothing of Rend")
+        w:advance(60)
+        eq(w:icon("ActionButton1"), "cross", "and it stays")
+
+        -- The next one of its kind is known for it at first sight.
+        Elemental(w)
+        eq(w:icon("ActionButton1"), "cross", "another water elemental, before any cast at it")
+        Meet(w, "Boar")
+        eq(w:icon("ActionButton1"), "check", "a boar is another kind of creature")
+        Clean(w)
+    end)
+
+    test("wordless: the hit may be told just before the cast is announced", function()
+        local w, ns = Claws()
+        local elemental = Elemental(w)
+        w:cast(RAKE, { said = "first" })
+        w:advance(1)
+        eq(w:icon("ActionButton1"), "cross")
+        eq(Kept(ns, "Rake", elemental).seen, 1)
+        Clean(w)
+    end)
+
+    test("wordless: a skill not yet known to show in the frame of its cast is judged alike once its wait is over",
+        function()
+        local w, ns = Claws({ saved = Proven() })
+        local elemental = Elemental(w)
+        w:cast(RAKE)
+        w:advance(3)
+        eq(#elemental.auras, 0)
+        eq(w:icon("ActionButton1"), "cross")
+        eq(Kept(ns, "Rake", elemental).seen, 1)
+        Clean(w)
+    end)
+
+    test("wordless: without the game's data to say that its hit lands apart, the same cast is silence", function()
+        local w, ns = Claws({ spellData = { [RAKE] = "E9" } })
+        local elemental = Elemental(w)
+        w:cast(RAKE)
+        w:advance(1)
+        eq(#elemental.auras, 0)
+        eq(w:icon("ActionButton1"), "check", "taken to have missed, as before")
+        check(Last(ns.db.report.casts):find("): silent", 1, true), Last(ns.db.report.casts))
+        eq(Kept(ns, "Rake", elemental), nil)
+        Clean(w)
+    end)
+
+    test("wordless: a miss the game names, a miss it says nothing of, and a hit of yours a moment before are no "
+        .. "refusal", function()
+        local w, ns = Claws()
+        local elemental = Elemental(w)
+        w:cast(RAKE, { miss = true, word = "DODGE" })
+        w:advance(1)
+        check(Last(ns.db.report.casts):find("missed; the game said DODGE", 1, true), Last(ns.db.report.casts))
+        w:cast(RAKE, SILENT_MISS)
+        w:advance(1)
+        check(Last(ns.db.report.casts):find("): silent", 1, true), Last(ns.db.report.casts))
+        -- A swing of yours lands, and a tenth of a second later Rake leaves
+        -- nothing and is said nothing of: the swing is no part of the cast.
+        w:said(elemental, "WOUND")
+        w:advance(0.1)
+        w:cast(RAKE, SILENT_MISS)
+        w:advance(1)
+        check(Last(ns.db.report.casts):find("): silent", 1, true), Last(ns.db.report.casts))
+        -- And one that lands a tenth of a second after the cast.
+        w:cast(RAKE, SILENT_MISS)
+        w:advance(0.1)
+        w:said(elemental, "WOUND")
+        w:advance(1)
+        check(Last(ns.db.report.casts):find("): silent", 1, true), Last(ns.db.report.casts))
+        eq(Kept(ns, "Rake", elemental), nil)
+        eq(w:icon("ActionButton1"), "check")
+        Clean(w)
+    end)
+
+    test("wordless: a cast is judged when its moment is over, not given time for a late change, where the game "
+        .. "named a miss there or the enemy went out of sight", function()
+        local function Judged(ns)
+            local n = 0
+            for _, units in pairs(ns.db.report.verdicts) do
+                n = n + units
+            end
+            return n
+        end
+        local w, ns = Claws()
+        local elemental = Elemental(w)
+        local before = Judged(ns)
+        w:cast(RAKE)
+        w:said(elemental, "PARRY") -- a swing of yours, in the same moment
+        w:advance(0.3)
+        eq(Judged(ns), before + 1, "judged already")
+        check(Last(ns.db.report.casts):find("missed; the game said PARRY", 1, true), Last(ns.db.report.casts))
+        eq(Kept(ns, "Rake", elemental), nil, "nothing is held against it")
+        Clean(w)
+
+        w, ns = Claws()
+        elemental = Elemental(w)
+        before = Judged(ns)
+        w:cast(RAKE)
+        w:advance(0.02)
+        w:hidePlate(elemental)
+        w:target(nil)
+        w:advance(0.3)
+        eq(Judged(ns), before + 1, "judged already")
+        eq(Kept(ns, "Rake", elemental), nil, "nothing is held against it")
+        Clean(w)
+    end)
+
+    test("wordless: a cast whose effect shows a moment late is no refusal", function()
+        local w, ns, boar = Claws()
+        w:advance(10) -- the boar's Rake has run out
+        eq(w:icon("ActionButton1"), "check")
+        -- The hit lands in the moment of the cast, the bleeding three tenths of a second later.
+        w:cast(RAKE, { travel = 0.3 })
+        w:advance(1)
+        eq(#boar.auras, 1, "it bleeds")
+        eq(Kept(ns, "Rake", boar), nil, "nothing is held against boars")
+        eq(ns.Tracker:IsImmune(ns.KeyOf("target", "debuff"), "Rake", ns.Now()), false)
+        -- Where the client tells what a change was, that late change is the landing.
+        eq(w:icon("ActionButton1"), KindsTold() and "cross" or "check")
+        Clean(w)
+    end)
+
+    test("wordless: in a group the one enemy gets the X at once, and its kind when it happens a second time", function()
+        local w, ns = Claws()
+        local boar = w.tokens.target
+        w:addPartyMember("Warrior", { target = boar })
+        w:advance(0.3)
+        local first = Elemental(w)
+        w:cast(RAKE)
+        w:advance(1)
+        eq(w:icon("ActionButton1"), "cross")
+        eq(Kept(ns, "Rake", first).seen, 1)
+        eq(Kept(ns, "Rake", first).proven, nil, "someone else's hit may have landed in that moment")
+        local second = Elemental(w)
+        eq(w:icon("ActionButton1"), "check", "its kind is not known for it yet")
+        w:cast(RAKE)
+        w:advance(1)
+        eq(w:icon("ActionButton1"), "cross")
+        eq(Kept(ns, "Rake", second).seen, 2)
+        Elemental(w)
+        eq(w:icon("ActionButton1"), "cross", "the third is known at first sight")
+        Clean(w)
+    end)
+
+    test("wordless: a creature of that kind seen to carry the effect after all takes it back for the kind", function()
+        local w, ns = Claws()
+        Elemental(w)
+        w:cast(RAKE)
+        w:advance(1)
+        eq(Kept(ns, "Rake", w.tokens.target).proven, true)
+        -- One of its kind that does bleed (the game's own reasons).
+        local other = Elemental(w, { shrugs = {} })
+        eq(w:icon("ActionButton1"), "cross", "taken as immune at first sight")
+        w:cast(RAKE)
+        w:advance(1)
+        eq(#other.auras, 1)
+        eq(w:icon("ActionButton1"), "cross", "now because it bleeds")
+        eq(Kept(ns, "Rake", other).passes, true, "its kind is no longer counted on as immune")
+        Elemental(w)
+        eq(w:icon("ActionButton1"), "check")
+        Clean(w)
+    end)
+
+    test("data: Data.lua marks the skills whose effect a creature can turn away while it takes their hit", function()
+        local w = World({ spellData = "real" })
+        local ns = w:load(Proven())
+        for id, name in pairs({ [1822] = "Rake", [1823] = "Rake", [9904] = "Rake", [1715] = "Hamstring",
+            [8056] = "Frost Shock" }) do
+            check(ns.SpellData[id]:find("w", 2, true), name .. ": " .. ns.SpellData[id])
+            eq(ns.Spells:Wordless({ id = id }), true, name)
+        end
+        -- Rend bleeds as a whole, and the game says "immune" of it; Moonfire's
+        -- effect has no nature of its own; Sunder Armor strikes for nothing.
+        for id, name in pairs({ [6548] = "Rend", [8925] = "Moonfire", [7405] = "Sunder Armor", [99] = "Demoralizing Roar" }) do
+            eq(ns.SpellData[id]:find("w", 2, true), nil, name .. ": " .. ns.SpellData[id])
+            eq(ns.Spells:Wordless({ id = id }), false, name)
+        end
+        eq(ns.SpellData[1277331], "E2wk64", "Chastise: the mark comes before the sorts it works on")
+        eq(ns.Spells:Data({ id = 1277331 }).sorts[7], true, "and those are still read")
+        Clean(w)
+
+        -- The mark means nothing on a buff, where the data would ever give one.
+        w = World({ spellData = { [6673] = "P120w" } })
+        ns = w:load(Proven())
+        eq(ns.Spells:Data({ id = 6673 }).kind, "buff")
+        eq(ns.Spells:Wordless({ id = 6673 }), false, "Battle Shout")
+        Clean(w)
+    end)
+
+    test("wordless: a skill that is cast from afar and flies is not judged so, whatever lands in the moment of its "
+        .. "cast", function()
+        local w, ns = Claws({ spellData = { [RAKE] = "E9w", [FROSTBOLT] = "E8w" }, more = { FROSTBOLT } })
+        local elemental = Meet(w, "Befouled Water Elemental", { shrugs = { Frostbolt = true } })
+        w:said(elemental, "WOUND") -- a swing of yours, as the bolt leaves
+        w:cast(FROSTBOLT)
+        w:advance(4) -- it is given three seconds to show
+        eq(#elemental.auras, 0)
+        check(Last(ns.db.report.casts):find("Frostbolt (debuff, hidden, waited for a report): silent", 1, true),
+            Last(ns.db.report.casts))
+        eq(Kept(ns, "Frostbolt", elemental), nil, "its hit was no part of the cast")
+        eq(w:icon("ActionButton3"), "check")
+        Clean(w)
+    end)
+
+    test("game: a skill left to the game keeps the addon's own X on an enemy that turns its effect away without "
+        .. "a word", function()
+        local saved = Clawed()
+        saved.learned.Rake.exact, saved.learned.Rake.ids = true, { [RAKE] = true }
+        local w, ns = Claws({ auraDisplay = "works", saved = saved })
+        w:advance(1.2)
+        eq(ns.db.report.game.skills.Rake, "the game decides")
+        Elemental(w)
+        eq(w:icon("ActionButton1"), "check", "nothing is known of it yet")
+        w:cast(RAKE)
+        w:advance(1)
+        eq(w:icon("ActionButton1"), "cross", "the game cannot see that casting again changes nothing")
+        w:advance(30)
+        eq(w:icon("ActionButton1"), "cross", "and it stays")
+        Clean(w)
+    end)
+end
+
+--------------------------------------------------------------------------------
 -- No enemy targeted in the middle of a fight
 --------------------------------------------------------------------------------
 
@@ -26704,7 +27005,7 @@ test("sorts: Data.lua names the sorts for Hibernate and its like, and for nothin
     for id, code in pairs(ns.SpellData) do
         if code:find("k", 1, true) then
             figured = figured + 1
-            check(code:match("^[AE][%d%.]*[ix%dr%.t]*k%d+$"), "only a debuff has the figure, at the end: " .. id .. " " .. code)
+            check(code:match("^[AE][%d%.]*[ix%dr%.tw]*k%d+$"), "only a debuff has the figure, at the end: " .. id .. " " .. code)
         end
     end
     eq(figured, 39)

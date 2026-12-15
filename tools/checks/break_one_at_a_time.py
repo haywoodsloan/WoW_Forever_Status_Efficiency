@@ -350,6 +350,15 @@ break how the figure is read, that it only counts for a debuff, which of the
 two is gone by, how the sorts are named in words, and what the saved report
 and /se immune say of it.
 
+The entries labelled "wordless:" came with 0.5.50: a skill whose hit lands
+apart from its effect (a druid's Rake, marked "w" in Data.lua) is taken as
+turned away when its hit landed on the enemy in the moment of the cast and
+nothing else was said or seen of it. They break how the mark is read and
+passed on, that a skill which flies is left out, the two ways the hit is
+heard (before and after the cast is announced), the wait for a late change,
+the change that rules it out, what is kept of the enemy (no shield) and what
+the saved report says.
+
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
 
@@ -1666,7 +1675,7 @@ MUTATIONS = [
      '            if cast.tracked then\n                ns.NoteImmune(',
      '            if true then\n                ns.NoteImmune('),
     ('immune: nothing is made of a cast an enemy was immune to', 'Tracker.lua',
-     '                ns.NoteImmune(name, key, unit.refused, Refuse(key, name, unit.refused))\n',
+     '                ns.NoteImmune(name, key, unit.refused, Refuse(key, name, unit.refused, unit.wordless))\n',
      ''),
     ('immune: a shared word is noted again for each cast', 'Tracker.lua',
      '        if unit.refused and not unit.shared then\n',
@@ -7475,6 +7484,56 @@ MUTATIONS = [
     ("sorts: Sap is for another sort in the game's data", 'Data.lua',
      '[2070]="E35k64",',
      '[2070]="E35k32",'),
+    # ---- 0.5.50: a skill whose hit lands apart from its effect ("w" in Data.lua: a druid's Rake) is taken as
+    # turned away when its hit landed in the moment of the cast and nothing else was said or seen of it.
+    ("wordless: the mark of the game's data is not read", 'Spells.lua',
+     '                    wordless = (DATA_KIND[letter] == "debuff" and code:find("w", 2, true) ~= nil) or nil,\n',
+     ''),
+    ('wordless: the mark is read for a buff as well', 'Spells.lua',
+     '                    wordless = (DATA_KIND[letter] == "debuff" and code:find("w", 2, true) ~= nil) or nil,\n',
+     '                    wordless = code:find("w", 2, true) ~= nil or nil,\n'),
+    ('wordless: the skill is not told of the mark', 'Core.lua',
+     '        wordless = (not area and Spells:Wordless(info)) or nil,\n',
+     ''),
+    ('wordless: a skill that flies is judged so as well', 'Tracker.lua',
+     '        wordless = (spell.wordless and spell.tracked and spell.atOnce and not spell.area) or nil,\n',
+     '        wordless = (spell.wordless and spell.tracked and not spell.area) or nil,\n'),
+    ('wordless: a hit told just before the cast is announced is not heard', 'Tracker.lua',
+     '                at = spoken[key] and spoken[key].hit\n                if at and now - at <= MOMENT then\n                    unit.struck = at -- a hit landed there in the moment of the cast\n                end\n',
+     ''),
+    ('wordless: a hit told after the cast is not heard', 'Tracker.lua',
+     '        if unit and not unit.struck and when - cast.time <= MOMENT and cast.time - when <= MOMENT then\n            unit.struck = when -- a hit landed there in the moment of the cast\n',
+     '        if false then\n            unit.struck = when -- a hit landed there in the moment of the cast\n'),
+    ('wordless: a hit long after the cast is taken for its own', 'Tracker.lua',
+     '        if unit and not unit.struck and when - cast.time <= MOMENT and cast.time - when <= MOMENT then\n            unit.struck = when -- a hit landed there in the moment of the cast\n',
+     '        if unit and not unit.struck and cast.time - when <= MOMENT then\n            unit.struck = when -- a hit landed there in the moment of the cast\n'),
+    ('wordless: no wait for a change that comes a little late', 'Tracker.lua',
+     '        if not held and finishing and cast.wordless and now - cast.time < ECHO then\n',
+     '        if false then\n'),
+    ('wordless: a change on the enemy since the cast does not rule it out', 'Tracker.lua',
+     '    local changed = lastChange[key]\n    return not (changed and changed >= cast.from)\n',
+     '    return true\n'),
+    ('wordless: a word of the game in the moment of the cast does not rule it out', 'Tracker.lua',
+     '    if unit.signal or unit.settled or unit.words or unit.refused or unit.shared or unit.far or unit.passed\n',
+     '    if unit.signal or unit.settled or unit.refused or unit.shared or unit.far or unit.passed\n'),
+    ('wordless: an enemy lost from sight does not rule it out', 'Tracker.lua',
+     '    if not cast.wordless or not unit.struck or not unit.watched or unit.lost then\n',
+     '    if not cast.wordless or not unit.struck then\n'),
+    ('wordless: a hit alone is not taken as the effect turned away', 'Tracker.lua',
+     '                elseif silent and Unspoken(cast, key, unit) then\n',
+     '                elseif false then\n'),
+    ('wordless: a shield is looked for although the hit landed', 'Tracker.lua',
+     '                ns.NoteImmune(name, key, unit.refused, Refuse(key, name, unit.refused, unit.wordless))\n',
+     '                ns.NoteImmune(name, key, unit.refused, Refuse(key, name, unit.refused))\n'),
+    ('wordless: the hit is not kept among the words of the cast', 'Tracker.lua',
+     '                    said = said or {}\n                    said.WOUND = true\n',
+     ''),
+    ('wordless: the saved report says the word was counted', 'Tracker.lua',
+     '            local how = (unit.wordless and "wordless") or (refused and "counted")\n',
+     '            local how = (refused and "counted")\n'),
+    ('wordless: Rake has no mark in the game\'s data', 'Data.lua',
+     '[1822]="E9w",',
+     '[1822]="E9",'),
 ]
 
 

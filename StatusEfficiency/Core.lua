@@ -1704,7 +1704,9 @@ end
 
 --- What became of an "immune" the game said of an enemy, for the saved
 --- report. `how` is "counted" when it was taken as the answer to `cast`
---- (`early` when it was said before the cast was announced), "shown" when
+--- (`early` when it was said before the cast was announced), "wordless" when
+--- the game said no such word, but the cast's hit landed there and its effect
+--- did not (see "Turned away without a word" in Tracker.lua), "shown" when
 --- the enemy's effects changed in that same moment, as if the cast had
 --- landed, "mixed" when the game also said in that moment that an attack
 --- missed or was turned away there, "two" when two casts of yours were in
@@ -1715,6 +1717,9 @@ function ns.NoteRefusal(how, cast, when, early)
     if how == "counted" then
         text = format("in the moment of %s, said just %s the cast was announced: taken as its answer", cast.name,
             early and "before" or "after")
+    elseif how == "wordless" then
+        text = format("in the moment of %s, whose hit landed on it and whose effect did not, with no word from the "
+            .. "game: taken as turned away", cast.name)
     elseif how == "shown" then
         text = format("in the moment of %s, which was seen to land there just then: left open", cast.name)
     elseif how == "mixed" then
@@ -4111,6 +4116,11 @@ local function Landed(unit, castID, spellID, mustBeSent)
         -- off within reach of it, and one at every enemy near you while
         -- nobody fights alongside you (see "Landing late" in Tracker.lua).
         patient = not area or ns.GroupState() == "alone",
+        -- A skill at one enemy whose hit lands apart from its effect, as the
+        -- game's data has it: the effect alone can be turned away, and the
+        -- game says nothing of that (see "Turned away without a word" in
+        -- Tracker.lua).
+        wordless = (not area and Spells:Wordless(info)) or nil,
         -- A spell with no icon is listened for all the same. Only a debuff:
         -- reports say too little about your own effects to learn a buff from.
         learning = not tracked and kind == "debuff",
