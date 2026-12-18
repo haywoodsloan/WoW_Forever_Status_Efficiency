@@ -1202,7 +1202,7 @@ end
 
 local VERDICTS = {
     "seen", "changed", "unsure", "immune", "missed", "nothing new", "silent", "kept off", "passed over",
-    "out of reach", "taken as immune", "unproven", "unclear", "assumed", "unknown",
+    "out of reach", "taken as immune", "taken for a totem", "unproven", "unclear", "assumed", "unknown",
 }
 
 -- Whose effects each kind of unit token reports changes to, for a line in chat.
@@ -1492,10 +1492,24 @@ end
 -- a skill does not work on is nobody to use it on (ns.Unfit, and see
 -- "Skills for some sorts of creature" in Spells.lua). A player's sort is
 -- not kept: it changes with the shape a druid takes.
+--
+-- Not every totem is filed under the game's sort for totems (0.5.51): a
+-- creature's sort is whatever its makers set, and a totem some enemy puts
+-- down can be "not specified". Two more things tell one, then. Its name,
+-- where that has the game's own word for a totem in it as a word of its own
+-- (see ns.IsTotem). And how it behaves: a skill that hits every enemy around
+-- you landed on the others and passed it by without a word from the game,
+-- while it stood within the skill's reach, and the game says it has no
+-- list of foes with you on it, which a creature that fights you always has
+-- (see ns.OffList). Such an enemy is taken for a totem from then on, and so
+-- is every other creature of its kind for the rest of the session
+-- (ns.LikeTotem). Otherwise it would keep the skill's icon on the half
+-- circle for as long as it stood, however often the skill was used.
 do
     local totemOf = {} -- unit key -> true for a totem, false for any other unit; nothing while the game has not said
     local sortOf = {} -- unit key -> the game's number for the sort of creature it is, for a unit that is no player; nothing while the game has not said
     local unfitFor = {} -- skill name -> true while the last look found a creature of a sort it does not work on
+    local likeKinds = {} -- kind of creature -> true once one of them behaved like a totem, this session (see above)
 
     --- How often the game said what sort of creature an enemy is, for the
     --- saved report: with details open (`calm`) and hidden, how often it
@@ -1526,7 +1540,7 @@ do
         if not (first or calm) then
             return
         end
-        local told, sort = ns.IsTotem(unit)
+        local told, sort, named = ns.IsTotem(unit)
         if first then
             local count = calm and Sorts().calm or Sorts().hidden
             if told == nil then
@@ -1535,6 +1549,9 @@ do
                 count.told = count.told + 1
                 if told then
                     count.totems = count.totems + 1
+                end
+                if named then
+                    count.named = (count.named or 0) + 1 -- of those, totems only by their name
                 end
             end
             if sort then
@@ -1557,9 +1574,48 @@ do
         end
     end
 
-    --- True for a unit the game called a totem.
+    --- True for a unit taken for a totem: one the game called a totem or
+    --- named like one, or one of a kind of creature that behaved like a
+    --- totem this session.
     function ns.TotemKey(key)
-        return totemOf[key] == true
+        if totemOf[key] == true then
+            return true
+        end
+        local kind = kindOf[key]
+        return kind and likeKinds[kind] == true or false
+    end
+
+    --- The game's number for the sort of creature behind a unit key, where
+    --- it has said: for the saved report.
+    function ns.SortOf(key)
+        return sortOf[key]
+    end
+
+    --- A skill that hits every enemy around you passed this enemy by without
+    --- a word, while it stood within reach and kept no list of foes with you
+    --- on it (see above). It is taken for a totem from now on, and so is its
+    --- kind of creature, for the rest of the session. Returns true when that
+    --- is news.
+    function ns.LikeTotem(key, name)
+        if ns.TotemKey(key) then
+            return false
+        end
+        totemOf[key] = true
+        local kind = kindOf[key]
+        if kind then
+            likeKinds[kind] = true
+        end
+        local shown = ns.EnemyName(key)
+        local sorts = Sorts()
+        if type(sorts.like) ~= "table" then
+            sorts.like = {}
+        end
+        sorts.like[shown] = sortOf[key] or "not told"
+        Keep(Said().learned, format("%s %s went past %s without a word from the game, though it stood within reach, "
+            .. "and it has no fight with you on the game's list: it is taken for a totem%s from now on",
+            Stamp(ns.Now()), name, shown, kind and ", and so is every other of its kind this session" or ""))
+        stateDirty = true
+        return true
     end
 
     --- Forgets which units are totems: they are asked about again when
@@ -1567,6 +1623,11 @@ do
     function ns.ForgetTotems()
         ns.Wipe(totemOf)
         ns.Wipe(sortOf)
+    end
+
+    --- Forgets which kinds of creature behaved like totems.
+    function ns.ForgetLikeTotems()
+        ns.Wipe(likeKinds)
     end
 
     --- True for a creature of a sort the spell does not work on, as far as
@@ -1875,6 +1936,9 @@ end
 function ns.ForgetImmune(name)
     local dropped, totems = Spells:ForgetImmune(name)
     Tracker:ForgetImmune(name)
+    if name == nil then
+        ns.ForgetLikeTotems()
+    end
     stateDirty = true
     return dropped, totems
 end
@@ -2565,7 +2629,7 @@ end
 -- saved report, and Reach.nobody holds, by name, the area skills that have
 -- nobody they could hit in this pass, and the skills for one enemy whose
 -- target is a creature of a sort they do not work on.
-local Reach = { nobody = {} }
+local Reach = { nobody = {}, bareUnits = {}, bareKeys = {} }
 
 do
     local tinsert, tremove = table.insert, table.remove
@@ -3086,6 +3150,66 @@ do
             return false
         end
         return true
+    end
+
+    -- (No more locals fit in this file: see the note on Core.lua's limit
+    -- in the scenarios' notes. These live in the Reach table.)
+    Reach.HALF_HELD = 2 -- seconds the same enemies keep a skill's icon on the half circle before that is written down
+    Reach.halves = {} -- skill name -> { text, since, kept }: the enemies that last kept its icon on the half circle
+
+    --- How far off an enemy is, as far as the ranges of your skills told in
+    --- this pass, in words for the saved report.
+    function Reach.HowFar(key)
+        local lo, hi = reachLo[key], reachHi[key]
+        if hi then
+            if lo and lo > 0 then
+                return format("%d to %d yards off", lo, hi)
+            end
+            return format("within %d yards", hi)
+        elseif lo and lo > 0 then
+            return format("%d yards off or more", lo)
+        end
+        return "how far off not told"
+    end
+
+    --- A skill that hits every enemy around you was judged in a fight. With
+    --- its icon on the half circle, `units` and `keys` are the `count`
+    --- enemies within its reach that are counted as lacking its effect, of
+    --- `near` within its reach. Once the same enemies have kept it there for
+    --- a couple of seconds, a line in the saved report names them, with what
+    --- is known of each: the sort of creature the game files it under, how
+    --- far off it is, and whether the game lists no fight between it and you
+    --- (`combat.halves`). That is what tells afterwards what kept an icon
+    --- yellow. Anything else (`units` nil) ends it.
+    function Reach.Half(name, units, keys, count, near, now)
+        local halves = Reach.halves
+        if not units then
+            halves[name] = nil
+            return
+        end
+        local parts = {}
+        for i = 1, count do
+            local key = keys[i]
+            local sort = ns.SortOf(key)
+            parts[i] = format("%s (%s, %s%s)", Named(key), sort and ("sort " .. sort) or "sort not told",
+                Reach.HowFar(key), ns.OffList(units[i]) and ", no fight with you on the game's list" or "")
+        end
+        local text = table.concat(parts, "; ")
+        local half = halves[name]
+        if not half or half.text ~= text then
+            halves[name] = { text = text, since = now }
+            return
+        end
+        if half.kept or now - half.since < Reach.HALF_HELD then
+            return
+        end
+        half.kept = true
+        local said = Said()
+        if type(said.halves) ~= "table" then
+            said.halves = {}
+        end
+        Keep(said.halves, format("%s %s kept the half circle: %d of the %d enemies within its reach lacked its "
+            .. "effect: %s", Stamp(half.since), name, count, near, text))
     end
 
     --- The game refused a call of this addon's. The only one it ever may is
@@ -3611,9 +3735,13 @@ local function AreaState(info, name, now, calm, most, anyone)
                 full = full + 1
             elseif wants then
                 bare = bare + 1
+                Reach.bareUnits[bare], Reach.bareKeys[bare] = enemy.unit, enemy.key
             end
         end
     end
+    -- Which enemies keep the icon on the half circle, for the saved report.
+    Reach.Half(name, near > 0 and full > 0 and bare > 0 and ns.InCombat() and Reach.bareUnits or nil, Reach.bareKeys,
+        bare, near, now)
     local nobody = near == 0
     Reach.Leaves(name, near + unfit < fightSize)
     ns.NoteUnfit(name, unfit > 0)
@@ -3998,6 +4126,7 @@ local function Snapshot(info, area, now, late, kind)
             passed = reach and Reach.Passed(unit, key, reach) or nil,
             near = reach and Reach.Near(unit, key, reach) or nil,
             spared = ImmuneTo(key, name, now) or nil,
+            offList = ns.OffList(unit) or nil,
             away = reach and not Reach.Within(unit, key, reach) or nil,
         }, unit)
     end
@@ -4017,6 +4146,7 @@ local function Snapshot(info, area, now, late, kind)
                         passed = reach and Reach.Passed(token, key, reach) or nil,
                         near = reach and Reach.Near(token, key, reach) or nil,
                         spared = ImmuneTo(key, name, now) or nil,
+                        offList = ns.OffList(token) or nil,
                         away = reach and not Reach.Within(token, key, reach) or nil,
                     }, token)
                 end
@@ -4819,6 +4949,7 @@ function ns.ResetSettings()
     Tracker:Reset()
     Spells:Reset()
     Spells:ForgetImmune()
+    ns.ForgetLikeTotems()
     Spells:ForgetAlike()
     ns.Relayout()
     ns.MarkBarsDirty()

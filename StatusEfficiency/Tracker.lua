@@ -1364,7 +1364,7 @@ function Tracker:Succeeded(snapshot, spell, now)
         local unit
         if spell.area then
             unit = { pre = not snapshot.late and was.pre or nil, engaged = was.engaged, far = was.far,
-                spared = was.spared, passed = was.passed, near = was.near }
+                spared = was.spared, passed = was.passed, near = was.near, offList = was.offList }
             unit.away = was.away
         elseif key == snapshot.primary then
             unit = { pre = not snapshot.late and was.pre or nil, engaged = true, spared = was.spared }
@@ -2137,6 +2137,7 @@ local function Finish(cast, now, engaged)
     local signalled, quiet = false, false -- what the unit's change reports showed
     local blind = false -- a unit the cast may have changed without anyone being told
     local over -- the units the cast may have gone past: silent, and not known to be within its reach
+    local still -- the units it may have passed by like a totem: silent, within its reach, and on no list of foes with you
     local spoken = false -- the game said of a unit that the cast missed it, or that the unit is immune
     local tally = {} -- how each unit came out, for the report: verdict -> units
     local delay -- how long after the cast a unit's effects were seen to change
@@ -2302,6 +2303,13 @@ local function Finish(cast, now, engaged)
                         verdict = "out of reach" -- (see "Left out as too far" below)
                     else
                         quiet = true
+                        if cast.alone and cast.tracked and unit.engaged and unit.offList then
+                            -- (`alone` is told only for a skill for every enemy whose reach is known, and
+                            -- this one stood within that reach, or it would have been passed over above.
+                            -- One in no fight of yours may simply not be hit by such a skill.)
+                            still = still or {}
+                            still[#still + 1] = key -- (see "Passed by like a totem" below)
+                        end
                     end
                     if mine then
                         -- Assumed when it was cast, before any report had come in.
@@ -2429,6 +2437,22 @@ local function Finish(cast, now, engaged)
         if cast.tracked and cast.kind == "debuff"
             and (verdict == "seen" or (verdict == "changed" and not unit.lost and not unit.refused)) then
             Taken(key, name, now, nil, loose)
+        end
+    end
+
+    -- Passed by like a totem. A skill that hits every enemy around you
+    -- landed on some of them, and left nothing on one in your fight that
+    -- stood within its reach, with no word from the game about it, where the
+    -- game says that enemy has no list of foes with you on it: what a totem
+    -- answers, which fights nobody. A miss, a dodge or "immune" would have had a word. That
+    -- is how a totem the game does not file as one behaves, and it is taken
+    -- for a totem from now on (see "Totems" in Core.lua).
+    if still and voiced and signalled then
+        for i = 1, #still do
+            if ns.LikeTotem(still[i], name) then
+                tally.silent = tally.silent > 1 and tally.silent - 1 or nil
+                tally["taken for a totem"] = (tally["taken for a totem"] or 0) + 1
+            end
         end
     end
 

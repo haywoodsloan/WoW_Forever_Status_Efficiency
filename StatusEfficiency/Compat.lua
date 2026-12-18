@@ -16,7 +16,7 @@
 local ADDON_NAME, ns = ...
 
 ns.ADDON_NAME = ADDON_NAME
-ns.VERSION = "0.5.50"
+ns.VERSION = "0.5.51"
 
 local pcall, type, pairs, tostring = pcall, type, pairs, tostring
 local setmetatable, max, min = setmetatable, math.max, math.min
@@ -35,6 +35,9 @@ function ns.NoteLate() end
 function ns.NoteRefusal() end
 function ns.NoteImmune() end
 function ns.NoteTaken() end
+function ns.LikeTotem()
+    return false
+end
 function ns.NotePlace() end
 function ns.NoteOwnEffect() end
 function ns.MarkDirty() end
@@ -489,6 +492,19 @@ function ns.IsEngaged(unit)
     return true
 end
 
+--- True when the game says plainly that you are not on an enemy's list of
+--- foes, through a kind of unit name that has told of such a list before in
+--- this session, for a creature no player commands. A totem keeps no such
+--- list, nor does anything else an enemy puts down to stand and pulse, for
+--- as long as it stands: a creature that fights you puts you on its list.
+function ns.OffList(unit)
+    local threat, known = Call(UnitThreatSituation, "player", unit)
+    if not known or threat ~= nil then
+        return false
+    end
+    return listHeard[(unit:gsub("%d+", ""))] == true and Flag(UnitPlayerControlled, unit) == false
+end
+
 --------------------------------------------------------------------------------
 -- Unit keys
 --
@@ -637,6 +653,13 @@ end
 --- A client that answers with its word for the sort only, as older ones did,
 --- has that word compared with its own word for sort 11.
 ---
+--- Not every totem is filed under sort 11: a creature's sort is set by
+--- whoever made it, and a totem some enemy puts down may be filed as
+--- "not specified" or as an elemental. So a creature no player commands
+--- whose name has the game's own word for a totem in it, as a word of its
+--- own ("Earthgrab Totem", not "Grimtotem Brute"), counts as one too. The
+--- third answer is true when only its name said so.
+---
 --- The second answer is the game's number for the unit's sort, where that
 --- is told or can be worked out from the word: some skills only work on
 --- creatures of a few sorts (see "Skills for some sorts of creature" in
@@ -678,6 +701,36 @@ local function SortOfWord(word)
     return sortWords[word]
 end
 
+--- The game's own word for a totem, in your language; false where it gives
+--- none.
+local function TotemWord()
+    if totemWord == nil then
+        local info = type(C_CreatureInfo) == "table" and Call(C_CreatureInfo.GetCreatureTypeInfo, TOTEMS)
+        local own = type(info) == "table" and PlainString((Call(Index, info, "name")))
+        totemWord = own and own ~= "" and own or false
+    end
+    return totemWord
+end
+
+--- True for a creature no player commands whose name has the game's word
+--- for a totem in it as a word of its own.
+local function NamedTotem(unit)
+    local own = TotemWord()
+    if not own or Flag(UnitPlayerControlled, unit) ~= false then
+        return false
+    end
+    local name = PlainString((Call(UnitName, unit)))
+    if not name then
+        return false
+    end
+    for part in name:gmatch("[^%s%-]+") do
+        if part == own then
+            return true
+        end
+    end
+    return false
+end
+
 function ns.IsTotem(unit)
     local ok, word, sort = pcall(UnitCreatureType, unit)
     if not ok then
@@ -685,21 +738,25 @@ function ns.IsTotem(unit)
     end
     sort = PlainNumber(sort)
     if sort then
-        return sort == TOTEMS, sort
+        if sort == TOTEMS then
+            return true, sort
+        end
+        local named = NamedTotem(unit)
+        return named, sort, named or nil
     end
     word = PlainString(word)
     if not word or word == "" then
         return nil
     end
-    if totemWord == nil then
-        local info = type(C_CreatureInfo) == "table" and Call(C_CreatureInfo.GetCreatureTypeInfo, TOTEMS)
-        local own = type(info) == "table" and PlainString((Call(Index, info, "name")))
-        totemWord = own and own ~= "" and own or false
-    end
-    if not totemWord then
+    local own = TotemWord()
+    if not own then
         return nil, SortOfWord(word)
     end
-    return word == totemWord, word == totemWord and TOTEMS or SortOfWord(word)
+    if word == own then
+        return true, TOTEMS
+    end
+    local named = NamedTotem(unit)
+    return named, SortOfWord(word), named or nil
 end
 
 --------------------------------------------------------------------------------

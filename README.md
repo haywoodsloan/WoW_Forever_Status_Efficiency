@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.50 is an early draft. It loads and draws its icons in the real
+Version 0.5.51 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.50."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.51."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -891,6 +891,28 @@ creature into beasts, undead, totems and so on. Where a client keeps that back
 during a fight, a totem put down in the fight is judged like any enemy until
 the fight is over, and on a client that never tells, always.
 
+Not every totem is filed under the game's sort for totems (since 0.5.51): a
+totem some enemy puts down can be filed as "not specified", and such a totem
+used to keep a skill's icon on the yellow half circle however often the skill
+was used. Two more things tell a totem, then:
+
+- its name, where the game's own word for a totem is one of its words
+  ("Earthgrab Totem", but not "Grimtotem Brute" and not a player or a pet);
+- how it behaves. A skill that hits every enemy around you landed on the
+  others and showed nothing on it, while the ranges of your skills put it
+  within reach, with no word from the game about it (a miss, a dodge or
+  "Immune" would have had one), and the game says it has no list of foes
+  with you on it, which every creature that fights you has. That enemy is
+  taken for a totem from then on, and so is every other creature of its kind
+  for the rest of the session. Only for an enemy in your fight, where you
+  fight alone, and once the game has been heard saying what attacks do.
+
+The record (`combat`, see
+[Checking it against your client](#checking-it-against-your-client)) names the
+creatures taken for totems that way under `sorts`, as `like`, with the sort
+the game files each one under. `/se immune forget` and `/se reset` forget
+which kinds of creature were taken for totems that way.
+
 `/se immune` lists the kinds of enemy that are immune to each skill, and the
 ones seen immune only once so far. `/se immune <skill>` adds the kind of enemy
 you have targeted to that list yourself. It is then shown as "(added by you)",
@@ -1620,10 +1642,18 @@ the last 20 times the game said "Immune" with what that was taken for, a line
 for each thing learned from it, how the game named the kinds of the
 enemies you met (by number, by name only, or not at all), and how often it
 said what sort of creature an enemy is, with how many of them were totems
-and how many came with the game's number for the sort, the words by which a
+(and of those, how many were known by their name alone: `named`), the
+creatures taken for totems by how they behaved, with the sort the game files
+each under (`like`), and how many came with the game's number for the sort,
+the words by which a
 skill on your bars was read to work on some sorts only (`only`), and how often
 such a skill began having a creature before it that it does not work on
-(`unfit`), all under `sorts`. A cast's own line
+(`unfit`), all under `sorts`. And a line for each of the last 20 times a skill
+that hits every enemy around you kept its icon on the half circle in a fight
+for two seconds or more (`halves`): the enemies within its reach counted as
+lacking its effect, with the sort of creature the game files each under, how
+far off the ranges of your skills put it, and whether the game lists no
+fight between it and you. A cast's own line
 ends with the words the game said of its targets in that moment. And what the
 game said when asked whether an enemy is within the range of a skill
 (`reach`): how often it said yes, no or nothing, of your target, your soft
@@ -1904,7 +1934,11 @@ Since 0.5.33 the record says what the game was left to decide, and since
   on totems twice. `/se immune forget <skill>` starts that over. Where a
   client does not say during a fight what sort of creature an enemy is, a
   totem put down in the fight is judged like any enemy, as before 0.5.28. The
-  record says what your client does (`combat`, under `sorts`).
+  record says what your client does (`combat`, under `sorts`). A totem the
+  game files under another sort, and whose name does not say it is one, is
+  only taken for one once a skill that hits every enemy around you has passed
+  it by (since 0.5.51): until then it keeps that skill's icon on the half
+  circle, and the first of its kind in a session costs one cast.
 - **Which sorts of creature a skill works on is only known where the game's
   spell tables say so, or the skill's description does, in English and in
   one of a few wordings** (see

@@ -22912,7 +22912,8 @@ test("totem: the game is asked once what sort of creature an enemy is", function
     w:target(totem)
     w:advance(10)
     eq(w.sortsAsked, 2, "whatever names they go by, and however long they stay")
-    eq(w.sortWordsAsked, nil, "told by its number, a totem needs no word compared")
+    eq(w.sortWordsAsked, 1, "told by its number, a totem needs no word compared: the game's word for one was only "
+        .. "asked for once, to read the kobold's name by (0.5.51)")
     local sorts = ns.db.report.combat.sorts
     eq(sorts.calm.told, 2)
     eq(sorts.calm.totems, 1)
@@ -23035,6 +23036,282 @@ test("/se immune says how totems are treated, and forgetting what was learned ma
     eq(OfTotems(ns, "Rend"), nil, "though the one time is forgotten")
     w:target(kobold)
     w:advance(0.3)
+    Clean(w)
+end)
+
+--- A fight for the scenarios of 0.5.51 (Sloan's report of 2026-12-18:
+--- "Totems are still tricking the addon into making the icon stay a half
+--- yellow"): a bandit three yards off, targeted, and a mage twenty yards off,
+--- as in Skirmish, with Demoralizing Shout and Rend on the bars. The game has
+--- said what a swing did, so a cast that leaves nothing has a word to go by.
+local function Camp(options)
+    local w, ns = Bear(options)
+    local bandit = Foe(w, "Bandit", 3)
+    local mage = Foe(w, "Bandit Mage", 20)
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    w:said(bandit, "WOUND")
+    w:advance(0.3)
+    return w, ns, bandit, mage
+end
+
+--- Something an enemy puts down beside you that a skill for every enemy
+--- around you passes by, and that the game does not file as a totem (sort
+--- 10, "not specified"). With `fights`, it has you on its list of foes like
+--- any creature that fights you; otherwise it has no such list at all, and is
+--- in your fight because it attacks you.
+local function Ward(w, name, fields)
+    fields = fields or {}
+    local ward = w:addMob(name or "Healing Ward", {
+        totem = true, sort = 10, distance = fields.distance or 4, engaged = true,
+        listless = not fields.fights or nil, target = not fields.fights and w.player or nil,
+    })
+    w:showPlate(ward)
+    return ward
+end
+
+test("totem: a totem the game files as another sort of creature is known by its name", function()
+    local w, ns, bandit = Camp()
+    local totem = Ward(w, "Earthgrab Totem", { fights = true })
+    local brute = w:addMob("Grimtotem Brute", { distance = 4, engaged = true })
+    w:showPlate(brute)
+    local carver = w:addMob("Totemic Carver", { distance = 5, engaged = true })
+    w:showPlate(carver)
+    w:advance(0.3)
+    eq(ns.TotemKey(totem.guid), true, "its name has the game's word for a totem in it")
+    eq(ns.TotemKey(brute.guid), false, "a word that only has the game's word inside it is another word")
+    eq(ns.TotemKey(carver.guid), false, "so is a word that begins with it")
+    w:cast(DEMO, { hits = { bandit, brute, carver } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "cross", "the totem never will carry it")
+    w:advance(3) -- the mage stands out of reach: the cast is judged once its wait is over
+    check(Last(ns.db.report.casts):find("changed x3, passed over, taken as immune, 0.00s after the cast", 1, true),
+        Last(ns.db.report.casts))
+    local hidden = ns.db.report.combat.sorts.hidden
+    eq(hidden.totems, 1)
+    eq(hidden.named, 1, "known by its name alone")
+    eq(ns.db.report.combat.sorts.like, nil, "nothing had to be learned of it")
+
+    -- Nobody else is taken for a totem by a name.
+    local w2, ns2 = Camp()
+    local player = w2:addMob("Totem", { npc = false, distance = 4, engaged = true })
+    w2:showPlate(player)
+    local pet = w2:addMob("Totem", { owned = true, distance = 5, engaged = true })
+    w2:showPlate(pet)
+    w2:advance(0.3)
+    eq(ns2.TotemKey(player.guid), false, "a player named so")
+    eq(ns2.TotemKey(pet.guid), false, "a player's pet named so")
+    eq(ns2.db.report.combat.sorts.hidden.named, nil)
+    Clean(w2)
+    Clean(w)
+
+    -- The same on a client that gives only its word for the sort of creature.
+    w, ns = Camp({ creatureTypes = "words" })
+    totem = Ward(w, "Earthgrab Totem", { fights = true })
+    w:advance(0.3)
+    eq(ns.TotemKey(totem.guid), true)
+    eq(ns.db.report.combat.sorts.hidden.named, 1)
+    Clean(w)
+end)
+
+test("totem: an enemy that a skill for every enemy passes by without a word, within reach and with no list of foes, is taken for a totem", function()
+    local w, ns, bandit = Camp()
+    local ward = Ward(w)
+    w:advance(0.3)
+    eq(ns.TotemKey(ward.guid), false, "nothing says yet that it is one")
+    eq(w:icon("ActionButton1"), "check")
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(0.3)
+    eq(w:icon("ActionButton1"), "partial", "the cast is not judged until its wait is over: the mage stands out of reach")
+    w:advance(3)
+    eq(w:icon("ActionButton1"), "cross", "the shout landed on the bandit and passed the ward by: it is taken for a totem")
+    local report = ns.db.report
+    check(Last(report.casts):find("changed, passed over, taken for a totem, 0.00s after the cast", 1, true),
+        Last(report.casts))
+    eq(report.verdicts["taken for a totem"], 1)
+    eq(report.verdicts.silent, nil, "its silence is held against nothing")
+    check(Last(report.combat.learned):find("Demoralizing Shout went past Healing Ward without a word from the game, "
+        .. "though it stood within reach, and it has no fight with you on the game's list: it is taken for a totem, "
+        .. "and so is every other of its kind this session from now on", 1, true), Last(report.combat.learned))
+    eq(report.combat.sorts.like["Healing Ward"], 10, "with the sort the game files it under")
+    eq(ns.db.immune["Demoralizing Shout"], nil, "nothing is kept with the settings")
+
+    -- From now on it is spared like any totem, and so is the next one of its kind.
+    w:advance(10)
+    local second = Ward(w)
+    w:advance(0.3)
+    eq(ns.TotemKey(second.guid), true, "of the same kind")
+    eq(w:icon("ActionButton1"), "cross", "a new ward put down while the bandit carries it is no reason to cast")
+    w:cast(DEMO, { hits = { bandit, ward, second } })
+    w:advance(3.3)
+    check(Last(report.casts):find("changed, out of reach, taken as immune x2, 0.00s after the cast", 1, true),
+        Last(report.casts))
+    eq(#report.combat.learned, 1, "nothing more to learn")
+    w:advance(45)
+    eq(w:icon("ActionButton1"), "check", "it ran out on the bandit")
+    Clean(w)
+
+    -- The same where it is your target.
+    w, ns, bandit = Camp()
+    w:cast(DEMO, { hits = { bandit } }) -- the game is heard to report what changes on your target
+    w:advance(46) -- and it runs out
+    ward = Ward(w)
+    w:target(ward)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    check(Last(ns.db.report.casts):find("taken for a totem", 1, true), Last(ns.db.report.casts))
+    eq(ns.TotemKey(ward.guid), true)
+    Clean(w)
+end)
+
+test("totem: a silent enemy is not taken for a totem where it fights you, stands off, or nothing has been said", function()
+    -- One that has you on its list of foes: a creature that fights you.
+    local w, ns, bandit = Camp()
+    local ward = Ward(w, nil, { fights = true })
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(w:icon("ActionButton1"), "partial", "a creature that fights you and showed nothing may have been missed")
+    eq(ns.TotemKey(ward.guid), false)
+    eq(ns.db.report.combat.sorts.like, nil)
+    check(Last(ns.db.report.casts):find("changed, silent, passed over, 0.00s after the cast", 1, true),
+        Last(ns.db.report.casts))
+
+    -- What kept the icon on the half circle is written down once it has held for a while.
+    local halves = ns.db.report.combat.halves
+    eq(#halves, 1)
+    check(halves[1]:find("Demoralizing Shout kept the half circle: 1 of the 2 enemies within its reach lacked its "
+        .. "effect: Healing Ward (sort 10, within 5 yards)", 1, true), halves[1])
+    w:advance(5)
+    eq(#halves, 1, "once for as long as the same enemies keep it there")
+    Clean(w)
+
+    -- One that nothing puts within reach: the shout may not have got to it.
+    w, ns, bandit = Camp()
+    ward = Ward(w, nil, { distance = 9 })
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), false, "out of the reach of Rend, and nothing else told how far off")
+    eq(ns.db.report.combat.sorts.like, nil)
+    Clean(w)
+
+    -- One fight where the game has said nothing of what an attack did: a cast
+    -- turned away would not have had a word either.
+    w, ns = Bear()
+    bandit = Foe(w, "Bandit", 3)
+    Foe(w, "Bandit Mage", 20)
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    ward = Ward(w)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), false, "nothing to go by")
+    eq(w:icon("ActionButton1"), "partial")
+    check(Last(ns.db.report.combat.halves):find("Healing Ward (sort 10, within 5 yards, no fight with you on the game's "
+        .. "list)", 1, true), Last(ns.db.report.combat.halves))
+    Clean(w)
+
+    -- One in no fight of yours: a creature standing by that a skill for every enemy in your fight leaves
+    -- alone, and a ward that attacks nobody and fights somebody else.
+    w, ns, bandit = Camp()
+    local fox = w:addMob("Fox", { distance = 4 })
+    w:showPlate(fox)
+    ward = w:addMob("Healing Ward", { totem = true, sort = 10, distance = 5, engaged = true, listless = true })
+    w:showPlate(ward)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    check(Last(ns.db.report.casts):find("changed, silent x2, passed over", 1, true), Last(ns.db.report.casts))
+    eq(ns.TotemKey(fox.guid), false, "nothing says the shout would have reached it")
+    eq(ns.TotemKey(ward.guid), false, "nor this one")
+    eq(w:icon("ActionButton1"), "cross", "neither keeps the icon on the half circle")
+    Clean(w)
+
+    -- On a client that keeps no lists of foes, where nothing is told by the lack of one.
+    w, ns, bandit = Camp({ threat = "never" })
+    ward = Ward(w)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), false, "no list is ever heard of")
+    Clean(w)
+
+    -- Where the game keeps secret whether you are on its list: a secret is no "no".
+    w, ns, bandit = Camp()
+    w.options.threat = "secret"
+    ward = Ward(w, nil, { fights = true })
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), false, "the answer was a secret")
+    Clean(w)
+
+    -- In a group, where others' effects may come and go in any moment.
+    w, ns, bandit = Camp()
+    w:addPartyMember("Friend")
+    ward = Ward(w)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(ns.GroupState(), "quiet", "someone is in your party, though not fighting")
+    eq(ns.TotemKey(ward.guid), false, "not alone")
+    Clean(w)
+
+    -- A skill that has no icon yet: nothing says yet that it leaves an effect on every enemy it reaches.
+    w, ns, bandit = Camp({ bar = { DEMO, REND, SLAM } })
+    ward = Ward(w)
+    w:advance(0.3)
+    eq(w:icon("ActionButton3"), nil, "no icon yet")
+    w:cast(SLAM, { hits = { bandit } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), false, "nothing is made of its silence")
+    Clean(w)
+
+    -- And a cast that showed on nobody: it may have missed them all.
+    w, ns, bandit = Camp()
+    w:cast(DEMO, { hits = { bandit } }) -- the game is heard to report what changes on it
+    w:advance(46) -- and it runs out
+    ward = Ward(w)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = {} })
+    w:advance(3.3)
+    check(Last(ns.db.report.casts):find("silent x2, out of reach", 1, true), Last(ns.db.report.casts))
+    eq(ns.TotemKey(ward.guid), false, "the shout showed on nobody")
+    eq(ns.db.report.combat.sorts.like, nil)
+    Clean(w)
+end)
+
+test("totem: /se immune forget and /se reset forget the kinds of creature taken for totems by how they behaved", function()
+    local w, ns, bandit = Camp()
+    local ward = Ward(w)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), true)
+    w:slash("immune forget")
+    w:drain()
+    local second = Ward(w)
+    w:advance(0.3)
+    eq(ns.TotemKey(second.guid), false, "its kind is forgotten")
+    eq(ns.TotemKey(ward.guid), true, "the one that showed it is still taken for one")
+    Clean(w)
+
+    w, ns, bandit = Camp()
+    ward = Ward(w)
+    w:advance(0.3)
+    w:cast(DEMO, { hits = { bandit, ward } })
+    w:advance(3.3)
+    eq(ns.TotemKey(ward.guid), true)
+    w:slash("reset")
+    w:drain()
+    second = Ward(w)
+    w:advance(0.3)
+    eq(ns.TotemKey(second.guid), false, "its kind is forgotten with everything else")
     Clean(w)
 end)
 
@@ -26460,6 +26737,13 @@ test("sorts: a client's own words for the sorts of creature are asked for when o
     eq(w:icon("ActionButton1"), "check", "nothing tells what an \"Untoter\" is")
     Meet(w, "Kobold", { sort = HUMANOID })
     eq(w:icon("ActionButton1"), nil, "a humanoid is known by its word all the same")
+    Clean(w)
+
+    -- Where the game gives its number for the sort as well, that is gone by: no word needs asking for.
+    w = Grove({ saved = Framed(), sortWords = german })
+    Meet(w, "Skelett", { sort = UNDEAD })
+    eq(w:icon("ActionButton1"), nil)
+    eq(w.sortWordsAsked, 1, "only for its word for a totem, which is looked for in a creature's name")
     Clean(w)
 end)
 
