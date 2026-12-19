@@ -26,7 +26,7 @@ box the icons also stay away until a fight starts, yours or one that someone in
 your group is in close by, and from a skill you cannot use right now (too
 close, too far, the wrong stance). Both can be changed in the settings.
 
-Version 0.5.51 is an early draft. It loads and draws its icons in the real
+Version 0.5.52 is an early draft. It loads and draws its icons in the real
 client, but most of its testing has been against a simulated one (see
 [Development](#development)), and what the client reports in combat is still
 being confirmed: the addon keeps a short record of it (see
@@ -54,7 +54,7 @@ few rough edges.
    for client 1.60.1).
 
 It loads without a word in chat. To see that it is there, type `/se`: the
-first line of the reply gives the version, "Status Efficiency: Version 0.5.51."
+first line of the reply gives the version, "Status Efficiency: Version 0.5.52."
 
 To update, replace the files in the `StatusEfficiency` folder and type `/reload`.
 A full restart is only needed when a new version adds files.
@@ -1210,6 +1210,13 @@ a game would answer that keeps the answer to itself:
   out of trading distance. Where a skill that reaches no further than your
   arm says "within range" and the question says "not near", the skill is
   believed, and the answer is counted in the record (`large`).
+- "Not near" never shows that an enemy is too far off for a skill that
+  cannot be used up close, like a charge (since 0.5.52). Such a creature
+  can stand beside you, too close to charge and out of trading distance,
+  and up to 0.5.51 that was taken for an enemy beyond the charge's 25
+  yards. A druid's Demoralizing Roar that landed on it twice was then taken
+  to reach 26 yards, and the half circle came back for every enemy that
+  far off, totems standing back among them.
 
 The price: an enemy between 8 and 10 yards off is left out of a skill that
 reaches 10 yards, and so is a large creature that you have not targeted and
@@ -1259,7 +1266,8 @@ Three things could make such a proof wrong, and each is watched for:
   Thunder Clap a reach it does not have, and the half circle for every enemy
   that far off. A reach learned by an earlier version is forgotten once,
   when 0.5.42 first loads its settings, and found out again by two casts if
-  it was right.
+  it was right. The same is done once more when 0.5.52 first loads them
+  (see trading distance above).
 
 A cast with an enemy out of reach is not expected to show on that enemy, and
 that it does not is never held against the skill. Since 0.5.45 the same goes

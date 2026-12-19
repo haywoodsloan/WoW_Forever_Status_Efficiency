@@ -1461,7 +1461,10 @@ end
 --- one that came a second after a skill that lands the moment it is used.
 --- What they learned could only ever make a reach too long, and nothing took
 --- it back: a skill then showed the half circle for enemies it cannot reach.
---- One that really reaches further is found out again by two casts.
+--- One that really reaches further is found out again by two casts. Done
+--- once more for versions before 0.5.52, which could take a large creature
+--- at your side for one 25 yards off (a druid's Demoralizing Roar was taken
+--- to reach 26 yards that way).
 function Spells.ForgetReach(learned)
     for _, record in pairs(learned) do
         if type(record) == "table" then

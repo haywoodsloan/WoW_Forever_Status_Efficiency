@@ -101,8 +101,9 @@ local APPEAR_BEFORE = { target = "group" }
 -- stacks under `learned` no longer take an effect's charges for stacks. 4
 -- (0.5.36): the cast counts no longer take the effects of others in your
 -- group for a skill leaving something. 5 (0.5.42): how far a skill reaches
--- is no longer learned from somebody else's effects.
-local SETTINGS_VERSION = 5
+-- is no longer learned from somebody else's effects. 6 (0.5.52): nor from a
+-- large creature at your side taken to be far off (see FarAtLeast).
+local SETTINGS_VERSION = 6
 
 local function Defaults()
     return {
@@ -199,8 +200,8 @@ local function LoadSettings()
     if version < 3 then
         Spells.ForgetStacksRead(saved.learned)
     end
-    if version < 5 then
-        Spells.ForgetReach(saved.learned)
+    if version < 6 then
+        Spells.ForgetReach(saved.learned) -- once for 0.5.42 and 0.5.52 alike
     end
     saved.version = SETTINGS_VERSION
     ns.db = saved
@@ -2983,14 +2984,24 @@ do
             -- What a "no" adds: the enemy is beyond that skill's longest
             -- range, once it is known not to be too close for the skill. One
             -- such answer can settle what another one means, so they are gone
-            -- over until nothing more comes of it.
+            -- over until nothing more comes of it. Only your skills can show
+            -- that an enemy is not too close for one with a shortest range
+            -- (`edge`): trading distance goes by a creature's middle, and a
+            -- large creature at your side is out of it, and too close to
+            -- charge, which once had it taken for 25 yards off (0.5.52).
+            local edge = lo
             local changed = true
             while changed do
                 changed = false
                 for i = 1, #probes do
                     local probe = probes[i]
-                    if answers[i] == false and lo >= probe.least and probe.most > lo then
-                        lo, changed = probe.most, true
+                    if answers[i] == false then
+                        if not probe.near and edge >= probe.least and probe.most > edge then
+                            edge, changed = probe.most, true
+                        end
+                        if (probe.least > 0 and edge or lo) >= probe.least and probe.most > lo then
+                            lo, changed = probe.most, true
+                        end
                     end
                 end
             end

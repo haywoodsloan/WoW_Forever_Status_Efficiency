@@ -1582,7 +1582,7 @@ test("reports: what an enemy's death taught an earlier version does not earn a s
     end
 
     local w, ns = Play(1)
-    eq(ns.db.version, 5, "the saved settings are brought up to date")
+    eq(ns.db.version, 6, "the saved settings are brought up to date")
     eq(w:icon("ActionButton1"), nil, "the finishing move is without its icon")
     eq(ns.db.learned["Finishing Blow"].casts, 15)
     eq(ns.db.learned["Finishing Blow"].hits, 11, "its count is taken down to short of earning one")
@@ -2214,7 +2214,7 @@ test("reports: what a group's effects taught 0.5.35 does not keep a skill its ic
     end
 
     local w, ns = Play(3)
-    eq(ns.db.version, 5, "the saved settings are brought up to date")
+    eq(ns.db.version, 6, "the saved settings are brought up to date")
     eq(ns.db.learned.Starbolt.casts, 22)
     eq(ns.db.learned.Starbolt.hits, 16, "the nuke's count is taken down")
     eq(w:icon("ActionButton1"), nil, "and it has no icon")
@@ -4802,7 +4802,7 @@ test("nothing is said in chat when the addon loads", function()
         ["Heroic Strike"] = { casts = 9, hits = 8 },
     } })
     w3:advance(2)
-    eq(ns3.db.version, 5, "the settings were brought up to date")
+    eq(ns3.db.version, 6, "the settings were brought up to date")
     eq(w3:drain(), "", "chat after the first login with a new version")
 
     -- The version is there for the asking.
@@ -16872,6 +16872,25 @@ test("reach: a cast with nobody within reach is not held against the skill", fun
     Clean(w)
 end)
 
+test("reach: an enemy your skills put further off than a charge reaches is taken to be that far off", function()
+    -- Rend and Intimidating Shout say no of the mage, so it stands too far off to be too close to charge, and the
+    -- charge says no of it as well: it is at least 25 yards off.
+    local w, ns, bandit, mage = Skirmish()
+    Foe(w, "Bandit Thug", 3)
+    Foe(w, "Bandit Scout", 15)
+    mage.distance = 30
+    Glance(w, mage, bandit)
+    w.spells[DEMO].effect.radius = 40 -- it reaches further than the well known ten yards
+    w:advance(0.5)
+    w:cast(DEMO)
+    w:advance(3)
+    check(#mage.auras > 0, "the mage was hit")
+    local notes = ns.db.report.reach.notes
+    check(Last(notes):find("Demoralizing Shout showed on an enemy taken to be at least 25 yards away", 1, true),
+        Last(notes))
+    Clean(w)
+end)
+
 test("reach: a skill seen to land on an enemy taken to be out of its reach is given a longer reach the second time", function()
     local w, ns, bandit, mage = Skirmish()
     Glance(w, mage, bandit)
@@ -18158,6 +18177,37 @@ test("near: a creature so large that your arm reaches it while its middle is out
     check(report.reach.large > large, "and each such answer is counted")
     w:slash("debug")
     check(w:drain():find(NEAR_SAID, 1, true), "still among what tells")
+    Clean(w)
+end)
+
+test("near: a creature too close to charge whose middle is out of trading distance is not taken to be beyond the "
+    .. "charge's range", function()
+    -- Trading distance goes by a creature's middle, the range of a skill by its side: a giant six yards off whose
+    -- middle is fifteen yards off is not near enough to trade with, and too near to charge. That is no proof that
+    -- it stands further off than a charge reaches, and a shout that lands on it says nothing of the shout's reach.
+    local w, ns = Warband({ bar = { CLAP, DEMO, REND, CHARGE } })
+    local bandit = Foe(w, "Bandit", 3)
+    Foe(w, "Bandit Thug", 3)
+    Foe(w, "Bandit Mage", 15)
+    local giant = Foe(w, "Giant", 6)
+    giant.girth = 9
+    w:target(bandit)
+    w:enterCombat()
+    w:advance(0.5)
+    w:said(bandit, "WOUND")
+    w:advance(0.5)
+    for _ = 1, 2 do
+        w:cast(DEMO)
+        w:advance(3)
+        check(#giant.auras > 0, "the shout reaches the giant")
+        w:advance(46)
+    end
+    local report = ns.db.report
+    for _, note in ipairs(report.reach.notes) do
+        check(not note:find("showed on an enemy taken to be", 1, true), note)
+    end
+    local learned = ns.db.learned["Demoralizing Shout"]
+    eq(learned and learned.reach, nil, "it is not taken to reach any further than ten yards")
     Clean(w)
 end)
 
@@ -20390,7 +20440,7 @@ test("charges: the numbers an earlier version took for stacks are dropped when i
     end
     -- Saved by 0.5.19: Retaliation read with twenty-nine charges left.
     local w, ns = Retaliating({ maxStacks = "none" }, Saved(2))
-    eq(ns.db.version, 5)
+    eq(ns.db.version, 6)
     eq(ns.db.learned.Retaliation.stacks, nil, "dropped")
     eq(ns.db.learned.Retaliation.duration, 15, "what else was learned of the skill stays")
     eq(ns.db.learned["Creeping Rot"].stacks, nil, "and so is every other number read: it is read again")
@@ -26284,7 +26334,7 @@ test("group learning: a change a moment after a skill that hits all around you d
     Clean(w)
 end)
 
-test("group learning: settings saved before 0.5.42 forget how far each skill was learned to reach", function()
+test("group learning: settings saved before 0.5.42, and again before 0.5.52, forget how far each skill was learned to reach", function()
     -- An earlier version may have learned a reach from somebody else's effects.
     -- Nothing would ever have taken it back.
     local saved = Seasoned()
@@ -26292,7 +26342,7 @@ test("group learning: settings saved before 0.5.42 forget how far each skill was
     saved.learned["Thunder Clap"].reach = 26
     saved.learned["Thunder Clap"].beyond, saved.learned["Thunder Clap"].beyondAt = 1, 12
     local w, ns = Warband({ saved = saved })
-    eq(ns.db.version, 5)
+    eq(ns.db.version, 6)
     local learned = ns.db.learned["Thunder Clap"]
     eq(learned.reach, nil)
     eq(learned.beyond, nil)
@@ -26306,6 +26356,28 @@ test("group learning: settings saved before 0.5.42 forget how far each skill was
     w:cast(CLAP)
     w:advance(0.5)
     eq(w:icon("ActionButton1"), "cross", "the mage twenty yards off is beyond its reach again")
+    Clean(w)
+
+    -- And once more for settings saved before 0.5.52, which may have taken a large creature at your side for one 25
+    -- yards off (see "near: a creature too close to charge ...").
+    saved = Seasoned()
+    saved.version = 5
+    saved.learned["Demoralizing Shout"] = { reach = 26, beyond = 1, beyondAt = 25 }
+    saved.learned["Thunder Clap"].reach = 9
+    w, ns = Warband({ saved = saved })
+    eq(ns.db.version, 6)
+    eq(ns.db.learned["Demoralizing Shout"].reach, nil)
+    eq(ns.db.learned["Demoralizing Shout"].beyond, nil)
+    eq(ns.db.learned["Thunder Clap"].reach, nil, "every reach learned before goes: two casts find a real one again")
+    eq(ns.db.learned["Thunder Clap"].casts, 12)
+    Clean(w)
+
+    -- Saved by 0.5.52 or later, what was learned stays.
+    saved = Seasoned()
+    saved.version = 6
+    saved.learned["Thunder Clap"].reach = 9
+    w, ns = Warband({ saved = saved })
+    eq(ns.db.learned["Thunder Clap"].reach, 9)
     Clean(w)
 end)
 
