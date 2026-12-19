@@ -368,6 +368,11 @@ of the behaviour, what is kept for the session and forgotten, and the saved
 report's lines on the enemies that keep an icon on the half circle (their
 "halves:" scenarios are the "totem:" ones).
 
+0.5.52 changed what a "no" adds in the "reach:" entries: trading distance
+never shows that an enemy is not too close for a skill with a shortest range
+(a large creature at your side once passed for one 25 yards off), and the
+reach every earlier version learned is forgotten once more.
+
 This file lives in the repository it checks (tools/checks), so the list always
 fits the commit it came with. On Windows the command is `python` or `py -3`.
 
